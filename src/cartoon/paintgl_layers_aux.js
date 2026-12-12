@@ -510,7 +510,7 @@ function buildQuadWireframeIndices(indices, vCount) {
 }
 
 function drawPlanarClipCaps(gl, ctx) {
-    const { progCap, capLocs, progSurf, surfLocs, unitDummyDepthTex, params, bucket, rec, st, palTex, bindDummyDepthSamplers, clipBuf } = ctx;
+    const { progCap, capLocs, progSurf, surfLocs, unitDummyDepthTex, params, bucket, rec, st, palTex, bindDummyDepthSamplers, clipBuf, invalidateFbo, recordFboPeak } = ctx;
     if (!progCap || !capLocs || !Array.isArray(params.clipPlanes) || !params.clipPlanes.length) return;
     const cp = params.clipPlanes;
     const nCp = Math.min(4, cp.length);
@@ -519,8 +519,10 @@ function drawPlanarClipCaps(gl, ctx) {
         if (cp[pi] && cp[pi].cap === 'planar') { hasPlanar = true; break; }
     }
     if (!hasPlanar) return;
+    const hadCapMask = !!(bucket.capMaskFbo && bucket.capMaskTex);
     ensureCapMaskFbo(gl, bucket);
     if (!bucket.capMaskFbo || !bucket.capMaskTex) return;
+    if (!hadCapMask && typeof recordFboPeak === 'function') recordFboPeak(gl, bucket);
 
     // Pass A: rasterize front/back parity mask once across all active clip planes for this surface
     gl.bindFramebuffer(gl.FRAMEBUFFER, bucket.capMaskFbo);
@@ -577,6 +579,11 @@ function drawPlanarClipCaps(gl, ctx) {
     gl.activeTexture(gl.TEXTURE7);
     gl.bindTexture(gl.TEXTURE_2D, unitDummyDepthTex);
     gl.activeTexture(gl.TEXTURE0);
+    if (typeof invalidateFbo === 'function' && bucket.capMaskFbo) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, bucket.capMaskFbo);
+        invalidateFbo(gl, gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0]);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, bucket.fbo);
+    }
     gl.useProgram(progSurf);
 }
 

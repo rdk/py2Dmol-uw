@@ -34,10 +34,57 @@ let resetHookRegistered = false;
 const _rotBuf = new Float32Array(9);
 const _clipPlanesUpload = new Float32Array(16);
 
-const MAX_FBO_BUCKETS = 4;
+const MAX_FBO_BUCKETS = 8;
+const MAX_FBO_POOL_BYTES = 256 * 1024 * 1024;
 const fboPool = new Map();
 const fboByHandle = new WeakMap();
 let lastBucketKey = null;
+let peakFboBytes = 0;
+
+function _bucketBytes(b) {
+    if (!b) return 0;
+    const px = (b.w | 0) * (b.h | 0);
+    if (px <= 0) return 0;
+    let bytes = px * 8;
+    if (b.msaaFbo && b.samples > 0) bytes += px * 8 * b.samples;
+    if (b.frontFbo) bytes += px * (4 + (b.frontDummyCol ? 4 : 0));
+    if (b.peelFbo) bytes += px * (4 + (b.peelDummyCol ? 4 : 0));
+    if (b.capMaskFbo) bytes += px * 4;
+    return bytes;
+}
+
+function _currentFboBytes() {
+    let total = 0;
+    for (const b of fboPool.values()) total += _bucketBytes(b);
+    return total;
+}
+
+function _evictBucketsExcept(gl, keepKey) {
+    while ((fboPool.size > MAX_FBO_BUCKETS || _currentFboBytes() > MAX_FBO_POOL_BYTES) && fboPool.size > 1) {
+        let evicted = false;
+        for (const [k, oldB] of fboPool.entries()) {
+            if (k === keepKey) continue;
+            fboPool.delete(k);
+            _deleteFboBucket(gl, oldB);
+            evicted = true;
+            break;
+        }
+        if (!evicted) break;
+    }
+}
+
+function _recordFboPeak(gl, keepKey) {
+    if (gl && keepKey) _evictBucketsExcept(gl, keepKey);
+    const cur = _currentFboBytes();
+    if (cur > peakFboBytes) peakFboBytes = cur;
+    return cur;
+}
+
+function _invalidateFbo(gl, target, attachments) {
+    if (gl && typeof gl.invalidateFramebuffer === 'function' && attachments && attachments.length) {
+        gl.invalidateFramebuffer(target, attachments);
+    }
+}
 
 const cmapTexMap = new Map();
 const activeOwners = new Set();
@@ -88,6 +135,7 @@ function _deleteAllResources(glNow) {
     unitDummyDepthTex = null;
     fboPool.clear();
     lastBucketKey = null;
+    peakFboBytes = 0;
     cmapTexMap.clear();
     activeOwners.clear();
 }
@@ -207,13 +255,7 @@ function _ensureSceneFbo(gl, w, h, wantMsaa) {
         fboPool.set(key, b);
         fboByHandle.set(fbo, b);
         if (msaaFbo) fboByHandle.set(msaaFbo, b);
-        while (fboPool.size > MAX_FBO_BUCKETS) {
-            const oldestKey = fboPool.keys().next().value;
-            if (oldestKey === key) break;
-            const oldB = fboPool.get(oldestKey);
-            fboPool.delete(oldestKey);
-            _deleteFboBucket(gl, oldB);
-        }
+        _recordFboPeak(gl, key);
     }
     lastBucketKey = key;
     return b;
@@ -223,10 +265,12 @@ function _ensurePeelFbos(gl, b, needPeel) {
     if (!b.frontFbo) {
         const s = _ensureDepthFbo(gl, null, null, null, b.w, b.h);
         b.frontFbo = s.f; b.frontDepthTex = s.dt; b.frontDummyCol = s.colRb;
+        _recordFboPeak(gl, b.key);
     }
     if (needPeel && !b.peelFbo) {
         const p = _ensureDepthFbo(gl, null, null, null, b.w, b.h);
         b.peelFbo = p.f; b.peelDepthTex = p.dt; b.peelDummyCol = p.colRb;
+        _recordFboPeak(gl, b.key);
     }
 }
 
@@ -251,6 +295,8 @@ function _sharedCtx() {
         clipBuf: _clipPlanesUpload,
         ensurePeelFbos: _ensurePeelFbos,
         bindDummyDepthSamplers: _bindDummyDepthSamplers,
+        invalidateFbo: _invalidateFbo,
+        recordFboPeak: (g, b) => _recordFboPeak(g, b && b.key),
     };
 }
 
@@ -405,8 +451,8 @@ window.py2dmolLayers = {
                 if (bucket.msaaFbo && params.fbo === bucket.msaaFbo) {
                     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, bucket.msaaFbo);
                     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, bucket.fbo);
-                    gl.blitFramebuffer(0, 0, bucket.w, bucket.h, 0, 0, bucket.w, bucket.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-                    gl.blitFramebuffer(0, 0, bucket.w, bucket.h, 0, 0, bucket.w, bucket.h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+                    gl.blitFramebuffer(0, 0, bucket.w, bucket.h, 0, 0, bucket.w, bucket.h, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+                    _invalidateFbo(gl, gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
                 }
                 gl.bindFramebuffer(gl.FRAMEBUFFER, bucket.fbo);
                 gl.viewport(0, 0, params.w, params.h);
@@ -448,6 +494,10 @@ window.py2dmolLayers = {
             const passes = pts.collectPasses(gl, renderer, aux, shared);
             const darkPaper = !!(params.paper && params.paper[0] < 128 && params.clearAlpha > 0.5);
             const hasSceneClouds = passes.opaqueClouds.length || passes.transClouds.length || passes.glowClouds.length;
+            let hasOpaqueDepth = (params.hasSceneDepth !== undefined) ? !!params.hasSceneDepth : !!params.fbo;
+            if (passes.opaqueClouds.length > 0 || opaqueSurfs.length > 0 || wireSurfs.length > 0) {
+                hasOpaqueDepth = true;
+            }
 
             if (hasSceneClouds || passes.frontClouds.length) {
                 pts.bindFrameUniforms(gl, B, params, aux, shared);
@@ -465,8 +515,11 @@ window.py2dmolLayers = {
                 surf.drawSurface(gl, renderer, params, bucket, st, true, clsMap.get(st), aux, shared);
             }
             if (shapesReady) {
-                shapesApi.drawShapes(gl, renderer, params, 'opaque', rotMat3, _clipPlanesUpload);
+                if (shapesApi.drawShapes(gl, renderer, params, 'opaque', rotMat3, _clipPlanesUpload)) {
+                    hasOpaqueDepth = true;
+                }
             }
+            params._hasOpaqueDepth = hasOpaqueDepth;
 
             if (passes.transClouds.length || passes.glowClouds.length) {
                 pts.bindFrameUniforms(gl, B, params, aux, shared);
@@ -499,6 +552,9 @@ window.py2dmolLayers = {
 
             if (bucket) {
                 _presentSceneToBackbuffer(gl, B, bucket, params.vx, params.vy, params.w, params.h);
+                gl.bindFramebuffer(gl.FRAMEBUFFER, bucket.fbo);
+                _invalidateFbo(gl, gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
+                gl.bindFramebuffer(gl.FRAMEBUFFER, null);
             }
             return true;
         } finally {
@@ -594,6 +650,7 @@ window.py2dmolLayers = {
             gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
             this.compositeAndPresent(renderer, {
                 fbo,
+                hasSceneDepth: false,
                 w: vp.w,
                 h: vp.h,
                 vx: vp.x,
@@ -680,6 +737,9 @@ window.py2dmolLayers = {
         return {
             hasFbo: fboPool.size > 0,
             fboCount: fboPool.size,
+            fboBytes: _currentFboBytes(),
+            peakFboBytes,
+            fboPoolByteCap: MAX_FBO_POOL_BYTES,
             fboW: lastB ? lastB.w : 0,
             fboH: lastB ? lastB.h : 0,
             msaaSamples: lastB ? lastB.samples : 0,

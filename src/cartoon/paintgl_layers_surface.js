@@ -420,6 +420,8 @@ function drawSurface(gl, renderer, params, bucket, st, forceWireOnly, preCls, au
                 palTex,
                 bindDummyDepthSamplers: (g, u) => shared.bindDummyDepthSamplers(g, u ? surfLocs : null),
                 clipBuf: shared.clipBuf,
+                invalidateFbo: shared.invalidateFbo,
+                recordFboPeak: shared.recordFboPeak,
             });
         }
         return;
@@ -428,11 +430,17 @@ function drawSurface(gl, renderer, params, bucket, st, forceWireOnly, preCls, au
     const needsPeelBack = (styleIdx === 2);
     shared.ensurePeelFbos(gl, bucket, needsPeelBack);
 
-    // Pass 1: copy existing scene depth -> bucket.frontFbo and write frontmost surface depth
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, bucket.fbo);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, bucket.frontFbo);
-    gl.blitFramebuffer(0, 0, params.w, params.h, 0, 0, params.w, params.h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, bucket.frontFbo);
+    // Pass 1: copy existing scene depth -> bucket.frontFbo (when opaque depth exists) and write frontmost surface depth
+    if (params._hasOpaqueDepth !== false) {
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, bucket.fbo);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, bucket.frontFbo);
+        gl.blitFramebuffer(0, 0, params.w, params.h, 0, 0, params.w, params.h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, bucket.frontFbo);
+    } else {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, bucket.frontFbo);
+        gl.clearDepth(1.0);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+    }
     gl.viewport(0, 0, params.w, params.h);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LESS);
@@ -526,6 +534,17 @@ function drawSurface(gl, renderer, params, bucket, st, forceWireOnly, preCls, au
     gl.disable(gl.CULL_FACE);
     shared.bindDummyDepthSamplers(gl, null);
     gl.bindVertexArray(null);
+    if (typeof shared.invalidateFbo === 'function') {
+        if (bucket.frontFbo) {
+            gl.bindFramebuffer(gl.FRAMEBUFFER, bucket.frontFbo);
+            shared.invalidateFbo(gl, gl.FRAMEBUFFER, bucket.frontDummyCol ? [gl.DEPTH_ATTACHMENT, gl.COLOR_ATTACHMENT0] : [gl.DEPTH_ATTACHMENT]);
+        }
+        if (needsPeelBack && bucket.peelFbo) {
+            gl.bindFramebuffer(gl.FRAMEBUFFER, bucket.peelFbo);
+            shared.invalidateFbo(gl, gl.FRAMEBUFFER, bucket.peelDummyCol ? [gl.DEPTH_ATTACHMENT, gl.COLOR_ATTACHMENT0] : [gl.DEPTH_ATTACHMENT]);
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, bucket.fbo);
+    }
     if (st.style === 'mesh') {
         _drawSurfaceWire(gl, rec, st, palTex, cm, shared);
     }

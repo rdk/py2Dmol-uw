@@ -520,6 +520,36 @@ def main():
                 const p1BlobbyStats = readHalvesStats(vA);
                 vA.clearSurface();
 
+                // W2: Standalone translucent Fresnel skips depth blitFramebuffer, calls invalidateFramebuffer, and reports fboBytes/peakFboBytes
+                const glW2 = GPU._layersBridge.getGL();
+                const w2OrigBlit = glW2.blitFramebuffer.bind(glW2);
+                const w2OrigInv = glW2.invalidateFramebuffer ? glW2.invalidateFramebuffer.bind(glW2) : null;
+                const w2Counts = { blitFramebuffer: 0, invalidateFramebuffer: 0 };
+                glW2.blitFramebuffer = function (...a) { w2Counts.blitFramebuffer++; return w2OrigBlit(...a); };
+                if (w2OrigInv) glW2.invalidateFramebuffer = function (...a) { w2Counts.invalidateFramebuffer++; return w2OrigInv(...a); };
+                await vA.setSurface({
+                    atomSource: 'explicit',
+                    atoms: p1Coords,
+                    owners: p1Owners,
+                    chains: p1Chains,
+                    colorMode: 'palette',
+                    palette: { 1: '#e03030', 2: '#2060e8' },
+                    sigma: 0.68,
+                    iso: 0.80,
+                    spacing: 0.38,
+                    adaptSmall: false,
+                    style: 'fresnel',
+                    opacity: 0.65,
+                    hideCartoon: true,
+                    sync: true,
+                });
+                vA.render('w2-standalone-fresnel');
+                glW2.blitFramebuffer = w2OrigBlit;
+                if (w2OrigInv) glW2.invalidateFramebuffer = w2OrigInv;
+                const w2StatsActive = L.stats();
+                const w2GlErr = glW2.getError();
+                vA.clearSurface();
+
                 // F1..F5 & F7: Multi-surface, category toggle, custom colormap + reverse + scalarOpacity,
                 // scalar-field isosurface + wireframe/mesh, 3D vectors/dashed/ellipsoids, model-space planar clip cap, 3D labels
                 setViewZ(R_ID, 20);
@@ -945,6 +975,9 @@ def main():
                     z5Back,
                     w1Counts,
                     w1GlErr,
+                    w2Counts,
+                    w2StatsActive,
+                    w2GlErr,
                     p1TightStats,
                     p1RecolorSameMesh,
                     p1RecolorStats,
@@ -1038,6 +1071,17 @@ def main():
     assert res["statsAfterDispose"]["cloudCount"] == 0 and res["statsAfterDispose"]["meshLruCount"] == 0 and not res["statsAfterDispose"]["hasFbo"], (
         f"M10 GPU resources leaked after dispose: {res['statsAfterDispose']}"
     )
+    assert res["statsAfterDispose"]["fboBytes"] == 0 and res["statsAfterDispose"]["peakFboBytes"] > 0 and res["statsAfterDispose"]["fboPoolByteCap"] > 0, (
+        f"W2 FBO byte stats mismatch after dispose: {res['statsAfterDispose']}"
+    )
+    w2a = res["w2StatsActive"]
+    assert w2a["fboBytes"] > 0 and w2a["peakFboBytes"] >= w2a["fboBytes"] and w2a["fboPoolByteCap"] > 0, (
+        f"W2 active FBO byte stats invalid: {w2a}"
+    )
+    assert res["w2Counts"]["blitFramebuffer"] == 0 and res["w2Counts"]["invalidateFramebuffer"] >= 1, (
+        f"W2 standalone translucent Fresnel should skip depth blit and invalidate FBOs: {res['w2Counts']}"
+    )
+    assert res["w2GlErr"] == 0, f"W2 expected glErr == 0, got {res['w2GlErr']}"
     assert not res["cfgRemainingA"] and not res["cfgRemainingB"], "M10 py2dmol_configs entry not cleaned on dispose"
     assert res["glErr"] == 0, f"Expected WebGL gl.getError() === 0, got {res['glErr']}"
 
