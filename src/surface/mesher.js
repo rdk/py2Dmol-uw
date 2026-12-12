@@ -971,25 +971,34 @@ function _py2dmolInitSurfaceMesher() {
         const iCount = ob.iCount;
         if (!vCount || !iCount) return null;
         const pBuf = ob.pBuf, nBuf = ob.nBuf, idxBuf = ob.idxBuf;
-        let minX = Infinity, minY = Infinity, minZ = Infinity;
-        let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-        for (let i = 0; i < vCount; i++) {
-            const o3 = i * 3;
-            const x = pBuf[o3], y = pBuf[o3 + 1], z = pBuf[o3 + 2];
-            if (x < minX) minX = x; if (x > maxX) maxX = x;
-            if (y < minY) minY = y; if (y > maxY) maxY = y;
-            if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
-        }
-        const cx = 0.5 * (minX + maxX), cy = 0.5 * (minY + maxY), cz = 0.5 * (minZ + maxZ);
+        const rawWorld = !!(extra && extra._rawWorld);
+        let cx = 0, cy = 0, cz = 0;
         let maxR2 = 0;
         const positions = new Float32Array(vCount * 3);
         const normalsOct = new Int16Array(vCount * 2);
+        if (rawWorld) {
+            positions.set(pBuf.subarray(0, vCount * 3));
+        } else {
+            let minX = Infinity, minY = Infinity, minZ = Infinity;
+            let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+            for (let i = 0; i < vCount; i++) {
+                const o3 = i * 3;
+                const x = pBuf[o3], y = pBuf[o3 + 1], z = pBuf[o3 + 2];
+                if (x < minX) minX = x; if (x > maxX) maxX = x;
+                if (y < minY) minY = y; if (y > maxY) maxY = y;
+                if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+            }
+            cx = 0.5 * (minX + maxX); cy = 0.5 * (minY + maxY); cz = 0.5 * (minZ + maxZ);
+            for (let i = 0; i < vCount; i++) {
+                const o3 = i * 3;
+                const x = pBuf[o3] - cx, y = pBuf[o3 + 1] - cy, z = pBuf[o3 + 2] - cz;
+                positions[o3] = x; positions[o3 + 1] = y; positions[o3 + 2] = z;
+                const d2 = x * x + y * y + z * z;
+                if (d2 > maxR2) maxR2 = d2;
+            }
+        }
         for (let i = 0; i < vCount; i++) {
             const o3 = i * 3, o2 = i * 2;
-            const x = pBuf[o3] - cx, y = pBuf[o3 + 1] - cy, z = pBuf[o3 + 2] - cz;
-            positions[o3] = x; positions[o3 + 1] = y; positions[o3 + 2] = z;
-            const d2 = x * x + y * y + z * z;
-            if (d2 > maxR2) maxR2 = d2;
             const nx = nBuf[o3], ny = nBuf[o3 + 1], nz = nBuf[o3 + 2];
             const invL1 = 1 / (Math.abs(nx) + Math.abs(ny) + Math.abs(nz) || 1);
             let ox = nx * invL1, oy = ny * invL1;
@@ -1022,8 +1031,29 @@ function _py2dmolInitSurfaceMesher() {
             radius: Math.sqrt(maxR2),
             caOnly: !!caOnly,
         };
-        if (extra) Object.assign(out, extra);
+        if (extra) {
+            Object.assign(out, extra);
+            delete out._rawWorld;
+        }
+        if (rawWorld) out.rawWorld = true;
         return out;
+    }
+
+    function _resolveNumResidues(atomData, totalAtoms) {
+        let nRes = atomData.nResidues;
+        if (!(nRes > 0)) {
+            const rawOwners = atomData.owners;
+            if (rawOwners && rawOwners.length) {
+                const uniqOwners = new Set();
+                for (let i = 0; i < rawOwners.length; i++) {
+                    if (rawOwners[i] >= 0) uniqOwners.add(rawOwners[i]);
+                }
+                nRes = uniqOwners.size || Math.max(1, Math.round(totalAtoms / 8));
+            } else {
+                nRes = 100;
+            }
+        }
+        return nRes;
     }
 
     /**
@@ -1055,18 +1085,7 @@ function _py2dmolInitSurfaceMesher() {
         if (!totalAtoms) return null;
 
         const caOnly = !!(o.caOnly || atomData.caOnly);
-        let nRes = atomData.nResidues;
-        if (!(nRes > 0)) {
-            if (rawOwners && rawOwners.length) {
-                const uniqOwners = new Set();
-                for (let i = 0; i < rawOwners.length; i++) {
-                    if (rawOwners[i] >= 0) uniqOwners.add(rawOwners[i]);
-                }
-                nRes = uniqOwners.size || Math.max(1, Math.round(totalAtoms / 8));
-            } else {
-                nRes = 100;
-            }
-        }
+        const nRes = _resolveNumResidues(atomData, totalAtoms);
         const small = (o.adaptSmall && !caOnly) ? Math.max(0, Math.min(1, (300 - nRes) / 200)) : 0;
         const shrink = 1 - 0.36 * small;
         const baseSigma = caOnly ? Math.max(o.sigma, 3.3) : o.sigma * shrink;
@@ -1227,7 +1246,201 @@ function _py2dmolInitSurfaceMesher() {
             }, ob);
         }
 
-        return _finalizeSurfaceNetsMesh(ob, caOnly, { closed: true });
+        return _finalizeSurfaceNetsMesh(ob, caOnly, o._rawWorld ? { closed: true, _rawWorld: true } : { closed: true });
+    }
+
+    /**
+     * Partition multi-chain Gaussian input into per-chain atomData shards for parallel worker meshing.
+     * Returns null when single-chain, too small, or dominated by one chain (so sharding won't help).
+     */
+    function shardGaussianInput(atomData, maxShards, minAtoms) {
+        if (!atomData || !atomData.coords || !atomData.coords.length) return null;
+        const limit = Math.max(1, (maxShards | 0) || 4);
+        const min = (minAtoms !== undefined) ? (minAtoms | 0) : 4000;
+        if (limit < 2) return null;
+
+        const rawCoords = atomData.coords;
+        const rawOwners = atomData.owners;
+        const rawChains = atomData.chains;
+        const totalAtoms = (rawCoords.length / 3) | 0;
+        if (totalAtoms < min) return null;
+
+        const byChain = new Map();
+        let validAtoms = 0;
+        for (let a = 0; a < totalAtoms; a++) {
+            const x = rawCoords[a * 3], y = rawCoords[a * 3 + 1], z = rawCoords[a * 3 + 2];
+            if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
+            const cid = rawChains ? rawChains[a] : 0;
+            let list = byChain.get(cid);
+            if (!list) { list = []; byChain.set(cid, list); }
+            list.push(a);
+            validAtoms++;
+        }
+        if (byChain.size < 2 || validAtoms < min) return null;
+
+        let significant = 0;
+        let maxChainLen = 0;
+        const chainGroups = [];
+        for (const [cid, atoms] of byChain.entries()) {
+            chainGroups.push({ cid, atoms });
+            if (atoms.length >= 250) significant++;
+            if (atoms.length > maxChainLen) maxChainLen = atoms.length;
+        }
+        if (significant < 2 || maxChainLen > 0.85 * validAtoms) return null;
+
+        const nRes = _resolveNumResidues(atomData, totalAtoms);
+        const useU32Chains = (rawChains instanceof Uint32Array || rawChains instanceof Int32Array
+            || (atomData.chainNames && atomData.chainNames.length > 65535));
+        const nShards = Math.min(limit, chainGroups.length);
+        const buckets = new Array(nShards);
+        for (let i = 0; i < nShards; i++) buckets[i] = { count: 0, lists: [] };
+
+        if (chainGroups.length <= limit) {
+            for (let i = 0; i < chainGroups.length; i++) {
+                buckets[i].count = chainGroups[i].atoms.length;
+                buckets[i].lists.push(chainGroups[i].atoms);
+            }
+        } else {
+            const sorted = chainGroups.slice().sort((a, b) => b.atoms.length - a.atoms.length);
+            for (let g = 0; g < sorted.length; g++) {
+                let best = 0;
+                for (let b = 1; b < nShards; b++) {
+                    if (buckets[b].count < buckets[best].count) best = b;
+                }
+                buckets[best].lists.push(sorted[g].atoms);
+                buckets[best].count += sorted[g].atoms.length;
+            }
+        }
+
+        const caOnly = !!atomData.caOnly;
+        const chainNames = atomData.chainNames || [];
+        const shards = new Array(nShards);
+        for (let s = 0; s < nShards; s++) {
+            const count = buckets[s].count;
+            const lists = buckets[s].lists;
+            const coords = new Float32Array(count * 3);
+            const owners = new Int32Array(count);
+            const chains = useU32Chains ? new Uint32Array(count) : new Uint16Array(count);
+            let k = 0;
+            for (let l = 0; l < lists.length; l++) {
+                const atoms = lists[l];
+                for (let j = 0; j < atoms.length; j++) {
+                    const a = atoms[j];
+                    const a3 = a * 3, k3 = k * 3;
+                    coords[k3] = rawCoords[a3];
+                    coords[k3 + 1] = rawCoords[a3 + 1];
+                    coords[k3 + 2] = rawCoords[a3 + 2];
+                    owners[k] = rawOwners ? rawOwners[a] : -1;
+                    chains[k] = rawChains ? rawChains[a] : 0;
+                    k++;
+                }
+            }
+            shards[s] = {
+                coords,
+                owners,
+                chains,
+                chainNames,
+                caOnly,
+                nResidues: nRes,
+            };
+        }
+        return shards;
+    }
+
+    /** Merge per-chain world-space Gaussian meshes with a single centering pass and shared index sizing. */
+    function mergeGaussianMeshes(parts) {
+        if (!Array.isArray(parts) || parts.length === 0) return null;
+        let totalV = 0;
+        let totalI = 0;
+        const valid = [];
+        for (let k = 0; k < parts.length; k++) {
+            const p = parts[k];
+            if (!p || !(p.vertexCount > 0) || !p.indices || !p.indices.length) continue;
+            valid.push(p);
+            totalV += p.vertexCount;
+            totalI += p.indices.length;
+        }
+        if (valid.length === 0 || !totalV || !totalI) return null;
+
+        let minX = Infinity, minY = Infinity, minZ = Infinity;
+        let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+        for (let k = 0; k < valid.length; k++) {
+            const p = valid[k];
+            const pos = p.positions;
+            const vc = p.vertexCount;
+            const ox = p.rawWorld || !p.centre ? 0 : p.centre[0];
+            const oy = p.rawWorld || !p.centre ? 0 : p.centre[1];
+            const oz = p.rawWorld || !p.centre ? 0 : p.centre[2];
+            for (let i = 0; i < vc; i++) {
+                const o3 = i * 3;
+                const x = pos[o3] + ox, y = pos[o3 + 1] + oy, z = pos[o3 + 2] + oz;
+                if (x < minX) minX = x; if (x > maxX) maxX = x;
+                if (y < minY) minY = y; if (y > maxY) maxY = y;
+                if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+            }
+        }
+        const cx = 0.5 * (minX + maxX);
+        const cy = 0.5 * (minY + maxY);
+        const cz = 0.5 * (minZ + maxZ);
+
+        const positions = new Float32Array(totalV * 3);
+        const normalsOct = new Int16Array(totalV * 2);
+        const enclosure = new Uint8Array(totalV * 4);
+        const resIds = new Float32Array(totalV);
+        const indices = (totalV < 65535) ? new Uint16Array(totalI) : new Uint32Array(totalI);
+
+        let maxR2 = 0;
+        let vOff = 0;
+        let iOff = 0;
+        let allClosed = true;
+        for (let k = 0; k < valid.length; k++) {
+            const p = valid[k];
+            const vc = p.vertexCount;
+            const pos = p.positions;
+            const ox = (p.rawWorld || !p.centre ? 0 : p.centre[0]) - cx;
+            const oy = (p.rawWorld || !p.centre ? 0 : p.centre[1]) - cy;
+            const oz = (p.rawWorld || !p.centre ? 0 : p.centre[2]) - cz;
+            const vOff3 = vOff * 3;
+            for (let i = 0; i < vc; i++) {
+                const o3 = i * 3;
+                const d3 = vOff3 + o3;
+                const x = pos[o3] + ox;
+                const y = pos[o3 + 1] + oy;
+                const z = pos[o3 + 2] + oz;
+                positions[d3] = x;
+                positions[d3 + 1] = y;
+                positions[d3 + 2] = z;
+                const r2 = x * x + y * y + z * z;
+                if (r2 > maxR2) maxR2 = r2;
+            }
+            normalsOct.set(p.normalsOct, vOff * 2);
+            enclosure.set(p.enclosure, vOff * 4);
+            resIds.set(p.resIds, vOff);
+
+            const idxSrc = p.indices;
+            const ic = idxSrc.length;
+            for (let i = 0; i < ic; i++) {
+                indices[iOff + i] = idxSrc[i] + vOff;
+            }
+            if (p.closed === false) allClosed = false;
+            vOff += vc;
+            iOff += ic;
+        }
+
+        return {
+            positions,
+            normalsOct,
+            enclosure,
+            resIds,
+            indices,
+            indexBits: totalV < 65535 ? 16 : 32,
+            vertexCount: totalV,
+            triCount: (totalI / 3) | 0,
+            centre: [cx, cy, cz],
+            radius: Math.sqrt(maxR2),
+            caOnly: !!valid[0].caOnly,
+            closed: allClosed,
+        };
     }
 
     function _estimatePointLatticeSpacing(pts, nPts) {
@@ -1860,6 +2073,8 @@ function _py2dmolInitSurfaceMesher() {
         normalizeTransform,
         extractIsosurfaceInput,
         buildGaussianSurface,
+        shardGaussianInput,
+        mergeGaussianMeshes,
         buildScalarFieldIsosurface,
         buildSpatialHash,
         projectPointsToSurface,

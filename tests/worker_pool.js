@@ -20,7 +20,7 @@ const ROOT = path.dirname(__dirname);
 // every fresh clone ran it. The input is committed now (tests/fixtures/bcif/,
 // provenance in SOURCES.txt), a missing or altered file fails by name, and a
 // count short of EXPECTED_CHECKS fails the run.
-const EXPECTED_CHECKS = 10;
+const EXPECTED_CHECKS = 11;
 const BCIF_FIXTURES = path.join(__dirname, 'fixtures', 'bcif');
 
 function readBcifFixture(name) {
@@ -891,6 +891,72 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
 
         envAbort.py2dmolWorkers.terminate();
         console.log('PASS AbortSignal pre-abort, mid-parse worker cancel/replace (PF18), queued cancel, and listener cleanup');
+        passed++;
+    }
+
+    // 11. W6 parallel per-chain surface sharding & single-chain / CSP fallback preservation
+    {
+        const mkSurfaceInput = (chainCounts) => {
+            let total = 0;
+            for (const c of chainCounts) total += c;
+            const coords = new Float32Array(total * 3);
+            const owners = new Int32Array(total);
+            const chains = new Uint16Array(total);
+            const chainNames = chainCounts.map((_, ci) => String.fromCharCode(65 + ci));
+            let k = 0;
+            for (let ci = 0; ci < chainCounts.length; ci++) {
+                const ox = (ci % 2) * 35;
+                const oy = ((ci / 2) | 0) * 35;
+                for (let j = 0; j < chainCounts[ci]; j++) {
+                    coords[k * 3] = ox + (j % 10) * 1.4;
+                    coords[k * 3 + 1] = oy + (((j / 10) | 0) % 10) * 1.4;
+                    coords[k * 3 + 2] = ((j / 100) | 0) * 1.4;
+                    owners[k] = ci * 200 + ((j / 8) | 0);
+                    chains[k] = ci;
+                    k++;
+                }
+            }
+            return { coords, owners, chains, chainNames, caOnly: false };
+        };
+
+        const envShard = loadEnv('ok');
+        envShard.navigator.hardwareConcurrency = 4;
+        const multi4k = mkSurfaceInput([1000, 1000, 1000, 1000]);
+        const surfaceOpts = { spacing: 1.8, cancelKey: 'w6-shard' };
+        const refSingle = envShard.py2dmolSurfaceMesher.buildGaussianSurface(multi4k, surfaceOpts);
+        envShard.py2dmolWorkers.resetStats();
+        const shardedMesh = await envShard.py2dmolWorkers.buildSurfaceAsync(multi4k, surfaceOpts);
+        const stMulti = envShard.py2dmolWorkers.getStats();
+        assert.strictEqual(stMulti.dispatched, 4, 'W6 dispatches 4 shards across workers');
+        assert(stMulti.peakActiveWorkers >= 2, `W6 runs shards concurrently (peak=${stMulti.peakActiveWorkers})`);
+        assert.strictEqual(stMulti.fallbackCount, 0, 'W6 sharded worker run uses zero fallbacks');
+        assert.strictEqual(shardedMesh.vertexCount, refSingle.vertexCount);
+        assert.strictEqual(shardedMesh.triCount, refSingle.triCount);
+        assert.deepStrictEqual(shardedMesh.centre, refSingle.centre);
+        assert.strictEqual(shardedMesh.closed, true);
+        assert.strictEqual(Buffer.compare(Buffer.from(shardedMesh.positions.buffer), Buffer.from(refSingle.positions.buffer)), 0);
+        assert.strictEqual(Buffer.compare(Buffer.from(shardedMesh.indices.buffer), Buffer.from(refSingle.indices.buffer)), 0);
+
+        // Single-chain >=4000-atom structure still runs on a single worker
+        const single4k = mkSurfaceInput([4000]);
+        envShard.py2dmolWorkers.resetStats();
+        const singleMesh = await envShard.py2dmolWorkers.buildSurfaceAsync(single4k, { spacing: 2.0 });
+        const stOne = envShard.py2dmolWorkers.getStats();
+        assert(singleMesh && singleMesh.vertexCount > 100);
+        assert.strictEqual(stOne.dispatched, 1, 'W6 keeps single-chain complex on 1 worker');
+        assert.strictEqual(stOne.peakActiveWorkers, 1);
+        envShard.py2dmolWorkers.terminate();
+
+        // Blocked workers (csp-async) fall back cleanly for sharded multi-chain build
+        const envCsp = loadEnv('csp-async');
+        envCsp.navigator.hardwareConcurrency = 4;
+        const cspMesh = await envCsp.py2dmolWorkers.buildSurfaceAsync(multi4k, surfaceOpts);
+        const stCsp = envCsp.py2dmolWorkers.getStats();
+        assert.strictEqual(stCsp.fallbackCount, 1, 'W6 CSP-blocked shards fall back once to synchronous mesher');
+        assert.strictEqual(cspMesh.vertexCount, refSingle.vertexCount);
+        assert.strictEqual(cspMesh.triCount, refSingle.triCount);
+        envCsp.py2dmolWorkers.terminate();
+        console.log('PASS W6 parallel per-chain surface sharding & single-chain / CSP fallback');
         passed++;
     }
 
