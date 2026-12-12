@@ -404,6 +404,45 @@ def main():
                 const z5Back = readCenterPx(vA);
                 vA.removePointCloud('z5-front');
 
+                // W1: Sorted point clouds reuse capacity via bufferSubData (0 bufferData after warmup) and drawElementsInstanced
+                const w1Pos = [];
+                const w1PosSurf = [];
+                for (let wi = 0; wi < 400; wi++) {
+                    const wa = wi * 0.25;
+                    w1Pos.push([Math.cos(wa) * 4.0, Math.sin(wa) * 4.0, (wi - 200) * 0.02]);
+                }
+                for (let wi = 0; wi < 100; wi++) {
+                    const wa = wi * 0.4;
+                    w1PosSurf.push([Math.cos(wa) * 2.5, Math.sin(wa) * 2.5, (wi - 50) * 0.04]);
+                }
+                vA.setPointCloud('w1-sphere', { positions: w1Pos, solidColor: '#ef4444', colorMode: 'solid', shape: 'sphere', radius: 0.6, opacity: 0.75 });
+                vA.setPointCloud('w1-surfel', { positions: w1PosSurf, solidColor: '#22c55e', colorMode: 'solid', shape: 'surfel', radius: 0.5, opacity: 0.65 });
+                setViewZ(R_ID, 12);
+                vA.render('w1-warmup');
+                const glW1 = GPU._layersBridge.getGL();
+                const w1OrigBD = glW1.bufferData.bind(glW1);
+                const w1OrigBSD = glW1.bufferSubData.bind(glW1);
+                const w1OrigDEI = glW1.drawElementsInstanced.bind(glW1);
+                const w1OrigDAI = glW1.drawArraysInstanced.bind(glW1);
+                const w1Counts = { bufferData: 0, bufferSubData: 0, drawElementsInstanced: 0, drawArraysInstanced: 0 };
+                glW1.bufferData = function (...a) { w1Counts.bufferData++; return w1OrigBD(...a); };
+                glW1.bufferSubData = function (...a) { w1Counts.bufferSubData++; return w1OrigBSD(...a); };
+                glW1.drawElementsInstanced = function (...a) { w1Counts.drawElementsInstanced++; return w1OrigDEI(...a); };
+                glW1.drawArraysInstanced = function (...a) { w1Counts.drawArraysInstanced++; return w1OrigDAI(...a); };
+                for (let wk = 1; wk <= 4; wk++) {
+                    const wa = wk * 0.17;
+                    const wc = Math.cos(wa), ws = Math.sin(wa);
+                    setViewZ([[wc, 0, ws], [0, 1, 0], [-ws, 0, wc]], 12);
+                    vA.render('w1-step-' + wk);
+                }
+                glW1.bufferData = w1OrigBD;
+                glW1.bufferSubData = w1OrigBSD;
+                glW1.drawElementsInstanced = w1OrigDEI;
+                glW1.drawArraysInstanced = w1OrigDAI;
+                const w1GlErr = glW1.getError();
+                vA.removePointCloud('w1-sphere');
+                vA.removePointCloud('w1-surfel');
+
                 // P1: Explicit grid-cluster palette coloring, zero-remesh palette update & tightness vs blobbiness footprint
                 const readHalvesStats = (inst) => {
                     inst.render('palette-blob-test');
@@ -904,6 +943,8 @@ def main():
                     z4Back,
                     z5Front,
                     z5Back,
+                    w1Counts,
+                    w1GlErr,
                     p1TightStats,
                     p1RecolorSameMesh,
                     p1RecolorStats,
@@ -1028,6 +1069,15 @@ def main():
     z5f, z5b = res["z5Front"], res["z5Back"]
     assert z5f[0] > 150 and z5f[0] > z5f[2] + 80, f"Z5 front view must be RED-dominant, got {z5f}"
     assert z5b[2] > 150 and z5b[2] > z5b[0] + 80, f"Z5 180-deg view must flip to BLUE-dominant, got {z5b}"
+
+    # W1: Sorted point-cloud bufferSubData reuse + indexed quad drawElementsInstanced
+    w1c = res["w1Counts"]
+    assert w1c["bufferData"] == 0, f"W1 expected 0 gl.bufferData after warmup, got {w1c}"
+    assert w1c["bufferSubData"] >= 4, f"W1 expected >= 4 gl.bufferSubData uploads, got {w1c}"
+    assert w1c["drawElementsInstanced"] >= 8 and w1c["drawArraysInstanced"] == 0, (
+        f"W1 expected indexed drawElementsInstanced only, got {w1c}"
+    )
+    assert res["w1GlErr"] == 0, f"W1 expected glErr == 0, got {res['w1GlErr']}"
 
     # P1: Multi-pocket palette coloring, zero-remesh recolor & tightness vs blobbiness pixel span
     pt, pr, pb = res["p1TightStats"], res["p1RecolorStats"], res["p1BlobbyStats"]
