@@ -12,15 +12,34 @@
 
 if (typeof window === 'undefined') return;
 
-let progPoints = null;
+let progPointsNoDepth = null;
+let progPointsDepth = null;
 let progsFailed = false;
-let pointLocs = null;
+let locsNoDepth = null;
+let locsDepth = null;
+let consDepthChecked = false;
+let hasConsDepth = false;
 let quadCornerVbo = null;
+let quadIbo = null;
 let pointVao = null;
 let sharedOrderVbo = null;
+let sharedOrderCap = 0;
 let lastOrderUploadOwner = null;
 let lastOrderUploadKey = '';
 let lastOrderUploadLen = 0;
+
+let _frameB = null;
+let _frameAux = null;
+let _frameParams = null;
+let _frameShared = null;
+let _frameStamp = 0;
+let _noDepthFrameStamp = -1;
+let _depthFrameStamp = -1;
+let _noDepthUseOrder = -1;
+let _noDepthOpaquePass = -1;
+let _depthUseOrder = -1;
+let _depthOpaquePass = -1;
+let _activeProg = null;
 
 const cloudGlMap = new Map();
 let sortCache = new WeakMap();
@@ -75,61 +94,119 @@ function _deleteCloudRec(gl, c) {
     } catch (_) {}
 }
 
-function ensurePrograms(B, gl, aux) {
-    if (progsFailed) return false;
-    const S = _shaders();
-    if (!S) { progsFailed = true; return false; }
+const POINT_EXTRA_UNIFORMS = [
+    'uShift', 'uPxScale', 'uSizeScale', 'uDefaultRad', 'uSpace', 'uColorMode',
+    'uUseOrder', 'uFrontCapZ', 'uTexMask', 'uTexShift', 'uHasColTex', 'uFilterOn',
+    'uFilterMin', 'uFilterMax', 'uShape', 'uCmapTex', 'uCmapRev',
+    'uOpaquePass', 'uValMin', 'uValMax', 'uOpacity',
+    'uScalarAlphaOn', 'uAlphaRange', 'uAlphaBounds', 'uAlphaPow',
+    'uAlphaDiscard', 'uAlphaCutoff', 'uAlphaRev', 'uSolidCol',
+    'uCatPalTex', 'uPosRadTex', 'uNormValTex', 'uMetaTex', 'uColTex',
+];
 
-    if (!progPoints) {
-        const resP = B.linkProgs([['layersPoints', S.POINT_VS, S.buildPointFS(B.CLIP_GLSL)]], true);
-        if (!resP || !resP.prog) {
-            progsFailed = true;
-            return false;
-        }
-        progPoints = resP.prog;
-        pointLocs = aux.getCommonFrameLocs(gl, progPoints, [
-            'uShift', 'uPxScale', 'uSizeScale', 'uDefaultRad', 'uSpace', 'uColorMode',
-            'uUseOrder', 'uTexMask', 'uTexShift', 'uHasColTex', 'uFilterOn',
-            'uFilterMin', 'uFilterMax', 'uShape', 'uCmapTex', 'uCmapRev',
-            'uWriteDepth', 'uOpaquePass', 'uValMin', 'uValMax', 'uOpacity',
-            'uScalarAlphaOn', 'uAlphaRange', 'uAlphaBounds', 'uAlphaPow',
-            'uAlphaDiscard', 'uAlphaCutoff', 'uAlphaRev', 'uSolidCol',
-            'uCatPalTex', 'uPosRadTex', 'uNormValTex', 'uMetaTex', 'uColTex',
-        ], ['aCorner', 'aPointIdx']);
-        gl.useProgram(progPoints);
-        if (pointLocs.uCmapTex) gl.uniform1i(pointLocs.uCmapTex, 5);
-        if (pointLocs.uCatPalTex) gl.uniform1i(pointLocs.uCatPalTex, 6);
-        if (pointLocs.uPosRadTex) gl.uniform1i(pointLocs.uPosRadTex, 9);
-        if (pointLocs.uNormValTex) gl.uniform1i(pointLocs.uNormValTex, 10);
-        if (pointLocs.uMetaTex) gl.uniform1i(pointLocs.uMetaTex, 11);
-        if (pointLocs.uColTex) gl.uniform1i(pointLocs.uColTex, 12);
-    }
+function _bindPointSamplerLocs(gl, prog, locs, frontCapZ) {
+    gl.useProgram(prog);
+    if (locs.uCmapTex) gl.uniform1i(locs.uCmapTex, 5);
+    if (locs.uCatPalTex) gl.uniform1i(locs.uCatPalTex, 6);
+    if (locs.uPosRadTex) gl.uniform1i(locs.uPosRadTex, 9);
+    if (locs.uNormValTex) gl.uniform1i(locs.uNormValTex, 10);
+    if (locs.uMetaTex) gl.uniform1i(locs.uMetaTex, 11);
+    if (locs.uColTex) gl.uniform1i(locs.uColTex, 12);
+    if (locs.uFrontCapZ) gl.uniform1i(locs.uFrontCapZ, frontCapZ ? 1 : 0);
+}
+
+function _ensurePointBuffers(gl, aux) {
+    if (pointVao && quadCornerVbo && quadIbo && sharedOrderVbo) return true;
     if (!quadCornerVbo) {
-        quadCornerVbo = aux.makeStaticVbo(gl, gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1]));
+        quadCornerVbo = aux.makeStaticVbo(gl, gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, 1, 1, -1, 1]));
     }
     if (!sharedOrderVbo) {
         sharedOrderVbo = gl.createBuffer();
         gl.bindBuffer(gl.ARRAY_BUFFER, sharedOrderVbo);
         gl.bufferData(gl.ARRAY_BUFFER, 16, gl.DYNAMIC_DRAW);
+        sharedOrderCap = 16;
     }
     if (!pointVao) {
         pointVao = gl.createVertexArray();
         gl.bindVertexArray(pointVao);
-        if (pointLocs.aCorner >= 0) {
-            gl.bindBuffer(gl.ARRAY_BUFFER, quadCornerVbo);
-            gl.enableVertexAttribArray(pointLocs.aCorner);
-            gl.vertexAttribPointer(pointLocs.aCorner, 2, gl.FLOAT, false, 0, 0);
-            gl.vertexAttribDivisor(pointLocs.aCorner, 0);
-        }
-        if (pointLocs.aPointIdx >= 0) {
-            gl.bindBuffer(gl.ARRAY_BUFFER, sharedOrderVbo);
-            gl.disableVertexAttribArray(pointLocs.aPointIdx);
-            gl.vertexAttribDivisor(pointLocs.aPointIdx, 1);
-            gl.vertexAttrib1f(pointLocs.aPointIdx, 0.0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, quadCornerVbo);
+        gl.enableVertexAttribArray(0);
+        gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+        gl.vertexAttribDivisor(0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, sharedOrderVbo);
+        gl.disableVertexAttribArray(1);
+        gl.vertexAttribDivisor(1, 1);
+        gl.vertexAttrib1f(1, 0.0);
+        if (!quadIbo) {
+            quadIbo = aux.makeStaticVbo(gl, gl.ELEMENT_ARRAY_BUFFER, new Uint8Array([0, 1, 2, 0, 2, 3]));
+        } else {
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, quadIbo);
         }
         gl.bindVertexArray(null);
     }
-    return !!(progPoints && pointVao);
+    return !!(pointVao && quadCornerVbo && quadIbo && sharedOrderVbo);
+}
+
+function _ensurePointVariant(gl, needDepth) {
+    if (progsFailed) return null;
+    const S = _shaders();
+    if (!S || !_frameB || !_frameAux) { progsFailed = true; return null; }
+    if (!_ensurePointBuffers(gl, _frameAux)) { progsFailed = true; return null; }
+
+    if (needDepth) {
+        if (!progPointsDepth) {
+            if (!consDepthChecked) {
+                hasConsDepth = !!gl.getExtension('EXT_conservative_depth');
+                consDepthChecked = true;
+            }
+            const res = _frameB.linkProgs([[
+                'layersPointsDepth',
+                S.POINT_VS,
+                S.buildPointFS(_frameB.CLIP_GLSL, { writeDepth: true, conservativeDepth: hasConsDepth }),
+            ]], true);
+            if (!res || !res.prog) {
+                progsFailed = true;
+                return null;
+            }
+            progPointsDepth = res.prog;
+            locsDepth = _frameAux.getCommonFrameLocs(gl, progPointsDepth, POINT_EXTRA_UNIFORMS, ['aCorner', 'aPointIdx']);
+            _bindPointSamplerLocs(gl, progPointsDepth, locsDepth, hasConsDepth);
+            _depthFrameStamp = -1;
+            _depthUseOrder = -1;
+            _depthOpaquePass = -1;
+            _activeProg = progPointsDepth;
+        }
+        return { prog: progPointsDepth, locs: locsDepth };
+    }
+
+    if (!progPointsNoDepth) {
+        const res = _frameB.linkProgs([[
+            'layersPointsNoDepth',
+            S.POINT_VS,
+            S.buildPointFS(_frameB.CLIP_GLSL, { writeDepth: false }),
+        ]], true);
+        if (!res || !res.prog) {
+            progsFailed = true;
+            return null;
+        }
+        progPointsNoDepth = res.prog;
+        locsNoDepth = _frameAux.getCommonFrameLocs(gl, progPointsNoDepth, POINT_EXTRA_UNIFORMS, ['aCorner', 'aPointIdx']);
+        _bindPointSamplerLocs(gl, progPointsNoDepth, locsNoDepth, false);
+        _noDepthFrameStamp = -1;
+        _noDepthUseOrder = -1;
+        _noDepthOpaquePass = -1;
+        _activeProg = progPointsNoDepth;
+    }
+    return { prog: progPointsNoDepth, locs: locsNoDepth };
+}
+
+function ensurePrograms(B, gl, aux) {
+    if (progsFailed) return false;
+    const S = _shaders();
+    if (!S) { progsFailed = true; return false; }
+    _frameB = B;
+    _frameAux = aux;
+    return true;
 }
 
 function _syncCloudGl(gl, renderer, cloud, aux, shared) {
@@ -339,7 +416,7 @@ function _buildSortedPass(renderer, passKey, clouds, params) {
     }
     const cached = rCache.get(passKey);
     if (cached && cached.sig === sig) {
-        return { sig, orderF32: cached.orderF32, runs: cached.runs, total: cached.total };
+        return cached;
     }
 
     _ensureSortScratch(maxTotal);
@@ -385,8 +462,9 @@ function _buildSortedPass(renderer, passKey, clouds, params) {
         }
     }
 
+    let orderBuf = (cached && cached.orderBuf) ? cached.orderBuf : null;
     if (m === 0) {
-        const empty = { sig, orderF32: null, runs: [], total: 0 };
+        const empty = { sig, orderBuf, orderView: null, runs: [], total: 0 };
         rCache.set(passKey, empty);
         return empty;
     }
@@ -428,14 +506,18 @@ function _buildSortedPass(renderer, passKey, clouds, params) {
         }
     }
 
-    const orderF32 = new Float32Array(m);
+    if (!orderBuf || orderBuf.length < m) {
+        let cap = orderBuf ? orderBuf.length : 64;
+        while (cap < m) cap *= 2;
+        orderBuf = new Float32Array(cap);
+    }
     const runs = [];
     let curCi = -1;
     let curStart = 0;
     for (let i = 0; i < m; i++) {
         const p = _sortPermA[i];
         const ci = _sortCloudIdx[p];
-        orderF32[i] = _sortPointIdx[p];
+        orderBuf[i] = _sortPointIdx[p];
         if (ci !== curCi) {
             if (curCi >= 0) runs.push({ ci: curCi, start: curStart, count: i - curStart });
             curCi = ci;
@@ -444,21 +526,64 @@ function _buildSortedPass(renderer, passKey, clouds, params) {
     }
     if (curCi >= 0) runs.push({ ci: curCi, start: curStart, count: m - curStart });
 
-    const out = { sig, orderF32, runs, total: m };
+    const out = { sig, orderBuf, orderView: orderBuf.subarray(0, m), runs, total: m };
     rCache.set(passKey, out);
     return out;
 }
 
 function bindFrameUniforms(gl, B, params, aux, shared) {
-    gl.useProgram(progPoints);
-    aux.bindCommonFrameUniforms(gl, pointLocs, params, shared.rotBuf, shared.clipBuf);
-    gl.uniform3f(pointLocs.uShift, -params.centre[0], -params.centre[1], -params.centre[2]);
-    gl.uniform1f(pointLocs.uPxScale, B.getPixelRatio());
+    _frameB = B;
+    _frameAux = aux;
+    _frameParams = params;
+    _frameShared = shared;
+    _frameStamp++;
+    _activeProg = null;
 }
 
-function _bindPointCloudUniforms(gl, cloud, sync, targetDepthMode, aux, shared) {
+function _usePointProgram(gl, needDepth, useOrder, opaquePass) {
+    const v = _ensurePointVariant(gl, needDepth);
+    if (!v) return null;
+    const { prog, locs } = v;
+    if (_activeProg !== prog) {
+        gl.useProgram(prog);
+        _activeProg = prog;
+    }
+    const stamp = needDepth ? _depthFrameStamp : _noDepthFrameStamp;
+    if (stamp !== _frameStamp && _frameParams && _frameAux && _frameShared && _frameB) {
+        _frameAux.bindCommonFrameUniforms(gl, locs, _frameParams, _frameShared.rotBuf, _frameShared.clipBuf);
+        gl.uniform3f(locs.uShift, -_frameParams.centre[0], -_frameParams.centre[1], -_frameParams.centre[2]);
+        gl.uniform1f(locs.uPxScale, _frameB.getPixelRatio());
+        if (needDepth) _depthFrameStamp = _frameStamp;
+        else _noDepthFrameStamp = _frameStamp;
+    }
+    if (needDepth) {
+        if (_depthUseOrder !== useOrder) {
+            gl.uniform1i(locs.uUseOrder, useOrder);
+            _depthUseOrder = useOrder;
+        }
+        if (_depthOpaquePass !== opaquePass) {
+            gl.uniform1i(locs.uOpaquePass, opaquePass);
+            _depthOpaquePass = opaquePass;
+        }
+    } else {
+        if (_noDepthUseOrder !== useOrder) {
+            gl.uniform1i(locs.uUseOrder, useOrder);
+            _noDepthUseOrder = useOrder;
+        }
+        if (_noDepthOpaquePass !== opaquePass) {
+            gl.uniform1i(locs.uOpaquePass, opaquePass);
+            _noDepthOpaquePass = opaquePass;
+        }
+    }
+    return locs;
+}
+
+function _shapeIndex(cloud) {
+    return cloud.shape === 'disc' ? 1 : (cloud.shape === 'surfel' ? 2 : (cloud.shape === 'glow' ? 3 : 0));
+}
+
+function _bindPointCloudUniforms(gl, locs, cloud, sync, shapeIdx, aux, shared) {
     const rec = sync.rec;
-    const shapeIdx = cloud.shape === 'disc' ? 1 : (cloud.shape === 'surfel' ? 2 : (cloud.shape === 'glow' ? 3 : 0));
     const modeIdx = cloud.colorMode === 'scalar' ? 1 : (cloud.colorMode === 'category' ? 2 : (cloud.colorMode === 'colors' ? 3 : 0));
     const fltCh = cloud.filterChannel ? cloud.channels[cloud.filterChannel] : null;
     const hasFlt = !!(fltCh && Array.isArray(cloud.filterRange) && cloud.filterRange.length >= 2);
@@ -468,7 +593,7 @@ function _bindPointCloudUniforms(gl, cloud, sync, targetDepthMode, aux, shared) 
 
     gl.activeTexture(gl.TEXTURE5);
     gl.bindTexture(gl.TEXTURE_2D, cm.tex);
-    gl.uniform1f(pointLocs.uCmapRev, cm.rev);
+    gl.uniform1f(locs.uCmapRev, cm.rev);
 
     gl.activeTexture(gl.TEXTURE6);
     gl.bindTexture(gl.TEXTURE_2D, sync.catTex);
@@ -485,35 +610,30 @@ function _bindPointCloudUniforms(gl, cloud, sync, targetDepthMode, aux, shared) 
     gl.activeTexture(gl.TEXTURE12);
     gl.bindTexture(gl.TEXTURE_2D, rec.hasColTex ? rec.colTex : shared.unitDummyCatTex);
 
-    gl.uniform1i(pointLocs.uShape, shapeIdx);
-    gl.uniform1i(pointLocs.uColorMode, modeIdx);
-    gl.uniform1i(pointLocs.uWriteDepth, (shapeIdx === 0 && targetDepthMode !== 'front') ? 1 : 0);
-    gl.uniform1f(pointLocs.uSizeScale, cloud.sizeScale);
-    gl.uniform1f(pointLocs.uDefaultRad, cloud.radii ? 1.0 : cloud.radius);
-    gl.uniform1i(pointLocs.uSpace, cloud.space === 'view' ? 1 : 0);
-    gl.uniform1i(pointLocs.uTexMask, rec.texMask);
-    gl.uniform1i(pointLocs.uTexShift, rec.texShift);
-    gl.uniform1i(pointLocs.uHasColTex, rec.hasColTex ? 1 : 0);
-    gl.uniform1f(pointLocs.uFilterOn, hasFlt ? 1.0 : 0.0);
-    gl.uniform1f(pointLocs.uFilterMin, fMin);
-    gl.uniform1f(pointLocs.uFilterMax, fMax);
-    gl.uniform1f(pointLocs.uValMin, cloud.vmin);
-    gl.uniform1f(pointLocs.uValMax, cloud.vmax);
-    gl.uniform1f(pointLocs.uOpacity, cloud.opacity);
-    aux.bindScalarAlphaUniforms(gl, pointLocs, cloud.scalarOpacity, cloud.vmin, cloud.vmax);
-    gl.uniform3f(pointLocs.uSolidCol, cloud.solidColor[0], cloud.solidColor[1], cloud.solidColor[2]);
-    return shapeIdx;
+    gl.uniform1i(locs.uShape, shapeIdx);
+    gl.uniform1i(locs.uColorMode, modeIdx);
+    gl.uniform1f(locs.uSizeScale, cloud.sizeScale);
+    gl.uniform1f(locs.uDefaultRad, cloud.radii ? 1.0 : cloud.radius);
+    gl.uniform1i(locs.uSpace, cloud.space === 'view' ? 1 : 0);
+    gl.uniform1i(locs.uTexMask, rec.texMask);
+    gl.uniform1i(locs.uTexShift, rec.texShift);
+    gl.uniform1i(locs.uHasColTex, rec.hasColTex ? 1 : 0);
+    gl.uniform1f(locs.uFilterOn, hasFlt ? 1.0 : 0.0);
+    gl.uniform1f(locs.uFilterMin, fMin);
+    gl.uniform1f(locs.uFilterMax, fMax);
+    gl.uniform1f(locs.uValMin, cloud.vmin);
+    gl.uniform1f(locs.uValMax, cloud.vmax);
+    gl.uniform1f(locs.uOpacity, cloud.opacity);
+    aux.bindScalarAlphaUniforms(gl, locs, cloud.scalarOpacity, cloud.vmin, cloud.vmax);
+    gl.uniform3f(locs.uSolidCol, cloud.solidColor[0], cloud.solidColor[1], cloud.solidColor[2]);
 }
 
 function drawUnsortedClouds(gl, clouds, syncs, targetDepthMode, isOpaque, darkPaper, aux, shared) {
     if (!clouds.length) return;
+    if (!_ensurePointBuffers(gl, aux)) return;
     gl.bindVertexArray(pointVao);
-    if (pointLocs.aPointIdx >= 0) {
-        gl.disableVertexAttribArray(pointLocs.aPointIdx);
-        gl.vertexAttrib1f(pointLocs.aPointIdx, 0.0);
-    }
-    gl.uniform1i(pointLocs.uUseOrder, 0);
-    gl.uniform1i(pointLocs.uOpaquePass, isOpaque ? 1 : 0);
+    gl.disableVertexAttribArray(1);
+    gl.vertexAttrib1f(1, 0.0);
 
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
@@ -525,14 +645,21 @@ function drawUnsortedClouds(gl, clouds, syncs, targetDepthMode, isOpaque, darkPa
         gl.enable(gl.BLEND);
     }
 
+    const opaqueVal = isOpaque ? 1 : 0;
+    const allowDepth = targetDepthMode !== 'front';
     for (let i = 0; i < clouds.length; i++) {
-        const shapeIdx = _bindPointCloudUniforms(gl, clouds[i], syncs[i], targetDepthMode, aux, shared);
+        const shapeIdx = _shapeIndex(clouds[i]);
+        const needDepth = allowDepth && shapeIdx === 0;
+        const locs = _usePointProgram(gl, needDepth, 0, opaqueVal);
+        if (!locs) break;
+        _bindPointCloudUniforms(gl, locs, clouds[i], syncs[i], shapeIdx, aux, shared);
         if (!isOpaque) {
             if (shapeIdx === 3 && darkPaper) gl.blendFunc(gl.ONE, gl.ONE);
             else gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         }
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, syncs[i].n);
+        gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_BYTE, 0, syncs[i].n);
     }
+    _activeProg = null;
     gl.bindVertexArray(null);
 }
 
@@ -540,22 +667,29 @@ function drawSortedPass(gl, renderer, passKey, clouds, syncs, params, targetDept
     if (!clouds.length) return;
     const sorted = _buildSortedPass(renderer, passKey, clouds, params);
     if (!sorted || sorted.total <= 0) return;
+    if (!_ensurePointBuffers(gl, aux)) return;
 
     gl.bindVertexArray(pointVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, sharedOrderVbo);
+    const uploadKey = `${passKey}|${sorted.sig}`;
     const needUpload = lastOrderUploadOwner !== renderer
-        || lastOrderUploadKey !== sorted.sig
+        || lastOrderUploadKey !== uploadKey
         || lastOrderUploadLen !== sorted.total;
     if (needUpload) {
-        gl.bufferData(gl.ARRAY_BUFFER, sorted.orderF32, gl.DYNAMIC_DRAW);
+        const view = sorted.orderView;
+        const needBytes = view.byteLength;
+        if (needBytes > sharedOrderCap) {
+            let nextCap = Math.max(256, sharedOrderCap || 16);
+            while (nextCap < needBytes) nextCap *= 2;
+            gl.bufferData(gl.ARRAY_BUFFER, nextCap, gl.DYNAMIC_DRAW);
+            sharedOrderCap = nextCap;
+        }
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, view);
         lastOrderUploadOwner = renderer;
-        lastOrderUploadKey = sorted.sig;
+        lastOrderUploadKey = uploadKey;
         lastOrderUploadLen = sorted.total;
     }
-    if (pointLocs.aPointIdx >= 0) gl.enableVertexAttribArray(pointLocs.aPointIdx);
-
-    gl.uniform1i(pointLocs.uUseOrder, 1);
-    gl.uniform1i(pointLocs.uOpaquePass, 0);
+    gl.enableVertexAttribArray(1);
 
     if (targetDepthMode === 'front') {
         gl.disable(gl.DEPTH_TEST);
@@ -569,21 +703,28 @@ function drawSortedPass(gl, renderer, passKey, clouds, syncs, params, targetDept
 
     let lastCi = -1;
     let lastShapeIdx = -1;
+    const allowDepth = targetDepthMode !== 'front';
     for (let ri = 0; ri < sorted.runs.length; ri++) {
         const run = sorted.runs[ri];
         if (run.ci !== lastCi) {
-            lastShapeIdx = _bindPointCloudUniforms(gl, clouds[run.ci], syncs[run.ci], targetDepthMode, aux, shared);
+            const c = clouds[run.ci];
+            const shapeIdx = _shapeIndex(c);
+            const needDepth = allowDepth && shapeIdx === 0;
+            const locs = _usePointProgram(gl, needDepth, 1, 0);
+            if (!locs) break;
+            _bindPointCloudUniforms(gl, locs, c, syncs[run.ci], shapeIdx, aux, shared);
+            lastShapeIdx = shapeIdx;
             lastCi = run.ci;
         }
         if (lastShapeIdx === 3 && darkPaper) gl.blendFunc(gl.ONE, gl.ONE);
         else gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-        if (pointLocs.aPointIdx >= 0) {
-            gl.bindBuffer(gl.ARRAY_BUFFER, sharedOrderVbo);
-            gl.vertexAttribPointer(pointLocs.aPointIdx, 1, gl.FLOAT, false, 0, run.start * 4);
-        }
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, run.count);
+        gl.bindBuffer(gl.ARRAY_BUFFER, sharedOrderVbo);
+        gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 0, run.start * 4);
+        gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_BYTE, 0, run.count);
     }
-    if (pointLocs.aPointIdx >= 0) gl.disableVertexAttribArray(pointLocs.aPointIdx);
+    gl.disableVertexAttribArray(1);
+    gl.vertexAttrib1f(1, 0.0);
+    _activeProg = null;
     gl.bindVertexArray(null);
 }
 
@@ -700,15 +841,23 @@ function releaseOwner(gl, canDel, renderer) {
 
 function resetGL(gl, canDel) {
     if (canDel) {
-        if (progPoints) try { gl.deleteProgram(progPoints); } catch (_) {}
+        if (progPointsNoDepth) try { gl.deleteProgram(progPointsNoDepth); } catch (_) {}
+        if (progPointsDepth) try { gl.deleteProgram(progPointsDepth); } catch (_) {}
         if (pointVao) try { gl.deleteVertexArray(pointVao); } catch (_) {}
         if (quadCornerVbo) try { gl.deleteBuffer(quadCornerVbo); } catch (_) {}
+        if (quadIbo) try { gl.deleteBuffer(quadIbo); } catch (_) {}
         if (sharedOrderVbo) try { gl.deleteBuffer(sharedOrderVbo); } catch (_) {}
         for (const c of cloudGlMap.values()) _deleteCloudRec(gl, c);
     }
-    progPoints = null; progsFailed = false; pointLocs = null;
-    pointVao = null; quadCornerVbo = null; sharedOrderVbo = null;
+    progPointsNoDepth = null; progPointsDepth = null;
+    progsFailed = false; locsNoDepth = null; locsDepth = null;
+    consDepthChecked = false; hasConsDepth = false;
+    pointVao = null; quadCornerVbo = null; quadIbo = null; sharedOrderVbo = null; sharedOrderCap = 0;
     lastOrderUploadOwner = null; lastOrderUploadKey = ''; lastOrderUploadLen = 0;
+    _frameB = null; _frameAux = null; _frameParams = null; _frameShared = null;
+    _frameStamp = 0; _noDepthFrameStamp = -1; _depthFrameStamp = -1;
+    _noDepthUseOrder = -1; _noDepthOpaquePass = -1;
+    _depthUseOrder = -1; _depthOpaquePass = -1; _activeProg = null;
     sortCache = new WeakMap();
     cloudGlMap.clear();
 }

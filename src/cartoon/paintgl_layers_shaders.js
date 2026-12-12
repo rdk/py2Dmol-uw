@@ -324,8 +324,8 @@ void main() {
 const POINT_VS = `#version 300 es
 precision highp float;
 precision highp int;
-in vec2 aCorner;
-in float aPointIdx;
+layout(location = 0) in vec2 aCorner;
+layout(location = 1) in float aPointIdx;
 
 uniform mat3 uRot;
 uniform vec3 uShift;
@@ -340,6 +340,7 @@ uniform float uDefaultRad;
 uniform int uSpace;
 uniform int uColorMode;
 uniform int uUseOrder;
+uniform int uFrontCapZ;
 uniform int uTexMask;
 uniform int uTexShift;
 uniform int uHasColTex;
@@ -401,7 +402,9 @@ void main() {
 
   vec2 centerNdc = vec2(2.0 * v.x * uScale * pe / max(1.0, uSize.x), 2.0 * v.y * uScale * pe / max(1.0, uSize.y));
   vec2 offsetNdc = vec2(2.0 * aCorner.x * rClampPx / max(1.0, uSize.x), 2.0 * aCorner.y * rClampPx / max(1.0, uSize.y));
-  float t01 = (v.z - uZRange.x) / max(1e-6, uZRange.y - uZRange.x);
+  float zQuad = (uFrontCapZ > 0) ? (v.z + rEffA) : v.z;
+  float t01 = (zQuad - uZRange.x) / max(1e-6, uZRange.y - uZRange.x);
+  if (uFrontCapZ > 0) t01 = clamp(t01, 0.0001, 0.9999);
   gl_Position = vec4(centerNdc + offsetNdc, 1.0 - 2.0 * t01, 1.0);
 
   vQuad = aCorner;
@@ -414,11 +417,20 @@ void main() {
 }
 `;
 
-function buildPointFS(clipGlsl) {
+function buildPointFS(clipGlsl, opts) {
+    const writeDepth = !opts || opts.writeDepth !== false;
+    const consDepth = !!(opts && opts.conservativeDepth && writeDepth);
+    const extLine = consDepth ? '#extension GL_EXT_conservative_depth : enable\n' : '';
+    const consDecl = consDepth ? 'layout (depth_greater) out float gl_FragDepth;\n' : '';
+    const depthBlock = writeDepth
+        ? (consDepth
+            ? '  float t01 = (zFrag - uZRange.x) / max(1e-6, uZRange.y - uZRange.x);\n  gl_FragDepth = max(clamp(1.0 - t01, 0.0001, 0.9999), gl_FragCoord.z);\n'
+            : '  float t01 = (zFrag - uZRange.x) / max(1e-6, uZRange.y - uZRange.x);\n  gl_FragDepth = clamp(1.0 - t01, 0.0001, 0.9999);\n')
+        : '';
     return `#version 300 es
-precision highp float;
+${extLine}precision highp float;
 precision highp int;
-${clipGlsl}
+${consDecl}${clipGlsl}
 ${COLORMAP_GLSL}
 
 in vec2 vQuad;
@@ -432,7 +444,6 @@ in float vVisible;
 
 uniform int uShape;
 uniform int uColorMode;
-uniform int uWriteDepth;
 uniform int uOpaquePass;
 uniform float uValMin;
 uniform float uValMax;
@@ -493,13 +504,7 @@ void main() {
   }
 
   if (clipped(zFrag, 1.0)) discard;
-  if (uWriteDepth > 0) {
-    float t01 = (zFrag - uZRange.x) / max(1e-6, uZRange.y - uZRange.x);
-    gl_FragDepth = clamp(1.0 - t01, 0.0001, 0.9999);
-  } else {
-    gl_FragDepth = gl_FragCoord.z;
-  }
-
+${depthBlock}
   vec3 col = uSolidCol;
   float a = uOpacity * alphaMul;
   if (uColorMode == 1) {
