@@ -199,26 +199,29 @@ function registerColormap(name, spec) {
     return { name: cleanName, version, hasAlpha };
 }
 
-function resolveColormap(name, reverse) {
+function resolveColormap(name, reverse, outObj) {
     let key = (typeof name === 'string' && name.trim()) ? name.trim() : 'viridis';
     let rev = !!reverse;
-    const findKey = (k) => (_registry.has(k) ? k : _lowerIndex.get(k.toLowerCase()) || null);
-    let found = findKey(key);
-    if (!found && key.toLowerCase().endsWith('_r')) {
-        const base = findKey(key.slice(0, -2));
-        if (base) {
-            found = base;
-            rev = !rev;
+    let found = _registry.has(key) ? key : (_lowerIndex.get(key.toLowerCase()) || null);
+    if (!found) {
+        const lower = key.toLowerCase();
+        if (lower.endsWith('_r')) {
+            const rawBase = key.slice(0, -2);
+            const base = _registry.has(rawBase) ? rawBase : (_lowerIndex.get(rawBase.toLowerCase()) || null);
+            if (base) {
+                found = base;
+                rev = !rev;
+            }
         }
     }
     const entry = (found && _registry.get(found)) || _registry.get('viridis');
-    return {
-        name: entry.name,
-        lut: entry.lut,
-        hasAlpha: entry.hasAlpha,
-        version: entry.version,
-        reversed: rev,
-    };
+    const out = outObj || {};
+    out.name = entry.name;
+    out.lut = entry.lut;
+    out.hasAlpha = entry.hasAlpha;
+    out.version = entry.version;
+    out.reversed = rev;
+    return out;
 }
 
 function getColormap(name) {

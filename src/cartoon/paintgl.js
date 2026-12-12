@@ -4530,7 +4530,10 @@ function applyResidueOpacity(renderer) {
     detachCachedVisTex(true);
     activeCacheEntry = null; activeTubeEntry = null;
     visData._isDefaultSolid = false;
-    visData._stampMeta = { ver, sVer, w: visW, h: visH, mapSz, vid, obj };
+    let mNext = visData._stampMeta;
+    if (!mNext) mNext = visData._stampMeta = { ver: 0, sVer: 0, w: 0, h: 0, mapSz: 0, vid: '', obj: '' };
+    mNext.ver = ver; mNext.sVer = sVer; mNext.w = visW; mNext.h = visH;
+    mNext.mapSz = mapSz; mNext.vid = vid; mNext.obj = obj;
     visStamp = 'v';
     visStateStamp = 's';
     const texels = visData.length >> 1;
@@ -11977,9 +11980,8 @@ function invalidate() {
 // them (core/mol.js: the scale block, and _computeViewCentre). Orient writes
 // both; a pan writes the centre. The fallbacks are the renderer's own.
 function viewSpanOf(renderer, canFast) {
-    if (canFast && !renderer.shownObjects && !(renderer.overlayState && renderer.overlayState.enabled)
-        && renderer._gpuFastSpan) {
-        const fs = renderer._gpuFastSpan;
+    const fs = renderer._gpuFastSpan;
+    if (canFast && !renderer.shownObjects && !(renderer.overlayState && renderer.overlayState.enabled) && fs) {
         const o = renderer.objectsData && renderer.objectsData[renderer.currentObjectName];
         const vs = renderer.viewerState;
         const c = vs && vs.center;
@@ -12000,22 +12002,61 @@ function viewSpanOf(renderer, canFast) {
     const half = renderer._viewHalfSpan
         ? renderer._viewHalfSpan(o)
         : { x: fallbackExtent, y: fallbackExtent };
-    const res = { centre: c ? [c.x, c.y, c.z] : [0, 0, 0], half };
+    let res = fs ? fs.res : null;
+    if (!res) res = { centre: [0, 0, 0], half };
+    res.centre[0] = c ? c.x : 0;
+    res.centre[1] = c ? c.y : 0;
+    res.centre[2] = c ? c.z : 0;
+    res.half = half;
     if (canFast && !renderer.shownObjects && !(renderer.overlayState && renderer.overlayState.enabled)) {
         const rawO = renderer.objectsData && renderer.objectsData[renderer.currentObjectName];
         const vs = renderer.viewerState;
         const vc = vs && vs.center;
-        renderer._gpuFastSpan = {
-            o: rawO,
-            vsCenter: vc,
-            cx: vc ? vc.x : 0, cy: vc ? vc.y : 0, cz: vc ? vc.z : 0,
-            maxExtent: rawO && rawO.maxExtent,
-            zoom: vs && vs.zoom, ortho: vs && vs.ortho,
-            extent: vs && vs.extent, extAsp: vs && vs.extentAspect,
-            res,
-        };
+        const rec = fs || (renderer._gpuFastSpan = {
+            o: null, vsCenter: null, cx: 0, cy: 0, cz: 0,
+            maxExtent: undefined, zoom: undefined, ortho: undefined,
+            extent: undefined, extAsp: undefined, res,
+        });
+        rec.o = rawO;
+        rec.vsCenter = vc;
+        rec.cx = vc ? vc.x : 0; rec.cy = vc ? vc.y : 0; rec.cz = vc ? vc.z : 0;
+        rec.maxExtent = rawO && rawO.maxExtent;
+        rec.zoom = vs && vs.zoom; rec.ortho = vs && vs.ortho;
+        rec.extent = vs && vs.extent; rec.extAsp = vs && vs.extentAspect;
+        rec.res = res;
     }
     return res;
+}
+
+const _aoOptsScratch = { scale: 1, strength: 0.5, intensity: 0.95, density: 0, selfBias: 0.8, amount: 0 };
+const _drawTubeOptsScratch = { outlineWidthPx: 0, hasOcclusion: false, displayWidth: 0, motionCoarse: false, layerZPad: null };
+const _layerClipScratch = { near: 0, far: 0, fade: 0 };
+const _layerPassInput = {
+    fbo: null, w: 0, h: 0, vx: 0, vy: 0,
+    displayWidth: 0, displayHeight: 0,
+    rot: null, scale: 1, centre: null,
+    persp: false, fl: 0, zRange: null,
+    clearAlpha: 1, paper: null,
+    clip: _layerClipScratch, clipPlanes: null,
+};
+let _layerZPadLayers = null;
+let _layerZPadRenderer = null;
+let _layerZPadCentre = null;
+function _layerZPadFn(zr) {
+    return _layerZPadLayers.expandZRange(_layerZPadRenderer, zr, _layerZPadCentre);
+}
+function _fillLayerPassInput(fbo, w, h, vx, vy, displayWidth, displayHeight, rot, scale, centre, persp, fl, zRange, ca, paper, cNear, cFar, cFade, cPlanes) {
+    _layerClipScratch.near = cNear;
+    _layerClipScratch.far = cFar;
+    _layerClipScratch.fade = cFade;
+    const p = _layerPassInput;
+    p.fbo = fbo; p.w = w; p.h = h; p.vx = vx; p.vy = vy;
+    p.displayWidth = displayWidth; p.displayHeight = displayHeight;
+    p.rot = rot; p.scale = scale; p.centre = centre;
+    p.persp = persp; p.fl = fl; p.zRange = zRange;
+    p.clearAlpha = ca; p.paper = paper;
+    p.clip = _layerClipScratch; p.clipPlanes = cPlanes;
+    return p;
 }
 
 /**
@@ -13234,14 +13275,14 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
         }
         const fr = viewSpanOf(renderer, !stationDraw);
         const capC = resident.capCentre || currentModelCenter;
-        const capCanvas = (typeof window !== 'undefined' && window.__ignoreCapCanvas)
-            ? [displayWidth, displayHeight]
-            : [resident.capW || displayWidth, resident.capH || displayHeight];
+        const ignoreCapCanvas = (typeof window !== 'undefined' && window.__ignoreCapCanvas);
+        const capCanvasW = ignoreCapCanvas ? displayWidth : (resident.capW || displayWidth);
+        const capCanvasH = ignoreCapCanvas ? displayHeight : (resident.capH || displayHeight);
         _viewShiftScratch[0] = capC[0] - fr.centre[0];
         _viewShiftScratch[1] = capC[1] - fr.centre[1];
         _viewShiftScratch[2] = capC[2] - fr.centre[2];
         setViewTransform(spanFit(displayWidth, displayHeight, fr.half)
-            / spanFit(capCanvas[0], capCanvas[1], resident.capHalf || fr.half),
+            / spanFit(capCanvasW, capCanvasH, resident.capHalf || fr.half),
             _viewShiftScratch);
         // ...and tell the renderer what the picture is actually drawn at. A pan
         // converts its drag from pixels to Angstrom with this, and on a GPU
@@ -13274,19 +13315,18 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
             aoPasses++;
             renderer._needsAOSettle = false;
         }
-        const aoOpts = wantAO ? {
-            scale: drawScale(),
-            strength: typeof renderer.shadowStrength === 'number' ? renderer.shadowStrength : 0.5,
-            intensity: typeof renderer.shadowIntensity === 'number' ? renderer.shadowIntensity : 0.95,
-            density: (typeof renderer.cartoonAODensity === 'number'
-                ? renderer.cartoonAODensity : CARTOON_AO_DENSITY),
-            selfBias: (typeof renderer.cartoonAOSelfBias === 'number'
+        let aoOpts = null;
+        if (wantAO) {
+            aoOpts = _aoOptsScratch;
+            aoOpts.scale = drawScale();
+            aoOpts.strength = typeof renderer.shadowStrength === 'number' ? renderer.shadowStrength : 0.5;
+            aoOpts.intensity = typeof renderer.shadowIntensity === 'number' ? renderer.shadowIntensity : 0.95;
+            aoOpts.density = typeof renderer.cartoonAODensity === 'number' ? renderer.cartoonAODensity : CARTOON_AO_DENSITY;
+            aoOpts.selfBias = typeof renderer.cartoonAOSelfBias === 'number'
                 ? renderer.cartoonAOSelfBias
-                : Math.max(0.8, (renderer.cartoonThickness || 0) * 0.5 + 0.5)),
-            // how much of the colour the shadow may take at its darkest
-            amount: (typeof renderer.cartoonAOAmount === 'number'
-                ? renderer.cartoonAOAmount : CARTOON_AO_AMOUNT),
-        } : null;
+                : Math.max(0.8, (renderer.cartoonThickness || 0) * 0.5 + 0.5);
+            aoOpts.amount = typeof renderer.cartoonAOAmount === 'number' ? renderer.cartoonAOAmount : CARTOON_AO_AMOUNT;
+        }
         // GHOSTED RESIDUES, WRITTEN INTO THE TEXTURE THE MESH IS ALREADY
         // TESTED AGAINST. Here rather than where the opacity is SET, because
         // the texture belongs to the mesh: ensureVisTexture fills it solid
@@ -13302,33 +13342,27 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
             const frCur = viewSpanOf(renderer, !stationDraw);
             setClipPlanes(renderer._viewSpaceClipPlanes ? renderer._viewSpaceClipPlanes(frCur.centre, currentRot()) : null);
             layerTargetFbo = layersActive ? layers.beginSceneTarget(activeW, activeH, renderer, compose, clipPlanesMeta) : null;
-            prm.layerZPad = layersActive ? (zr) => layers.expandZRange(renderer, zr, frCur.centre) : null;
+            if (layersActive) {
+                _layerZPadLayers = layers; _layerZPadRenderer = renderer; _layerZPadCentre = frCur.centre;
+                prm.layerZPad = _layerZPadFn;
+            } else {
+                prm.layerZPad = null;
+            }
             try {
                 drawResident(appCv, prm, aoOpts);
                 if (layersActive && !(compose && compose.deferPresent)) {
-                    layers.compositeAndPresent(renderer, {
-                        fbo: layerTargetFbo,
-                        w: activeW,
-                        h: activeH,
-                        vx: activeVX,
-                        vy: activeVY,
-                        displayWidth,
-                        displayHeight,
-                        rot: currentRot(),
-                        scale: drawScale(),
-                        centre: frCur.centre,
-                        persp: isPersp(),
-                        fl: focalLength(),
-                        zRange: activeZRange,
-                        clearAlpha,
-                        paper: PAPER,
-                        clip: { near: clipNear, far: clipFar, fade: clipFade },
-                        clipPlanes: clipPlanesMeta,
-                    });
+                    layers.compositeAndPresent(renderer, _fillLayerPassInput(
+                        layerTargetFbo, activeW, activeH, activeVX, activeVY,
+                        displayWidth, displayHeight, currentRot(), drawScale(), frCur.centre,
+                        isPersp(), focalLength(), activeZRange, clearAlpha, PAPER,
+                        clipNear, clipFar, clipFade, clipPlanesMeta
+                    ));
                 }
             } finally {
                 layerTargetFbo = null;
                 prm.layerZPad = null;
+                _layerZPadLayers = null; _layerZPadRenderer = null; _layerZPadCentre = null;
+                _layerPassInput.rot = null; _layerPassInput.centre = null; _layerPassInput.zRange = null; _layerPassInput.clipPlanes = null;
             }
         }
         if (!compose) renderer._pickPending = null;
@@ -14393,35 +14427,32 @@ function renderTubeApp(renderer, ctx, displayWidth, displayHeight, S) {
             const frT = viewSpanOf(renderer, true);
             setClipPlanes(renderer._viewSpaceClipPlanes ? renderer._viewSpaceClipPlanes(frT.centre, currentRot()) : null);
             layerTargetFbo = layersActive ? layers.beginSceneTarget(activeW, activeH, renderer, compose, clipPlanesMeta) : null;
-            const layerZPad = layersActive ? (zr) => layers.expandZRange(renderer, zr, frT.centre) : null;
+            if (layersActive) {
+                _layerZPadLayers = layers; _layerZPadRenderer = renderer; _layerZPadCentre = frT.centre;
+                _drawTubeOptsScratch.layerZPad = _layerZPadFn;
+            } else {
+                _drawTubeOptsScratch.layerZPad = null;
+            }
+            _drawTubeOptsScratch.outlineWidthPx = S.outlineWidthPx || 0;
+            _drawTubeOptsScratch.hasOcclusion = !!S.renderShadows;
+            _drawTubeOptsScratch.displayWidth = displayWidth;
+            _drawTubeOptsScratch.motionCoarse = motionCoarse;
             try {
-                if (!drawTube(appCv, renderer,
-                    { outlineWidthPx: S.outlineWidthPx || 0, hasOcclusion: !!S.renderShadows,
-                        displayWidth, motionCoarse, layerZPad })) return false;
+                if (!drawTube(appCv, renderer, _drawTubeOptsScratch)) return false;
                 if (layersActive && !(compose && compose.deferPresent)) {
                     const ratioT = displayWidth > 0 ? activeW / displayWidth : 1;
-                    layers.compositeAndPresent(renderer, {
-                        fbo: layerTargetFbo,
-                        w: activeW,
-                        h: activeH,
-                        vx: activeVX,
-                        vy: activeVY,
-                        displayWidth,
-                        displayHeight,
-                        rot: currentRot(),
-                        scale: (renderer._viewScale || 1) * ratioT,
-                        centre: frT.centre,
-                        persp: isPersp(),
-                        fl: focalLength(),
-                        zRange: activeZRange,
-                        clearAlpha,
-                        paper: PAPER,
-                        clip: { near: clipNear, far: clipFar, fade: clipFade },
-                        clipPlanes: clipPlanesMeta,
-                    });
+                    layers.compositeAndPresent(renderer, _fillLayerPassInput(
+                        layerTargetFbo, activeW, activeH, activeVX, activeVY,
+                        displayWidth, displayHeight, currentRot(), (renderer._viewScale || 1) * ratioT, frT.centre,
+                        isPersp(), focalLength(), activeZRange, clearAlpha, PAPER,
+                        clipNear, clipFar, clipFade, clipPlanesMeta
+                    ));
                 }
             } finally {
                 layerTargetFbo = null;
+                _drawTubeOptsScratch.layerZPad = null;
+                _layerZPadLayers = null; _layerZPadRenderer = null; _layerZPadCentre = null;
+                _layerPassInput.rot = null; _layerPassInput.centre = null; _layerPassInput.zRange = null; _layerPassInput.clipPlanes = null;
             }
         }
         finishRenderTarget(renderer, ctx, compose, targetInfo);

@@ -2196,13 +2196,15 @@ function _lookupSurfaceSlot(renderer, idOrArg, explicitId) {
 
         _syncSurfaceForCurrentFrame() {
             if (this._disposed || !this._surfaceLayers || this._surfaceLayers.size === 0) return;
-            const shownSig = (this.shownObjects instanceof Set && this.shownObjects.size > 0)
-                ? Array.from(this.shownObjects).join('|') : '';
+            let shownSig = '';
+            if (this.shownObjects instanceof Set && this.shownObjects.size > 0) {
+                for (const nm of this.shownObjects) shownSig = shownSig ? (shownSig + '|' + nm) : nm;
+            }
             const curFrameIdx = (typeof this._parkedFrameIndex === 'function' && this.currentObjectName)
                 ? this._parkedFrameIndex(this.currentObjectName)
                 : (this.currentFrame >= 0 ? this.currentFrame : 0);
             const alignSig = _currentSurfaceAlignSig(this, shownSig);
-            const pendingSlots = [];
+            let pendingSlots = null;
             for (const [slotId, st] of this._surfaceLayers) {
                 if (!st || !st.enabled || st.atomSource === 'explicit' || st.source === 'isosurface') continue;
                 const cur = this._surfaceBuildGens ? (this._surfaceBuildGens.get(slotId) || 0) : 0;
@@ -2216,10 +2218,11 @@ function _lookupSurfaceSlot(renderer, idOrArg, explicitId) {
                     && st.mesh) {
                     continue;
                 }
+                if (!pendingSlots) pendingSlots = [];
                 pendingSlots.push([slotId, st]);
             }
             // Early return BEFORE building/copying any resolved, aligned, or merged frame
-            if (pendingSlots.length === 0) return;
+            if (!pendingSlots) return;
 
             for (let i = 0; i < pendingSlots.length; i++) {
                 const [slotId, st] = pendingSlots[i];

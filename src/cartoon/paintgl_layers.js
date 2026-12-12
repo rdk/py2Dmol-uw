@@ -33,6 +33,20 @@ let resetHookRegistered = false;
 
 const _rotBuf = new Float32Array(9);
 const _clipPlanesUpload = new Float32Array(16);
+const _surfsScratch = [];
+const _opaqueSurfs = [];
+const _wireSurfs = [];
+const _transSurfs = [];
+const _surfClsPool = [];
+const _surfClsMap = new Map();
+const _surfSort = (a, b) => ((a.order || 0) - (b.order || 0)) || ((a.mesh.radius || 0) - (b.mesh.radius || 0));
+const _layerStandaloneZ = [-30, 30];
+const _layerPassScratch = {
+    fbo: null, hasSceneDepth: undefined, w: 0, h: 0, vx: 0, vy: 0,
+    displayWidth: 0, displayHeight: 0, rot: null, scale: 1, centre: null,
+    persp: false, fl: 0, zRange: null, clearAlpha: 1, paper: null,
+    clip: null, clipPlanes: null, _vpOrgX: 0, _vpOrgY: 0, _hasOpaqueDepth: false,
+};
 
 const MAX_FBO_BUCKETS = 8;
 const MAX_FBO_POOL_BYTES = 256 * 1024 * 1024;
@@ -386,7 +400,7 @@ window.py2dmolLayers = {
     hasActiveLayers(renderer) {
         if (!renderer) return false;
         const surf = _surf();
-        if (surf && surf.collectSurfaces(renderer).length > 0) return true;
+        if (surf && (surf.hasAnySurface ? surf.hasAnySurface(renderer) : surf.collectSurfaces(renderer, _surfsScratch).length > 0)) return true;
         const pts = _pts();
         if (pts && pts.hasAnyVisible(renderer)) return true;
         if (renderer._shapeLayers && renderer._shapeLayers.size > 0) {
@@ -469,21 +483,30 @@ window.py2dmolLayers = {
             const pts = _pts();
             const shared = _sharedCtx();
 
-            const surfs = surf.collectSurfaces(renderer);
-            const opaqueSurfs = [], wireSurfs = [], transSurfs = [];
-            const clsMap = new Map();
+            const surfs = surf.collectSurfaces(renderer, _surfsScratch);
+            const opaqueSurfs = _opaqueSurfs; opaqueSurfs.length = 0;
+            const wireSurfs = _wireSurfs; wireSurfs.length = 0;
+            const transSurfs = _transSurfs; transSurfs.length = 0;
+            const clsMap = _surfClsMap; clsMap.clear();
             for (let i = 0; i < surfs.length; i++) {
                 const st = surfs[i];
-                const cls = surf.classifySurface(gl, renderer, st, aux, shared);
+                let slot = _surfClsPool[i];
+                if (!slot) {
+                    slot = {
+                        useSurfPal: false, effectiveColorMode: 'solid', palSync: null,
+                        palTex: null, usePalAlpha: false, cm: null, fillOpacity: 1, translucent: false,
+                    };
+                    _surfClsPool[i] = slot;
+                }
+                const cls = surf.classifySurface(gl, renderer, st, aux, shared, slot);
                 clsMap.set(st, cls);
                 if (st.style === 'wireframe') wireSurfs.push(st);
                 else if (cls.translucent) transSurfs.push(st);
                 else opaqueSurfs.push(st);
             }
-            const surfSort = (a, b) => ((a.order || 0) - (b.order || 0)) || ((a.mesh.radius || 0) - (b.mesh.radius || 0));
-            opaqueSurfs.sort(surfSort);
-            wireSurfs.sort(surfSort);
-            transSurfs.sort(surfSort);
+            if (opaqueSurfs.length > 1) opaqueSurfs.sort(_surfSort);
+            if (wireSurfs.length > 1) wireSurfs.sort(_surfSort);
+            if (transSurfs.length > 1) transSurfs.sort(_surfSort);
 
             const shapesApi = (renderer._shapeLayers && renderer._shapeLayers.size > 0) ? _shapes() : null;
             const rotMat3 = aux.rotMat3ColMajor(params.rot, _rotBuf);
@@ -560,6 +583,15 @@ window.py2dmolLayers = {
             }
             return true;
         } finally {
+            _surfsScratch.length = 0;
+            _opaqueSurfs.length = 0;
+            _wireSurfs.length = 0;
+            _transSurfs.length = 0;
+            _surfClsMap.clear();
+            for (let i = 0; i < _surfClsPool.length; i++) {
+                const s = _surfClsPool[i];
+                s.palSync = null; s.palTex = null; s.cm = null;
+            }
             _restoreGLState(gl);
         }
     },
@@ -571,25 +603,26 @@ window.py2dmolLayers = {
         if (lastBeginUsedFbo && !b) return false;
         const vp = B.getViewport();
         const fr = B.viewSpanOf(renderer, true);
-        return this.compositeAndPresent(renderer, {
-            fbo: b ? (b.msaaFbo || b.fbo) : null,
-            w: vp.w,
-            h: vp.h,
-            vx: vp.x,
-            vy: vp.y,
-            displayWidth,
-            displayHeight,
-            rot: B.currentRot(),
-            scale: _computeLayerScale(renderer, displayWidth, displayHeight, B, fr),
-            centre: fr.centre,
-            persp: B.isPersp(),
-            fl: B.focalLength(),
-            zRange: z || B.getActiveZRange(),
-            clearAlpha: B.getClearAlpha(),
-            paper: B.getPaper(),
-            clip: B.getClip(),
-            clipPlanes: B.getClipPlanes ? B.getClipPlanes() : [],
-        });
+        const p = _layerPassScratch;
+        p.fbo = b ? (b.msaaFbo || b.fbo) : null;
+        p.hasSceneDepth = undefined;
+        p.w = vp.w; p.h = vp.h; p.vx = vp.x; p.vy = vp.y;
+        p.displayWidth = displayWidth; p.displayHeight = displayHeight;
+        p.rot = B.currentRot();
+        p.scale = _computeLayerScale(renderer, displayWidth, displayHeight, B, fr);
+        p.centre = fr.centre;
+        p.persp = B.isPersp();
+        p.fl = B.focalLength();
+        p.zRange = z || B.getActiveZRange();
+        p.clearAlpha = B.getClearAlpha();
+        p.paper = B.getPaper();
+        p.clip = B.getClip();
+        p.clipPlanes = B.getClipPlanes ? B.getClipPlanes() : null;
+        try {
+            return this.compositeAndPresent(renderer, p);
+        } finally {
+            p.fbo = null; p.rot = null; p.centre = null; p.zRange = null; p.paper = null; p.clip = null; p.clipPlanes = null;
+        }
     },
 
     renderStandalone(renderer, ctx, displayWidth, displayHeight) {
@@ -650,26 +683,25 @@ window.py2dmolLayers = {
             B.clearToPaper();
             gl.clearDepth(1.0);
             gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-            this.compositeAndPresent(renderer, {
-                fbo,
-                hasSceneDepth: false,
-                w: vp.w,
-                h: vp.h,
-                vx: vp.x,
-                vy: vp.y,
-                displayWidth,
-                displayHeight,
-                rot: B.currentRot(),
-                scale,
-                centre: fr.centre,
-                persp: B.isPersp(),
-                fl: B.focalLength(),
-                zRange: [-zR, zR],
-                clearAlpha: B.getClearAlpha(),
-                paper: B.getPaper(),
-                clip: B.getClip(),
-                clipPlanes: clipPlanesNow,
-            });
+            _layerStandaloneZ[0] = -zR;
+            _layerStandaloneZ[1] = zR;
+            const p = _layerPassScratch;
+            p.fbo = fbo;
+            p.hasSceneDepth = false;
+            p.w = vp.w; p.h = vp.h; p.vx = vp.x; p.vy = vp.y;
+            p.displayWidth = displayWidth; p.displayHeight = displayHeight;
+            p.rot = B.currentRot();
+            p.scale = scale;
+            p.centre = fr.centre;
+            p.persp = B.isPersp();
+            p.fl = B.focalLength();
+            p.zRange = _layerStandaloneZ;
+            p.clearAlpha = B.getClearAlpha();
+            p.paper = B.getPaper();
+            p.clip = B.getClip();
+            p.clipPlanes = clipPlanesNow;
+            this.compositeAndPresent(renderer, p);
+            p.fbo = null; p.rot = null; p.centre = null; p.zRange = null; p.paper = null; p.clip = null; p.clipPlanes = null;
             renderer._viewScale = scale / (ratio || 1);
             B.finishRenderTarget(renderer, ctx, null, targetInfo);
             return true;

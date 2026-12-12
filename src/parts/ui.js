@@ -1713,8 +1713,12 @@ if ((window.py2dmol_staticData && window.py2dmol_staticData[viewerId]) && (windo
                 // reason. It needs no cache invalidation: the fade is a texel
                 // the shader reads, not geometry - see drawnOpacity.
                 if (obj.opacity && renderer.objectsData[obj.name]) {
-                    renderer.objectsData[obj.name].opacity = obj.opacity;
-                    renderer._opacityVersion = (renderer._opacityVersion || 0) + 1;
+                    if (typeof renderer.setObjectOpacity === 'function') {
+                        renderer.setObjectOpacity(obj.opacity, obj.name);
+                    } else {
+                        renderer.objectsData[obj.name].opacity = obj.opacity;
+                        renderer._opacityVersion = (renderer._opacityVersion || 0) + 1;
+                    }
                 }
 
                 // ...and what this object does when the timeline runs past
@@ -1900,10 +1904,11 @@ renderer.animate();
  * @param {Object} meta - Metadata fields (color, contacts, bonds, scatter_config)
  * @returns {boolean} True if rerender is needed
  */
-const applyMetadataToObject = (obj, meta) => {
+const applyMetadataToObject = (obj, meta, impactFlags) => {
     if (!obj || !meta) return false;
 
     let needsRerender = false;
+    let needsReload = false;
 
     // THE KEY IS THE MESSAGE, NOT THE VALUE'S TRUTH. Python sends only what
     // changed, and a field it has REMOVED travels as an explicit null - so
@@ -1913,14 +1918,17 @@ const applyMetadataToObject = (obj, meta) => {
     if ('color' in meta) {
         obj.color = meta.color || null;
         needsRerender = true;
+        needsReload = true;
     }
     if ('contacts' in meta) {
         obj.contacts = meta.contacts || null;
         needsRerender = true;
+        needsReload = true;
     }
     if ('bonds' in meta) {
         obj.bonds = meta.bonds || null;
         needsRerender = true;
+        needsReload = true;
     }
     // Secondary structure (Python's set_sse), keyed by position index like
     // `color`. The cartoon's SS cache key is derived from this map, so
@@ -1928,19 +1936,25 @@ const applyMetadataToObject = (obj, meta) => {
     if ('sse' in meta) {
         obj.sse = meta.sse || null;
         needsRerender = true;
+        needsReload = true;
     }
     // Base pairing for DNA/RNA (Python's set_basepairs), keyed by paired
     // position indices. Replacing it invalidates geometry caches and re-renders.
     if ('pairs' in meta) {
         obj.pairs = meta.pairs || null;
         needsRerender = true;
+        needsReload = true;
     }
     // ...and the ghosting, which arrives the same way and by the same
     // argument - a map keyed by position index that means nothing except
-    // against this object.
+    // against this object. Texel/material-only state: no segment rebuild needed.
     if ('opacity' in meta) {
-        obj.opacity = meta.opacity || null;
-        renderer._opacityVersion = (renderer._opacityVersion || 0) + 1;
+        if (typeof renderer.setObjectOpacity === 'function') {
+            renderer.setObjectOpacity(meta.opacity || null, obj);
+        } else {
+            obj.opacity = meta.opacity || null;
+            renderer._opacityVersion = (renderer._opacityVersion || 0) + 1;
+        }
         needsRerender = true;
     }
 
@@ -1958,7 +1972,7 @@ const applyMetadataToObject = (obj, meta) => {
         const want = meta.frame_colors || {};
         (obj.frames || []).forEach((f, i) => {
             const col = want[String(i)] || null;
-            if (f.color !== col) { f.color = col; needsRerender = true; }
+            if (f.color !== col) { f.color = col; needsRerender = true; needsReload = true; }
         });
     }
     if ('frame_colors_patch' in meta && meta.frame_colors_patch) {
@@ -1970,6 +1984,7 @@ const applyMetadataToObject = (obj, meta) => {
             if ((frames[idx].color || null) !== col) {
                 frames[idx].color = col;
                 needsRerender = true;
+                needsReload = true;
             }
         }
     }
@@ -1980,6 +1995,7 @@ const applyMetadataToObject = (obj, meta) => {
     if ('frame_policy' in meta) {
         obj.framePolicy = meta.frame_policy || null;
         needsRerender = true;
+        needsReload = true;
     }
 
     // Scatter config doesn't trigger rerender (handled separately)
@@ -1987,6 +2003,10 @@ const applyMetadataToObject = (obj, meta) => {
         obj.scatterConfig = meta.scatter_config || null;
     }
 
+    if (impactFlags) {
+        if (needsRerender) impactFlags.rerender = true;
+        if (needsReload) impactFlags.reload = true;
+    }
     return needsRerender;
 };
 
@@ -2050,8 +2070,10 @@ const handleIncrementalStateUpdate = (newFramesByObject, changedMetadataByObject
 
     // Add new frames to each object
     if (newFramesByObject) {
+        let addedFrames = false;
         for (const [objectName, newFrames] of Object.entries(newFramesByObject)) {
             if (!newFrames || newFrames.length === 0) continue;
+            addedFrames = true;
 
             // Python sends only NEW frames, so we just append them all
             for (const frame of newFrames) {
@@ -2063,52 +2085,46 @@ const handleIncrementalStateUpdate = (newFramesByObject, changedMetadataByObject
             }
         }
 
-        // Invalidate shadow cache since new frames may have different geometry
-        renderer._invalidateShadowCache();
-        renderer.lastShadowRotationMatrix = null;
+        if (addedFrames) {
+            // Invalidate shadow cache since new frames may have different geometry
+            renderer._invalidateShadowCache();
+            renderer.lastShadowRotationMatrix = null;
 
-        // Update UI once after all frames added
-        renderer.updateUIControls();
+            // Update UI once after all frames added
+            renderer.updateUIControls();
 
-        // Update PAE container visibility once at end
-        if (window.Heatmap) {
-            window.Heatmap.syncToDrawn(renderer);
-        }
+            // Update PAE container visibility once at end
+            if (window.Heatmap) {
+                window.Heatmap.syncToDrawn(renderer);
+            }
 
-        // Update scatter plot if frames were added (may have scatter data) -
-        // ONCE PER DRAWN FRAME, not once per add(). A refresh rebuilds every
-        // point and redraws them all, and this ran it twice an add (the
-        // visibility call refreshes again): O(frames) per add(), which a
-        // sampler streaming one add() a step turns quadratic. Several adds
-        // landing between two frames now cost one refresh.
-        if (renderer.scatterRenderer && renderer.currentObjectName) {
-            scheduleScatterRefresh();
-        }
+            // Update scatter plot if frames were added (may have scatter data) -
+            // ONCE PER DRAWN FRAME, not once per add(). A refresh rebuilds every
+            // point and redraws them all, and this ran it twice an add (the
+            // visibility call refreshes again): O(frames) per add(), which a
+            // sampler streaming one add() a step turns quadratic. Several adds
+            // landing between two frames now cost one refresh.
+            if (renderer.scatterRenderer && renderer.currentObjectName) {
+                scheduleScatterRefresh();
+            }
 
-        // Update UI controls to show/hide play button based on frame count
-        renderer.updateUIControls();
-
-        // Trigger render to update shadows and display new frame
-        if (!renderer.isPlaying) {
-            renderer.render('handleIncrementalStateUpdate');
+            // Trigger render to update shadows and display new frame
+            if (!renderer.isPlaying) {
+                renderer.render('handleIncrementalStateUpdate');
+            }
         }
     }
 
     // Apply changed metadata fields
     if (changedMetadataByObject) {
-        let needsRerender = false;
+        const metaImpact = { rerender: false, reload: false };
 
         for (const [objectName, changedFields] of Object.entries(changedMetadataByObject)) {
             const obj = renderer.objectsData[objectName];
             if (!obj) continue;
 
-            // ONE APPLIER, shared with handleReplaceFrame. This was a second
-            // copy of the same field list and the two had already drifted:
-            // `sse` was added to that one and never to this one, so set_sse()
-            // on a LIVE viewer wrote the map in Python, packed it into the
-            // update, sent it, and had it dropped on arrival - while the same
-            // call through show() worked, because the static path reads it.
-            if (applyMetadataToObject(obj, changedFields)) needsRerender = true;
+            // ONE APPLIER, shared with handleReplaceFrame.
+            applyMetadataToObject(obj, changedFields, metaImpact);
 
             // ...and the one thing the shared applier cannot do, because it
             // does not know which object is on screen
@@ -2123,19 +2139,22 @@ const handleIncrementalStateUpdate = (newFramesByObject, changedMetadataByObject
             if (newlyCreatedObjects.has(objectName)) {
                 if (changedFields.rotation_matrix && obj.viewerState) {
                     obj.viewerState.rotation = changedFields.rotation_matrix;
-                    needsRerender = true;
+                    metaImpact.rerender = true;
                 }
                 if (changedFields.center && obj.viewerState) {
                     obj.viewerState.center = changedFields.center;
-                    needsRerender = true;
+                    metaImpact.rerender = true;
                 }
             }
         }
 
-        // Invalidate caches and re-render if metadata changed
-        if (needsRerender) {
+        // Invalidate caches and reload frame only when topology/color metadata changed;
+        // material-only updates (opacity / camera metadata) reuse segment & geometry caches.
+        if (metaImpact.reload) {
             renderer._invalidateSegmentCache();
             renderer.setFrame(renderer.currentFrame);
+        } else if (metaImpact.rerender) {
+            renderer.render('handleIncrementalStateUpdate-material');
         }
     }
 

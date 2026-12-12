@@ -5580,17 +5580,42 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 // remapPositionMap renumbers and what a session saves. A Map
                 // would need its own case in both and would be a second shape
                 // for the same idea.
-                const cur = g.object.opacity
-                    ? Object.assign({}, g.object.opacity) : {};
-                for (const local of g.positions) {
+                const cur = g.object.opacity || {};
+                for (let p = 0; p < g.positions.length; p++) {
+                    const local = g.positions[p];
                     const was = (cur[local] === undefined) ? 1 : cur[local];
                     if (was !== alpha) changed = true;
                     if (alpha >= 1) delete cur[local]; else cur[local] = alpha;
                 }
-                g.object.opacity = Object.keys(cur).length ? cur : null;
+                let hasAny = false;
+                for (const _k in cur) { hasAny = true; break; }
+                g.object.opacity = hasAny ? cur : null;
             }
-            if (changed) this._opacityVersion = (this._opacityVersion || 0) + 1;
+            if (changed) {
+                this._opacityVersion = (this._opacityVersion || 0) + 1;
+                if (this._drawnOpacityCache) this._drawnOpacityCache.valid = false;
+            }
             return changed;
+        }
+
+        /**
+         * Replace an object's residue-opacity map (texel/material state only;
+         * leaves segment, shadow, coordinate, and GPU geometry caches intact).
+         */
+        setObjectOpacity(opacityMap, target) {
+            const obj = (typeof target === 'string')
+                ? (this.objectsData && this.objectsData[target])
+                : (target || (this.objectsData && this.objectsData[this.currentObjectName]));
+            if (!obj) return false;
+            let next = null;
+            if (opacityMap && typeof opacityMap === 'object') {
+                for (const _k in opacityMap) { next = opacityMap; break; }
+            }
+            if (obj.opacity === null && next === null) return false;
+            obj.opacity = next;
+            this._opacityVersion = (this._opacityVersion || 0) + 1;
+            if (this._drawnOpacityCache) this._drawnOpacityCache.valid = false;
+            return true;
         }
 
         /**
@@ -5604,25 +5629,50 @@ function initializePy2DmolViewer(containerElement, viewerId) {
          * painter that worked it out itself would be a second copy of it.
          */
         drawnOpacity() {
-            if (!this.shownObjects && !(this.overlayState && this.overlayState.enabled)
-                && !(this.multiState && this.multiState.enabled)) {
+            const multi = !!(this.shownObjects || (this.overlayState && this.overlayState.enabled)
+                || (this.multiState && this.multiState.enabled));
+            const ver = this._opacityVersion || 0;
+            const c = this._drawnOpacityCache || (this._drawnOpacityCache = {
+                valid: false, ver: -1, multi: false, obj: null, mapRef: null,
+                shownRef: null, shownSize: -1, out: new Map(), hasEntries: false,
+            });
+            if (!multi) {
                 const o = this.objectsData && this.objectsData[this.currentObjectName];
                 if (!o || !o.opacity) return null;
+                if (c.valid && !c.multi && c.ver === ver && c.obj === o && c.mapRef === o.opacity) {
+                    return c.hasEntries ? c.out : null;
+                }
+                c.out.clear();
+                for (const k in o.opacity) c.out.set(Number(k), o.opacity[k]);
+                c.valid = true; c.multi = false; c.ver = ver; c.obj = o; c.mapRef = o.opacity;
+                c.shownRef = null; c.shownSize = -1;
+                c.hasEntries = c.out.size > 0;
+                return c.hasEntries ? c.out : null;
             }
             const names = this.drawnObjects ? this.drawnObjects() : [];
-            let out = null;
-            for (const name of names) {
+            const curShown = this.shownObjects || null;
+            const curSize = curShown ? curShown.size : -1;
+            if (c.valid && c.multi && c.ver === ver && c.obj === this.currentObjectName
+                && c.shownRef === curShown && c.shownSize === curSize) {
+                return c.hasEntries ? c.out : null;
+            }
+            c.out.clear();
+            for (let i = 0; i < names.length; i++) {
+                const name = names[i];
                 const o = this.objectsData && this.objectsData[name];
                 const map = o && o.opacity;
                 if (!map) continue;
-                const keys = Object.keys(map);
-                if (!keys.length) continue;
+                let any = false;
+                for (const _k in map) { any = true; break; }
+                if (!any) continue;
                 const off = this.localRangeOf
                     ? (this.localRangeOf(name).off || 0) : 0;
-                if (!out) out = new Map();
-                for (const k of keys) out.set(Number(k) + off, map[k]);
+                for (const k in map) c.out.set(Number(k) + off, map[k]);
             }
-            return out;
+            c.valid = true; c.multi = true; c.ver = ver; c.obj = this.currentObjectName;
+            c.mapRef = null; c.shownRef = curShown; c.shownSize = curSize;
+            c.hasEntries = c.out.size > 0;
+            return c.hasEntries ? c.out : null;
         }
 
         /** What this position is drawn at, 1 unless something ghosted it. */
@@ -12991,7 +13041,12 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             const baseR = ((framed && framed.maxExtent > 0) ? framed.maxExtent : 30) + 4;
             const R = (layersActive && typeof layers.expandRadius === 'function')
                 ? layers.expandRadius(this, baseR, framed) : baseR;
-            const z = [-R, R];
+            const z = this._mixComposeZ || (this._mixComposeZ = [0, 0]);
+            z[0] = -R; z[1] = R;
+            const composeC = this._mixComposeC || (this._mixComposeC = { keep: false, blit: false, deferPresent: false, z });
+            composeC.keep = false; composeC.blit = false; composeC.deferPresent = layersActive; composeC.z = z;
+            const composeT = this._mixComposeT || (this._mixComposeT = { keep: false, blit: true, deferPresent: false, z });
+            composeT.blit = true; composeT.deferPresent = false; composeT.z = z;
             const keep = this.visiblePositions;
             const keepStyle = this.style;
             this._keepStyleSettings(keepStyle);
@@ -13001,14 +13056,14 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 this.visiblePositions = this._styleMaskFor(cartoonNames, 'cartoon', keep);
                 this.style = 'cartoon';
                 prev = this._installStyleProfile('cartoon');
-                const okC = G.render(this, ctx, displayWidth, displayHeight, colors,
-                    { keep: false, blit: false, deferPresent: layersActive, z });
+                const okC = G.render(this, ctx, displayWidth, displayHeight, colors, composeC);
                 this.visiblePositions = this._styleMaskFor(tubeNames, 'tube', keep);
                 this.style = 'tube';
                 this._installStyleProfile('tube');
                 // ...and it only KEEPS the frame if there is one to keep
+                composeT.keep = !!okC;
                 const okT = this._tubeGPUFrame(ctx, displayWidth, displayHeight,
-                    colors, object, { keep: !!okC, blit: true, deferPresent: false, z });
+                    colors, object, composeT);
                 // the tube declining after the cartoon drew would leave the
                 // frame on the offscreen canvas and never on the page
                 if (okC && !okT) {
@@ -13111,22 +13166,32 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             // is what this path exists to not run; the GPU computes its own from
             // a depth prepass, at a cost that follows pixels rather than
             // segments.
-            if (!G.renderTube(this, ctx, displayWidth, displayHeight, {
-                order, count: cnt, segments, segData: this.segData, colors,
-                shadows: null, tints: null, renderShadows: false,
-                outlineWidthPx: this.relativeOutlineWidth * pxScale,
-                // ...one painter of a composed frame, when it is one
-                compose: compose || null,
-                // ...and whose plugins these are (parts/plugins.js collectModel)
-                object,
-            })) return false;
+            const tubeInput = this._gpuTubePassInput || (this._gpuTubePassInput = {
+                order: null, count: 0, segments: null, segData: null, colors: null,
+                shadows: null, tints: null, renderShadows: false, outlineWidthPx: 0,
+                compose: null, object: null,
+            });
+            tubeInput.order = order;
+            tubeInput.count = cnt;
+            tubeInput.segments = segments;
+            tubeInput.segData = this.segData;
+            tubeInput.colors = colors;
+            tubeInput.outlineWidthPx = this.relativeOutlineWidth * pxScale;
+            tubeInput.compose = compose || null;
+            tubeInput.object = object;
+            const tubeOk = G.renderTube(this, ctx, displayWidth, displayHeight, tubeInput);
+            tubeInput.order = null; tubeInput.segments = null; tubeInput.segData = null;
+            tubeInput.colors = null; tubeInput.compose = null; tubeInput.object = null;
+            if (!tubeOk) return false;
 
             // NOT PROJECTED NOW. Nothing in the picture needs screen
             // positions - the card has them - and the two things that do
             // (pickResidueAt, _paintSelectionHalo) run on an event, not on a
             // frame. What is recorded is enough to do it when one of them asks.
             this._appPickPending = null;
-            this._pickPending = { dw: displayWidth, dh: displayHeight, scale };
+            const pp = this._pickPendingScratch || (this._pickPendingScratch = { dw: 0, dh: 0, scale: 1 });
+            pp.dw = displayWidth; pp.dh = displayHeight; pp.scale = scale;
+            this._pickPending = pp;
             return true;
         }
 
@@ -13208,16 +13273,18 @@ function initializePy2DmolViewer(containerElement, viewerId) {
          * so they cannot disagree about the camera.
          */
         _projectionCtx(displayWidth, displayHeight, scale) {
-            return {
-                cx: displayWidth / 2,
-                cy: displayHeight / 2,
-                persp: isPerspective(this.viewerState),
-                fl: this.viewerState.focalLength,
-                base: this.lineWidth * scale,
-                types: this.positionTypes,
-                tw: this.typeWidthMultipliers,
-                scale,
-            };
+            const p = this._projCtxScratch || (this._projCtxScratch = {
+                cx: 0, cy: 0, persp: false, fl: 0, base: 1, types: null, tw: null, scale: 1,
+            });
+            p.cx = displayWidth / 2;
+            p.cy = displayHeight / 2;
+            p.persp = isPerspective(this.viewerState);
+            p.fl = this.viewerState.focalLength;
+            p.base = this.lineWidth * scale;
+            p.types = this.positionTypes;
+            p.tw = this.typeWidthMultipliers;
+            p.scale = scale;
+            return p;
         }
 
         /* ONE POSITION ONTO THE SCREEN. */
@@ -13712,8 +13779,12 @@ function initializePy2DmolViewer(containerElement, viewerId) {
          * a group carrying the opacity (core/svg.js's beginGroup).
          */
         _renderGhosted(ctx, displayWidth, displayHeight) {
+            if (this._gpuWillTake(ctx, this._drawStyle())) {
+                this._renderStyled(ctx, displayWidth, displayHeight);
+                return;
+            }
             const fade = (typeof this.drawnOpacity === 'function') ? this.drawnOpacity() : null;
-            if (!fade || !fade.size || this._gpuWillTake(ctx, this._drawStyle())) {
+            if (!fade || !fade.size) {
                 this._renderStyled(ctx, displayWidth, displayHeight);
                 return;
             }

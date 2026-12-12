@@ -880,6 +880,31 @@ assert.strictEqual(plddtFrames[0].plddts[0], 88);
 assert.strictEqual(plddtFrames[1].plddts, null);
 assert.strictEqual(plddtFrames[2].plddts, null);
 
+// 6. A5 material-only opacity metadata routes through setObjectOpacity without segment/frame reload
+let segInvCount = 0;
+let frameCallCount = 0;
+let renderCount = 0;
+let objOpacityCalls = 0;
+const origInv = vPlddt.api.renderer._invalidateSegmentCache;
+const origSetFrame = vPlddt.api.renderer.setFrame;
+const origRender = vPlddt.api.renderer.render;
+const origSetObjOp = vPlddt.api.renderer.setObjectOpacity;
+assert.strictEqual(typeof origSetObjOp, 'function', 'A5 setObjectOpacity exposed on renderer');
+vPlddt.api.renderer._invalidateSegmentCache = function (...a) { segInvCount++; return origInv.apply(this, a); };
+vPlddt.api.renderer.setFrame = function (...a) { frameCallCount++; return origSetFrame.apply(this, a); };
+vPlddt.api.renderer.render = function (...a) { renderCount++; return origRender.apply(this, a); };
+vPlddt.api.renderer.setObjectOpacity = function (...a) { objOpacityCalls++; return origSetObjOp.apply(this, a); };
+vPlddt.api.handleIncrementalStateUpdate({}, { '0': { opacity: { '0': 0.35 } } }, 9001, null);
+assert.strictEqual(objOpacityCalls, 1, 'A5 routes opacity metadata through setObjectOpacity');
+assert.strictEqual(segInvCount, 0, 'A5 pure opacity update must not invalidate segment cache');
+assert.strictEqual(frameCallCount, 0, 'A5 pure opacity update must not reload frame via setFrame');
+assert.strictEqual(renderCount, 1, 'A5 pure opacity update still triggers one material render');
+const opMap = vPlddt.api.renderer.drawnOpacity();
+assert(opMap && Math.abs(opMap.get(0) - 0.35) < 1e-6, 'A5 drawnOpacity reflects updated value');
+assert.strictEqual(vPlddt.api.renderer.drawnOpacity(), opMap, 'A5 drawnOpacity reuses cached Map across repeated reads');
+vPlddt.api.handleIncrementalStateUpdate({}, { '0': { opacity: null } }, 9002, null);
+assert.strictEqual(vPlddt.api.renderer.drawnOpacity(), null, 'A5 clearing opacity resets drawnOpacity to null');
+
 console.log('Node notebook bundle replay, frame_colors_patch, legacy frame_colors, plddts clear, and data-seq guard: ok');
 """
     subprocess.run(["node", "-", node_data_file.name], input=node_js, text=True, check=True)
