@@ -161,8 +161,6 @@ function _ensurePrograms(B, gl) {
     const surf = _surf();
     const pts = _pts();
     if (!aux || !surf || !pts) return false;
-    if (!surf.ensurePrograms(B, gl, aux)) return false;
-    if (!pts.ensurePrograms(B, gl, aux)) return false;
 
     if (!unitDummyCatTex) {
         unitDummyCatTex = gl.createTexture();
@@ -288,6 +286,7 @@ function _bindDummyDepthSamplers(gl, optLocs) {
 
 function _sharedCtx() {
     return {
+        bridge: _bridge(),
         cmapTexMap,
         unitDummyCatTex,
         unitDummyDepthTex,
@@ -499,7 +498,10 @@ window.py2dmolLayers = {
                 hasOpaqueDepth = true;
             }
 
-            if (hasSceneClouds || passes.frontClouds.length) {
+            const hasPointClouds = !!(hasSceneClouds || passes.frontClouds.length);
+            const ptsReady = hasPointClouds ? pts.ensurePrograms(B, gl, aux) : false;
+
+            if (ptsReady && hasPointClouds) {
                 pts.bindFrameUniforms(gl, B, params, aux, shared);
                 // Stage 1: opaque 'scene' point clouds write depth before surface and translucent layers
                 pts.drawUnsortedClouds(gl, passes.opaqueClouds, passes.opaqueSyncs, 'scene', true, darkPaper, aux, shared);
@@ -521,7 +523,7 @@ window.py2dmolLayers = {
             }
             params._hasOpaqueDepth = hasOpaqueDepth;
 
-            if (passes.transClouds.length || passes.glowClouds.length) {
+            if (ptsReady && (passes.transClouds.length || passes.glowClouds.length)) {
                 pts.bindFrameUniforms(gl, B, params, aux, shared);
                 // Stage 3: translucent 'scene' clouds interleaved and sorted strictly back-to-front
                 pts.drawSortedPass(gl, renderer, 'scene-trans', passes.transClouds, passes.transSyncs, params, 'scene', darkPaper, aux, shared);
@@ -542,7 +544,7 @@ window.py2dmolLayers = {
             }
 
             // Stage 6: depth-disabled 'front' overlays sorted back-to-front
-            if (passes.frontClouds.length) {
+            if (ptsReady && passes.frontClouds.length) {
                 pts.bindFrameUniforms(gl, B, params, aux, shared);
                 pts.drawSortedPass(gl, renderer, 'front', passes.frontClouds, passes.frontSyncs, params, 'front', darkPaper, aux, shared);
             }
@@ -597,10 +599,10 @@ window.py2dmolLayers = {
         const w = ctx.canvas.width, h = ctx.canvas.height;
         if (!(w > 0 && h > 0)) return false;
         _syncEpoch(B);
-        if (!B.ensureAppCanvasAndGL(renderer, ctx, w, h, null)) return false;
+        if (!B.ensureAppCanvasAndGL(renderer, ctx, w, h, null, 'standalone')) return false;
         let targetInfo = B.prepareRenderTarget(renderer, ctx, w, h, null);
         if (!targetInfo) return false;
-        const sw = B.checkDeferredSoftwareGL(renderer, ctx, w, h, null);
+        const sw = B.checkDeferredSoftwareGL(renderer, ctx, w, h, null, 'standalone');
         if (sw === false) return false;
         if (sw) targetInfo = sw;
         B.syncDirectGroupSurface(renderer, targetInfo);

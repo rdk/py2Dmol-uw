@@ -3537,6 +3537,7 @@ let lastStationUpdate = null;   // why updateStations last said no
 const STATION_ROW = 18;         // aStation, aSurf, aPiece, aBase, three flag vec4s
 let stationLinkError = null;    // why it is null, when it is
 let quadIdx = null;             // [0,1,2,0,2,3], shared by every quad pass
+let parallelCompileExt = null;
 let progCopy = null;            // the offscreen picture onto the canvas
 let progAO = null;              // screen-space occlusion
 let progBlur = null;            // ...and its 4x4 depth-aware resolve
@@ -3824,7 +3825,7 @@ let stationProgAttempted = false;
 let occExtChecked = false;
 
 function linkProgs(specs, allowFail = false) {
-    if (!gl || !specs.length) return allowFail ? { prog: null, error: 'no gl' } : [];
+    if (!gl || !specs.length) return allowFail ? { prog: null, progs: [], error: 'no gl' } : [];
     const pending = [];
     const shadersOf = new Map();
     for (let i = 0; i < specs.length; i++) {
@@ -3842,23 +3843,31 @@ function linkProgs(specs, allowFail = false) {
         pending.push([name, p]);
     }
     if (allowFail) {
+        const progs = [];
+        let firstErr = null;
         for (const [name, p] of pending) {
             let err = null;
-            for (const sh of shadersOf.get(p) || []) {
-                if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-                    err = name + ': ' + gl.getShaderInfoLog(sh);
-                    break;
+            if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+                for (const sh of shadersOf.get(p) || []) {
+                    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+                        err = name + ': ' + gl.getShaderInfoLog(sh);
+                        break;
+                    }
                 }
-            }
-            if (!err && !gl.getProgramParameter(p, gl.LINK_STATUS)) {
-                err = name + ': ' + (gl.getProgramInfoLog(p) || 'link failed with no log');
+                if (!err) err = name + ': ' + (gl.getProgramInfoLog(p) || 'link failed with no log');
             }
             for (const sh of shadersOf.get(p) || []) {
                 try { gl.detachShader(p, sh); gl.deleteShader(sh); } catch (_) {}
             }
-            if (err) return { prog: null, error: err };
+            if (err) {
+                try { gl.deleteProgram(p); } catch (_) {}
+                if (!firstErr) firstErr = err;
+                progs.push(null);
+            } else {
+                progs.push(p);
+            }
         }
-        return { prog: pending[0][1], error: null };
+        return { prog: progs[0] || null, progs, error: firstErr };
     }
     for (const [, p] of pending) {
         for (const sh of shadersOf.get(p) || []) {
@@ -3902,15 +3911,18 @@ function ensureStationProg() {
     return progStations;
 }
 
-function ensureTubeProg() {
-    if (progTube || !gl) return progTube;
+function buildTubeFS() {
     const consDepth = !!gl.getExtension('EXT_conservative_depth');
-    const fsTube = FSTUBE
+    return FSTUBE
         .replace('__CONSEXT__', consDepth
             ? '#extension GL_EXT_conservative_depth : enable' : '')
         .replace('__CONSDECL__', consDepth
             ? 'layout (depth_greater) out float gl_FragDepth;' : '');
-    [progTube] = linkProgs([['progTube', VSTUBE, fsTube]]);
+}
+
+function ensureTubeProg() {
+    if (progTube || !gl) return progTube;
+    [progTube] = linkProgs([['progTube', VSTUBE, buildTubeFS()]]);
     return progTube;
 }
 
@@ -3930,12 +3942,58 @@ function ensureOccProgs(needCopy) {
     }
 }
 
+function ensureCopyProg() {
+    if (progCopy || !gl) return progCopy;
+    [progCopy] = linkProgs([['progCopy', VSQUAD, FSCOPY]]);
+    return progCopy;
+}
+
+function prewarmAppProgs(opts) {
+    if (!gl) return;
+    const mode = (opts && opts.prewarm) || 'cartoon';
+    if (mode === 'standalone') return;
+    const wantAO = mode === 'tube'
+        ? !(opts && opts.wantAO === false)
+        : !!(opts && opts.wantAO === true);
+    const wantInk = !(opts && opts.wantInk === false);
+    const specs = [];
+    const targets = [];
+    if (mode === 'tube') {
+        if (!progTube) { specs.push(['progTube', VSTUBE, buildTubeFS()]); targets.push('progTube'); }
+        if (wantAO) {
+            if (!progAO) { specs.push(['progAO', VSQUAD, FSAO]); targets.push('ao'); }
+            if (!progBlur) { specs.push(['progBlur', VSQUAD, FBLUR]); targets.push('blur'); }
+            if (!progCopy) { specs.push(['progCopy', VSQUAD, FSCOPY]); targets.push('copy'); }
+        }
+    } else {
+        if (!prog3) { specs.push(['prog3', VS3D_PACKED, FS]); targets.push('prog3'); }
+        if (wantInk && !progInk) { specs.push(['progInk', VSINK_PACKED, FSINK]); targets.push('progInk'); }
+        if (wantAO) {
+            if (!progAO) { specs.push(['progAO', VSQUAD, FSAO]); targets.push('ao'); }
+            if (!progBlur) { specs.push(['progBlur', VSQUAD, FBLUR]); targets.push('blur'); }
+        }
+    }
+    if (!specs.length) return;
+    const res = linkProgs(specs);
+    for (let i = 0; i < targets.length; i++) {
+        const t = targets[i];
+        if (t === 'prog3') prog3 = res[i];
+        else if (t === 'progInk') progInk = res[i];
+        else if (t === 'progTube') progTube = res[i];
+        else if (t === 'ao') progAO = res[i];
+        else if (t === 'blur') progBlur = res[i];
+        else progCopy = res[i];
+    }
+}
+
 function initGL(cv, opts) {
     const wantAA = (opts && typeof opts.antialias === 'boolean')
         ? opts.antialias : !(softwareGL && cv === appCv);
+    parallelCompileExt = null;
     gl = cv.getContext('webgl2', { antialias: wantAA, preserveDrawingBuffer: true });
     // Defer UNMASKED_RENDERER_WEBGL probe until after frame 0 so cold ANGLE startup stays non-blocking.
     if (!gl) return false;
+    parallelCompileExt = gl.getExtension('KHR_parallel_shader_compile') || null;
     availCache = true;
     liveGLHandles.clear();
     bufVaoMap.clear();
@@ -3984,8 +4042,7 @@ function initGL(cv, opts) {
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,
         new Uint8Array([0, 1, 2, 0, 2, 3]), gl.STATIC_DRAW);
 
-    if (cv === appCv) ensureCartoonProgs(true);
-    if (stationDraw) ensureStationProg();
+    if (cv === appCv) prewarmAppProgs(opts);
     glEpoch++;
     return true;
 }
@@ -10591,7 +10648,7 @@ function drawResident(cv, prm, prmAO) {
     const P0 = prm || defaultParams();
     if (P0.ortho !== undefined) setOrtho(P0.ortho);
     if (!resident) return;              // nothing built yet; the caller builds
-    if (stationDraw) ensureStationProg();
+    if (stationDraw && residentStations && !residentStations.stale) ensureStationProg();
     ensureCartoonProgs(!!(P0.ink || residentHasContacts));
     // 🔴 ONE DRAW PATH, TWO WAYS OF FEEDING IT. The station program is the same
     // shader reading its geometry from a texture instead of from the instance
@@ -12148,14 +12205,27 @@ function prewarmVO() {
     return initGL(appCv);
 }
 
-function ensureAppCanvasAndGL(renderer, ctx, w, h, compose) {
+function _appPrewarmOpts(renderer, prewarmMode) {
+    const mode = prewarmMode || 'cartoon';
+    const wantAO = mode === 'tube'
+        ? (!renderer || renderer.shadowEnabled !== false)
+        : !!(renderer && renderer.cartoonAO === true && renderer.shadowEnabled !== false);
+    const wantInk = !renderer || (renderer.outlineMode !== 'none' && (renderer.relativeOutlineWidth || 0) > 0);
+    return {
+        prewarm: mode,
+        wantAO,
+        wantInk,
+    };
+}
+
+function ensureAppCanvasAndGL(renderer, ctx, w, h, compose, prewarmMode) {
     if (!appCv) appCv = createAppCanvas(w, h, compose, false, renderer, ctx);
     if (gl) return true;
-    if (!initGL(appCv)) return false;
+    if (!initGL(appCv, _appPrewarmOpts(renderer, prewarmMode))) return false;
     return true;
 }
 
-function checkDeferredSoftwareGL(renderer, ctx, w, h, compose) {
+function checkDeferredSoftwareGL(renderer, ctx, w, h, compose, prewarmMode) {
     if (softwareGLChecked || !gl || !renderer || !renderer._glColdRendered) return null;
     detectSoftwareGL(gl);
     if (softwareGL && !swAaDropped) {
@@ -12169,7 +12239,7 @@ function checkDeferredSoftwareGL(renderer, ctx, w, h, compose) {
         appCv = createAppCanvas(w, h, compose, false, renderer, ctx);
         const nextInfo = prepareRenderTarget(renderer, ctx, w, h, compose);
         if (!nextInfo) return false;
-        if (!initGL(appCv, { antialias: false })) {
+        if (!initGL(appCv, { antialias: false, ..._appPrewarmOpts(renderer, prewarmMode) })) {
             availCache = false;
             return false;
         }
@@ -12352,10 +12422,10 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
     if (ctx.canvas.__viewportProvisional && !compose) return false;
     try {
         let hadGl = !!gl;
-        if (!ensureAppCanvasAndGL(renderer, ctx, w, h, compose)) { availCache = false; return false; }
+        if (!ensureAppCanvasAndGL(renderer, ctx, w, h, compose, 'cartoon')) { availCache = false; return false; }
         let targetInfo = prepareRenderTarget(renderer, ctx, w, h, compose);
         if (!targetInfo) return false;
-        const swTarget = checkDeferredSoftwareGL(renderer, ctx, w, h, compose);
+        const swTarget = checkDeferredSoftwareGL(renderer, ctx, w, h, compose, 'cartoon');
         if (swTarget === false) return false;
         if (swTarget) { targetInfo = swTarget; hadGl = false; }
         syncDirectGroupSurface(renderer, targetInfo);
@@ -14209,10 +14279,10 @@ function renderTubeApp(renderer, ctx, displayWidth, displayHeight, S) {
     if (!(w > 0 && h > 0)) return false;
     try {
         let hadGl = !!gl;
-        if (!ensureAppCanvasAndGL(renderer, ctx, w, h, compose)) { availCache = false; return false; }
+        if (!ensureAppCanvasAndGL(renderer, ctx, w, h, compose, 'tube')) { availCache = false; return false; }
         let targetInfo = prepareRenderTarget(renderer, ctx, w, h, compose);
         if (!targetInfo) return false;
-        const swTarget = checkDeferredSoftwareGL(renderer, ctx, w, h, compose);
+        const swTarget = checkDeferredSoftwareGL(renderer, ctx, w, h, compose, 'tube');
         if (swTarget === false) return false;
         if (swTarget) { targetInfo = swTarget; hadGl = false; }
         if (!hadGl) tubeSig = null;
@@ -15722,6 +15792,7 @@ function clearGL() {
     zFbo = null; zTex = null; zRb = null; aoFbo = null; aoTex = null; aoFbo2 = null; aoTex2 = null; cTex = null; gFbo = null;
     residentStations = null;
     prog = null; prog3 = null; progStations = null; progInk = null; progTube = null; progAO = null; progBlur = null; progCopy = null;
+    parallelCompileExt = null;
     stationLinkError = null; stationProgAttempted = false; occExtChecked = false; occOk = false;
     spareTube = null; activeTubeEntry = null; tubeCacheClear(); tubeLive = null; tubeSig = null; tubeOwner = null; tubeCount = 0;
     lastFillBytes = 0; lastEdgeBytes = 0; appOwner = null; appPalSig = ''; appResized = false; visStamp = ''; visStateStamp = '';
@@ -16047,7 +16118,7 @@ window.py2dmolCartoonGPU = {
         getEpoch: () => glEpoch,
         getPaper: () => PAPER,
         getClearAlpha: () => clearAlpha,
-        getCopyProg: () => { ensureOccProgs(true); return progCopy; },
+        getCopyProg: () => ensureCopyProg(),
         getClip: () => ({ near: clipNear, far: clipFar, fade: clipFade }),
         setClipPlanes,
         getClipPlanes: () => clipPlanesMeta,

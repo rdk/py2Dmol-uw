@@ -22,6 +22,24 @@ import cdp  # noqa: E402
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.split("?", 1)[0] == "/__w3_probe.html":
+            body = (
+                b"<!DOCTYPE html><html><head><meta charset='utf-8'>"
+                b"<title>W3 Shader Probe</title></head>"
+                b"<body style='margin:0;background:#10141c;'>"
+                b"<div id='w3wrap' style='width:320px;height:240px;'></div>"
+                b"<script src='py2Dmol/resources/bundles/py2Dmol.embed.min.js'></script>"
+                b"</body></html>"
+            )
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        return super().do_GET()
+
     def log_message(self, format, *args):
         pass
 
@@ -1023,6 +1041,142 @@ def main():
                 };
             })()""",
         )
+
+        # W3: Cold-load parallel/lazy shader compilation checks across fresh pages
+        probe_url = f"http://127.0.0.1:{http_port}/__w3_probe.html"
+        ws.call(
+            "Page.addScriptToEvaluateOnNewDocument",
+            source="""
+                (() => {
+                    const seen = new Map();
+                    const contexts = [];
+                    const origLink = WebGL2RenderingContext.prototype.linkProgram;
+                    WebGL2RenderingContext.prototype.linkProgram = function (prog) {
+                        let rec = seen.get(this);
+                        if (!rec) {
+                            rec = { links: 0 };
+                            seen.set(this, rec);
+                            contexts.push(rec);
+                        }
+                        rec.links++;
+                        return origLink.call(this, prog);
+                    };
+                    window.__w3LinkContexts = contexts;
+                    window.__w3TotalLinks = () => contexts.reduce((a, r) => a + r.links, 0);
+                    window.__w3LastCtxLinks = () => contexts.length ? contexts[contexts.length - 1].links : 0;
+                })();
+            """,
+        )
+
+        helix_cif = "\n".join([
+            "data_helix",
+            "_cell.length_a 50",
+            "loop_",
+            "_atom_site.group_PDB",
+            "_atom_site.id",
+            "_atom_site.type_symbol",
+            "_atom_site.label_atom_id",
+            "_atom_site.label_comp_id",
+            "_atom_site.label_asym_id",
+            "_atom_site.label_seq_id",
+            "_atom_site.Cartn_x",
+            "_atom_site.Cartn_y",
+            "_atom_site.Cartn_z",
+            "_atom_site.B_iso_or_equiv",
+        ] + [
+            f"ATOM {i} C CA ALA A {i} {2.3 * ((i % 4) - 1.5):.3f} {2.3 * (((i + 1) % 4) - 1.5):.3f} {(i - 6) * 1.5:.3f} 90.0"
+            for i in range(1, 13)
+        ])
+
+        def nav_probe(js_body):
+            ws.call("Page.navigate", url=probe_url)
+            cdp.wait_for(ws, "!!window.py2Dmol && !!document.getElementById('w3wrap')", timeout=30, what="w3 probe ready")
+            return cdp.evaluate(ws, js_body)
+
+        w3_surf = nav_probe(f"""(async () => {{
+            const cif = {helix_cif!r};
+            const wrap = document.getElementById('w3wrap');
+            const GPU = window.py2dmolCartoonGPU;
+            const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            const readStats = (v) => {{
+                v.render('w3');
+                const gl = GPU._layersBridge.getGL();
+                const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+                const px = new Uint8Array(w * h * 4);
+                gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+                let nonBg = 0, hv = 2166136261 >>> 0;
+                for (let i = 0; i < px.length; i += 16) {{
+                    const r = px[i], g = px[i + 1], b = px[i + 2];
+                    if (r < 245 || g < 245 || b < 245) nonBg++;
+                    hv = Math.imul(hv ^ r ^ (g << 8) ^ (b << 16), 16777619) >>> 0;
+                }}
+                return {{ hash: hv, nonBg, glErr: gl.getError() }};
+            }};
+            const v = py2Dmol.show(wrap, cif, {{ width: 320, height: 240, dark: false, render: false }});
+            const linksMount = window.__w3TotalLinks();
+            await v.setSurface({{ atomSource: 'explicit', atoms: [[0,0,0],[3,0,0],[0,3,0],[3,3,0]], owners: [1,1,1,1], chains: ['A','A','A','A'], style: 'shaded', opacity: 1.0, sigma: 2.0, iso: 0.35, spacing: 0.5, adaptSmall: false, hideCartoon: true, sync: true }});
+            await raf();
+            const firstCtxOpaque = window.__w3LinkContexts.length ? window.__w3LinkContexts[0].links : 0;
+            const sOpaque = readStats(v);
+            const opaqueCtxLinks = window.__w3LastCtxLinks();
+
+            v.updateSurfaceStyle({{ style: 'fresnel', opacity: 0.65 }});
+            await raf();
+            const sFresnel = readStats(v);
+            const fresnelCtxLinks = window.__w3LastCtxLinks();
+
+            v.updateSurfaceStyle({{ style: 'shaded', opacity: 1.0, clipCap: 'planar' }});
+            v.setClipPlane({{ normal: [0, 0, -1], point: [1.5, 1.5, 0.2], cap: 'planar', capColor: '#ef4444' }});
+            await raf();
+            const sCap = readStats(v);
+            const capCtxLinks = window.__w3LastCtxLinks();
+            return {{
+                linksMount, firstCtxOpaque,
+                sOpaque, opaqueCtxLinks,
+                sFresnel, fresnelCtxLinks,
+                sCap, capCtxLinks,
+                errors: window.__testErrors.slice(),
+            }};
+        }})()""")
+
+        w3_def = nav_probe(f"""(async () => {{
+            const cif = {helix_cif!r};
+            const wrap = document.getElementById('w3wrap');
+            const GPU = window.py2dmolCartoonGPU;
+            const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            py2Dmol.show(wrap, cif, {{ width: 320, height: 240, dark: false, style: 'richardson' }});
+            await raf();
+            const firstLinks = window.__w3LinkContexts.length ? window.__w3LinkContexts[0].links : 0;
+            const finalLinks = window.__w3LastCtxLinks();
+            const gl = GPU._layersBridge.getGL();
+            return {{ firstLinks, finalLinks, glErr: gl ? gl.getError() : -1, errors: window.__testErrors.slice() }};
+        }})()""")
+
+        w3_min = nav_probe(f"""(async () => {{
+            const cif = {helix_cif!r};
+            const wrap = document.getElementById('w3wrap');
+            const GPU = window.py2dmolCartoonGPU;
+            const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            py2Dmol.show(wrap, cif, {{ width: 320, height: 240, dark: false, style: 'richardson', rendering: {{ shadow: false, outline: 'none' }} }});
+            await raf();
+            const firstLinks = window.__w3LinkContexts.length ? window.__w3LinkContexts[0].links : 0;
+            const finalLinks = window.__w3LastCtxLinks();
+            const gl = GPU._layersBridge.getGL();
+            return {{ firstLinks, finalLinks, glErr: gl ? gl.getError() : -1, errors: window.__testErrors.slice() }};
+        }})()""")
+
+        w3_tube = nav_probe(f"""(async () => {{
+            const cif = {helix_cif!r};
+            const wrap = document.getElementById('w3wrap');
+            const GPU = window.py2dmolCartoonGPU;
+            const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            py2Dmol.show(wrap, cif, {{ width: 320, height: 240, dark: false, style: 'tube' }});
+            await raf();
+            const firstLinks = window.__w3LinkContexts.length ? window.__w3LinkContexts[0].links : 0;
+            const finalLinks = window.__w3LastCtxLinks();
+            const gl = GPU._layersBridge.getGL();
+            return {{ firstLinks, finalLinks, glErr: gl ? gl.getError() : -1, errors: window.__testErrors.slice() }};
+        }})()""")
     finally:
         if ws and ws.s:
             try:
@@ -1192,6 +1346,31 @@ def main():
     assert tp["pillOverlaps"] == 0 and tp["anchorHits"] == 0, f"S7 tight pair overlap/anchor hit: {tp}"
 
     print("PASS WebGL2 idle zero-burden, H1/H2/H3/H4, Z1-Z5, P1, S1-S7 & new multi-surface/isosurface/shapes/cap/labels")
+    assert w3_surf["errors"] == [], f"W3 standalone probe errors: {w3_surf['errors']}"
+    assert w3_surf["linksMount"] == 0, f"W3 render:false should link 0 programs, got {w3_surf['linksMount']}"
+    assert w3_surf["firstCtxOpaque"] == 1 and w3_surf["opaqueCtxLinks"] == 1, (
+        f"W3 opaque standalone expected 1 linked program (layersSurf), got {w3_surf}"
+    )
+    assert w3_surf["sOpaque"]["nonBg"] > 20 and w3_surf["sOpaque"]["glErr"] == 0, f"W3 opaque render failed: {w3_surf['sOpaque']}"
+    assert w3_surf["fresnelCtxLinks"] == 4 and w3_surf["sFresnel"]["nonBg"] > 20 and w3_surf["sFresnel"]["hash"] != w3_surf["sOpaque"]["hash"] and w3_surf["sFresnel"]["glErr"] == 0, (
+        f"W3 lazy fresnel expected 4 linked programs (+surfZ,+surfPeel,+copy), got {w3_surf['fresnelCtxLinks']} {w3_surf['sFresnel']}"
+    )
+    assert w3_surf["capCtxLinks"] == 5 and w3_surf["sCap"]["nonBg"] > 20 and w3_surf["sCap"]["glErr"] == 0, (
+        f"W3 lazy planar cap expected 5 linked programs (+cap), got {w3_surf['capCtxLinks']} {w3_surf['sCap']}"
+    )
+    assert w3_def["errors"] == [], f"W3 default cartoon errors: {w3_def['errors']}"
+    assert w3_def["firstLinks"] == 2 and w3_def["finalLinks"] == 2 and w3_def["glErr"] == 0, (
+        f"W3 default cartoon expected 2 linked programs (prog3,progInk), got {w3_def}"
+    )
+    assert w3_min["errors"] == [], f"W3 minimal cartoon errors: {w3_min['errors']}"
+    assert w3_min["firstLinks"] == 1 and w3_min["finalLinks"] == 1 and w3_min["glErr"] == 0, (
+        f"W3 no-shadow/no-outline cartoon expected 1 linked program (prog3), got {w3_min}"
+    )
+    assert w3_tube["errors"] == [], f"W3 tube errors: {w3_tube['errors']}"
+    assert w3_tube["firstLinks"] == 4 and w3_tube["finalLinks"] == 4 and w3_tube["glErr"] == 0, (
+        f"W3 tube expected 4 linked programs (progTube,progAO,progBlur,progCopy), got {w3_tube}"
+    )
+    print("PASS W3 lazy/parallel shader compilation assertions")
     print("layers_browser: ok")
 
 

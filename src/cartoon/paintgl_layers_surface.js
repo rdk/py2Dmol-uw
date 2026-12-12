@@ -62,71 +62,104 @@ function _deleteMeshRec(gl, rec) {
     } catch (_) {}
 }
 
-function ensurePrograms(B, gl, aux) {
-    if (progsFailed) return false;
+function ensurePrograms(B, gl, aux, need) {
+    if (progsFailed || !B || !gl || !aux) return false;
     const S = _shaders();
     if (!S) { progsFailed = true; return false; }
 
-    if (!progSurf) {
-        const res = B.linkProgs([['layersSurf', S.SURF_VS, S.buildSurfFS(B.CLIP_GLSL)]], true);
-        if (!res || !res.prog) {
-            progsFailed = true;
-            return false;
-        }
-        progSurf = res.prog;
-        surfLocs = aux.getCommonFrameLocs(gl, progSurf, [
-            'uShift', 'uWireZBias', 'uZOnly', 'uColorMode', 'uSurfStyle',
-            'uHasPeel', 'uUsePalAlpha', 'uCmapTex', 'uCmapRev', 'uOpacity',
-            'uValMin', 'uValMax', 'uSolidCol', 'uScalarAlphaOn', 'uAlphaRange',
-            'uAlphaBounds', 'uAlphaPow', 'uAlphaDiscard', 'uAlphaCutoff',
-            'uAlphaRev', 'uCapCol', 'uCapMode', 'uWireOnly', 'uResPalTex',
-            'uFrontDepthTex', 'uPeelDepthTex',
-        ], ['aPos', 'aNormOct', 'aEnc', 'aResId', 'aProj']);
-        gl.useProgram(progSurf);
-        if (surfLocs.uCmapTex) gl.uniform1i(surfLocs.uCmapTex, 5);
-        if (surfLocs.uResPalTex) gl.uniform1i(surfLocs.uResPalTex, 6);
-        if (surfLocs.uFrontDepthTex) gl.uniform1i(surfLocs.uFrontDepthTex, 7);
-        if (surfLocs.uPeelDepthTex) gl.uniform1i(surfLocs.uPeelDepthTex, 8);
+    const wantMain = !need || need.main !== false;
+    const wantZ = !!(need && need.z);
+    const wantPeel = !!(need && need.peel);
+    const wantCap = !!(need && need.cap && B.VSQUAD);
+
+    const specs = [];
+    const tags = [];
+    if (wantMain && !progSurf) {
+        specs.push(['layersSurf', S.SURF_VS, S.buildSurfFS(B.CLIP_GLSL)]);
+        tags.push('surf');
     }
-    if (!progSurfZ) {
-        const resZ = B.linkProgs([['layersSurfZ', S.SURF_Z_VS, S.SURF_Z_FS]], true);
-        if (resZ && resZ.prog) {
-            progSurfZ = resZ.prog;
-            surfZLocs = {
-                uRot: gl.getUniformLocation(progSurfZ, 'uRot'),
-                uShift: gl.getUniformLocation(progSurfZ, 'uShift'),
-                uSize: gl.getUniformLocation(progSurfZ, 'uSize'),
-                uZRange: gl.getUniformLocation(progSurfZ, 'uZRange'),
-                uScale: gl.getUniformLocation(progSurfZ, 'uScale'),
-                uPersp: gl.getUniformLocation(progSurfZ, 'uPersp'),
-                uFL: gl.getUniformLocation(progSurfZ, 'uFL'),
-                aPos: gl.getAttribLocation(progSurfZ, 'aPos'),
-            };
-        }
+    if (wantZ && !progSurfZ) {
+        specs.push(['layersSurfZ', S.SURF_Z_VS, S.SURF_Z_FS]);
+        tags.push('z');
     }
-    if (!progSurfPeel) {
-        const resPeel = B.linkProgs([['layersSurfPeel', S.SURF_PEEL_VS, S.buildSurfPeelFS(B.CLIP_GLSL)]], true);
-        if (resPeel && resPeel.prog) {
-            progSurfPeel = resPeel.prog;
-            surfPeelLocs = aux.getCommonFrameLocs(gl, progSurfPeel, [
-                'uShift', 'uHasClip', 'uFrontDepthTex',
-            ], ['aPos']);
-            gl.useProgram(progSurfPeel);
-            if (surfPeelLocs.uFrontDepthTex) gl.uniform1i(surfPeelLocs.uFrontDepthTex, 7);
-        }
+    if (wantPeel && !progSurfPeel) {
+        specs.push(['layersSurfPeel', S.SURF_PEEL_VS, S.buildSurfPeelFS(B.CLIP_GLSL)]);
+        tags.push('peel');
     }
-    if (!progCap && B.VSQUAD) {
-        const resC = B.linkProgs([['layersCap', B.VSQUAD, aux.buildCapFS(B.CLIP_GLSL)]], true);
-        if (resC && resC.prog) {
-            progCap = resC.prog;
-            capLocs = aux.getCommonFrameLocs(gl, progCap, [
-                'uCapMaskTex', 'uCapPlaneIdx', 'uCapColor',
-            ], null);
-            gl.useProgram(progCap);
-            if (capLocs.uCapMaskTex) gl.uniform1i(capLocs.uCapMaskTex, 7);
+    if (wantCap && !progCap) {
+        specs.push(['layersCap', B.VSQUAD, aux.buildCapFS(B.CLIP_GLSL)]);
+        tags.push('cap');
+    }
+
+    if (specs.length > 0) {
+        const res = B.linkProgs(specs, true);
+        const linked = (res && Array.isArray(res.progs)) ? res.progs : [res ? res.prog : null];
+        for (let i = 0; i < tags.length; i++) {
+            const tag = tags[i];
+            const p = linked[i] || null;
+            if (tag === 'surf') {
+                if (!p) {
+                    progsFailed = true;
+                    return false;
+                }
+                progSurf = p;
+                surfLocs = aux.getCommonFrameLocs(gl, progSurf, [
+                    'uShift', 'uWireZBias', 'uZOnly', 'uColorMode', 'uSurfStyle',
+                    'uHasPeel', 'uUsePalAlpha', 'uCmapTex', 'uCmapRev', 'uOpacity',
+                    'uValMin', 'uValMax', 'uSolidCol', 'uScalarAlphaOn', 'uAlphaRange',
+                    'uAlphaBounds', 'uAlphaPow', 'uAlphaDiscard', 'uAlphaCutoff',
+                    'uAlphaRev', 'uCapCol', 'uCapMode', 'uWireOnly', 'uResPalTex',
+                    'uFrontDepthTex', 'uPeelDepthTex',
+                ], ['aPos', 'aNormOct', 'aEnc', 'aResId', 'aProj']);
+                gl.useProgram(progSurf);
+                if (surfLocs.uCmapTex) gl.uniform1i(surfLocs.uCmapTex, 5);
+                if (surfLocs.uResPalTex) gl.uniform1i(surfLocs.uResPalTex, 6);
+                if (surfLocs.uFrontDepthTex) gl.uniform1i(surfLocs.uFrontDepthTex, 7);
+                if (surfLocs.uPeelDepthTex) gl.uniform1i(surfLocs.uPeelDepthTex, 8);
+            } else if (tag === 'z' && p) {
+                progSurfZ = p;
+                surfZLocs = {
+                    uRot: gl.getUniformLocation(progSurfZ, 'uRot'),
+                    uShift: gl.getUniformLocation(progSurfZ, 'uShift'),
+                    uSize: gl.getUniformLocation(progSurfZ, 'uSize'),
+                    uZRange: gl.getUniformLocation(progSurfZ, 'uZRange'),
+                    uScale: gl.getUniformLocation(progSurfZ, 'uScale'),
+                    uPersp: gl.getUniformLocation(progSurfZ, 'uPersp'),
+                    uFL: gl.getUniformLocation(progSurfZ, 'uFL'),
+                    aPos: gl.getAttribLocation(progSurfZ, 'aPos'),
+                };
+            } else if (tag === 'peel' && p) {
+                progSurfPeel = p;
+                surfPeelLocs = aux.getCommonFrameLocs(gl, progSurfPeel, [
+                    'uShift', 'uHasClip', 'uFrontDepthTex',
+                ], ['aPos']);
+                gl.useProgram(progSurfPeel);
+                if (surfPeelLocs.uFrontDepthTex) gl.uniform1i(surfPeelLocs.uFrontDepthTex, 7);
+            } else if (tag === 'cap' && p) {
+                progCap = p;
+                capLocs = aux.getCommonFrameLocs(gl, progCap, [
+                    'uCapMaskTex', 'uCapPlaneIdx', 'uCapColor',
+                ], null);
+                gl.useProgram(progCap);
+                if (capLocs.uCapMaskTex) gl.uniform1i(capLocs.uCapMaskTex, 7);
+            }
         }
     }
     return !!progSurf;
+}
+
+function _ensureVaoZ(gl, rec) {
+    if (!rec) return null;
+    if (rec.vaoZ) return rec.vaoZ;
+    const vaoZ = gl.createVertexArray();
+    gl.bindVertexArray(vaoZ);
+    gl.bindBuffer(gl.ARRAY_BUFFER, rec.vboPos);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rec.ibo);
+    gl.bindVertexArray(null);
+    rec.vaoZ = vaoZ;
+    return vaoZ;
 }
 
 function _ensureMeshBuffers(gl, mesh, surfState, renderer, aux) {
@@ -145,16 +178,7 @@ function _ensureMeshBuffers(gl, mesh, surfState, renderer, aux) {
         const ibo = aux.makeStaticVbo(gl, gl.ELEMENT_ARRAY_BUFFER, mesh.indices);
         gl.bindVertexArray(null);
 
-        let vaoZ = null;
-        if (progSurfZ) {
-            vaoZ = gl.createVertexArray();
-            gl.bindVertexArray(vaoZ);
-            gl.bindBuffer(gl.ARRAY_BUFFER, vboPos);
-            gl.enableVertexAttribArray(0);
-            gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
-            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
-            gl.bindVertexArray(null);
-        }
+        const vaoZ = null;
 
         const idxType = mesh.indexBits === 32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
         rec = {
@@ -343,18 +367,28 @@ function _drawSurfaceWire(gl, rec, st, palTex, cm, shared) {
 function drawSurface(gl, renderer, params, bucket, st, forceWireOnly, preCls, aux, shared) {
     if (!st || !st.enabled || !st.mesh || !st.mesh.triCount) return;
     const mesh = st.mesh;
-    const rec = _ensureMeshBuffers(gl, mesh, st, renderer, aux);
     const cls = preCls || classifySurface(gl, renderer, st, aux, shared);
     const { effectiveColorMode, palTex, usePalAlpha, cm, fillOpacity } = cls;
     const isWireOnly = !!(forceWireOnly || st.style === 'wireframe');
     const translucent = isWireOnly ? false : cls.translucent;
+    const styleIdx = _surfStyleIndex(st.style);
+    const so = st.scalarOpacity;
+    const hasSlabClip = !!(params.clip && params.clip.near > params.clip.far);
+    const nCpHint = aux.syncClipPlanesBuf(params.clipPlanes, shared.clipBuf);
+    const hasAnyClip = hasSlabClip || nCpHint > 0;
+    const hasScalarAlpha = (effectiveColorMode === 'scalar' && (!!so || cm.hasAlpha));
+    const hasAlphaDiscard = !!(usePalAlpha || hasScalarAlpha);
+    const needCap = !isWireOnly && !translucent && !!bucket && nCpHint > 0 && st.clipCap === 'planar';
+    const needZ = !isWireOnly && translucent && !!bucket && !hasAlphaDiscard && !hasAnyClip;
+    const needPeel = !isWireOnly && translucent && !!bucket && (styleIdx === 2) && !hasAlphaDiscard;
+    if (!ensurePrograms(shared.bridge, gl, aux, { main: true, z: needZ, peel: needPeel, cap: needCap })) return;
+    const rec = _ensureMeshBuffers(gl, mesh, st, renderer, aux);
 
     gl.useProgram(progSurf);
     const nCp = aux.bindCommonFrameUniforms(gl, surfLocs, params, shared.rotBuf, shared.clipBuf);
     gl.uniform3f(surfLocs.uShift, mesh.centre[0] - params.centre[0], mesh.centre[1] - params.centre[1], mesh.centre[2] - params.centre[2]);
     gl.uniform1f(surfLocs.uWireZBias, 0.0);
     gl.uniform1i(surfLocs.uColorMode, _surfColorModeIndex(effectiveColorMode));
-    const styleIdx = _surfStyleIndex(st.style);
     gl.uniform1i(surfLocs.uSurfStyle, styleIdx);
     gl.uniform1i(surfLocs.uUsePalAlpha, usePalAlpha ? 1 : 0);
     gl.uniform1f(surfLocs.uOpacity, fillOpacity);
@@ -362,7 +396,6 @@ function drawSurface(gl, renderer, params, bucket, st, forceWireOnly, preCls, au
     gl.uniform1f(surfLocs.uValMax, st.vmax);
     gl.uniform3f(surfLocs.uSolidCol, st.solidColor[0], st.solidColor[1], st.solidColor[2]);
 
-    const so = st.scalarOpacity;
     aux.bindScalarAlphaUniforms(gl, surfLocs, so, st.vmin, st.vmax);
     const cCol = st.clipCapColor || [-1, -1, -1];
     gl.uniform3f(surfLocs.uCapCol, cCol[0], cCol[1], cCol[2]);
@@ -380,10 +413,6 @@ function drawSurface(gl, renderer, params, bucket, st, forceWireOnly, preCls, au
         return;
     }
 
-    const hasSlabClip = !!(params.clip && params.clip.near > params.clip.far);
-    const hasAnyClip = hasSlabClip || nCp > 0;
-    const hasScalarAlpha = (effectiveColorMode === 'scalar' && (!!so || cm.hasAlpha));
-    const hasAlphaDiscard = !!(usePalAlpha || hasScalarAlpha);
     const canCullBack = !!(mesh.closed && !hasAnyClip && !usePalAlpha && !hasScalarAlpha);
 
     if (!translucent || !bucket) {
@@ -454,7 +483,7 @@ function drawSurface(gl, renderer, params, bucket, st, forceWireOnly, preCls, au
         gl.disable(gl.CULL_FACE);
     }
 
-    if (progSurfZ && surfZLocs && rec.vaoZ && !hasAlphaDiscard && !hasAnyClip) {
+    if (progSurfZ && surfZLocs && !hasAlphaDiscard && !hasAnyClip && _ensureVaoZ(gl, rec)) {
         gl.useProgram(progSurfZ);
         gl.bindVertexArray(rec.vaoZ);
         _bindDepthProgFrameUniforms(gl, surfZLocs, mesh, params, aux, shared);
@@ -477,7 +506,7 @@ function drawSurface(gl, renderer, params, bucket, st, forceWireOnly, preCls, au
         gl.clear(gl.DEPTH_BUFFER_BIT);
         gl.depthFunc(gl.LESS);
         gl.depthMask(true);
-        if (progSurfPeel && surfPeelLocs && rec.vaoZ && !hasAlphaDiscard) {
+        if (progSurfPeel && surfPeelLocs && !hasAlphaDiscard && _ensureVaoZ(gl, rec)) {
             gl.useProgram(progSurfPeel);
             gl.bindVertexArray(rec.vaoZ);
             if (hasAnyClip) {
