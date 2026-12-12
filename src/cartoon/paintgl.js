@@ -12243,6 +12243,14 @@ function checkDeferredSoftwareGL(renderer, ctx, w, h, compose, prewarmMode) {
             availCache = false;
             return false;
         }
+        if (typeof window !== 'undefined' && window.py2dmol_viewers) {
+            for (const entry of Object.values(window.py2dmol_viewers)) {
+                const other = entry && entry.renderer;
+                if (other && other !== renderer && !other._disposed && other._glColdRendered && typeof other.renderSoon === 'function') {
+                    other.renderSoon('sw-gl-reset');
+                }
+            }
+        }
         return nextInfo;
     }
     return null;

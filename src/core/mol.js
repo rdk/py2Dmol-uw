@@ -2912,8 +2912,11 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                     if (enableInertia && timeDelta > 0) {
                         // Weighted average to smooth out jerky movements
                         const smoothing = 0.5;
-                        this.spinVelocityX = (this.spinVelocityX * (1 - smoothing)) + ((dx / timeDelta * 20) * smoothing);
-                        this.spinVelocityY = (this.spinVelocityY * (1 - smoothing)) + ((dy / timeDelta * 20) * smoothing);
+                        const dt = Math.max(4, timeDelta);
+                        const vx = Math.max(-60, Math.min(60, (dx / dt) * 20));
+                        const vy = Math.max(-60, Math.min(60, (dy / dt) * 20));
+                        this.spinVelocityX = (this.spinVelocityX * (1 - smoothing)) + (vx * smoothing);
+                        this.spinVelocityY = (this.spinVelocityY * (1 - smoothing)) + (vy * smoothing);
                     } else {
                         // Disable inertia for large objects
                         this.spinVelocityX = 0;
@@ -3130,8 +3133,11 @@ function initializePy2DmolViewer(containerElement, viewerId) {
 
                     if (enableInertia && timeDelta > 0) {
                         const smoothing = 0.5;
-                        this.spinVelocityX = (this.spinVelocityX * (1 - smoothing)) + ((dx / timeDelta * 20) * smoothing);
-                        this.spinVelocityY = (this.spinVelocityY * (1 - smoothing)) + ((dy / timeDelta * 20) * smoothing);
+                        const dt = Math.max(4, timeDelta);
+                        const vx = Math.max(-60, Math.min(60, (dx / dt) * 20));
+                        const vy = Math.max(-60, Math.min(60, (dy / dt) * 20));
+                        this.spinVelocityX = (this.spinVelocityX * (1 - smoothing)) + (vx * smoothing);
+                        this.spinVelocityY = (this.spinVelocityY * (1 - smoothing)) + (vy * smoothing);
                     } else {
                         // Disable inertia for large objects
                         this.spinVelocityX = 0;
