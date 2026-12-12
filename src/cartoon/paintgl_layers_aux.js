@@ -82,6 +82,8 @@ void main() {
 
 const _defaultRotBuf = new Float32Array(9);
 const _defaultClipBuf = new Float32Array(16);
+const _cmapResolveScratch = { name: 'viridis', lut: null, hasAlpha: false, version: 0, reversed: false };
+const _emptyCatObj = Object.freeze({});
 const _ownerTags = new WeakMap();
 let _ownerSeq = 0;
 let _resPalBuildCount = 0;
@@ -276,13 +278,15 @@ function _uploadRgbaTex(gl, unit, tex, w, h, data, linear) {
 
 function syncColormapTex(gl, cmapTexMap, name, reverse) {
     const cm = window.py2dmolColormaps;
-    const resolved = (cm && typeof cm.resolveColormap === 'function') ? cm.resolveColormap(name, reverse) : null;
+    const resolved = (cm && typeof cm.resolveColormap === 'function')
+        ? cm.resolveColormap(name, reverse, _cmapResolveScratch)
+        : null;
     const key = resolved ? resolved.name : 'viridis';
     const ver = resolved ? resolved.version : 1;
     const revFlag = resolved ? (resolved.reversed ? 1.0 : 0.0) : (reverse ? 1.0 : 0.0);
     let rec = cmapTexMap.get(key);
     if (!rec) {
-        rec = { tex: gl.createTexture(), version: -1, hasAlpha: false };
+        rec = { tex: gl.createTexture(), version: -1, hasAlpha: false, rev: 0.0 };
         cmapTexMap.set(key, rec);
     }
     if (rec.version !== ver) {
@@ -303,22 +307,34 @@ function syncColormapTex(gl, cmapTexMap, name, reverse) {
         _uploadRgbaTex(gl, gl.TEXTURE5, rec.tex, 256, 1, lut, true);
         rec.version = ver;
     }
-    return { tex: rec.tex, rev: revFlag, hasAlpha: rec.hasAlpha };
+    rec.rev = revFlag;
+    return rec;
 }
 
 function syncResPaletteTex(gl, resPalMap, renderer) {
     const n = (renderer && renderer.coords) ? renderer.coords.length : 1;
     const cols = renderer && (renderer.colorMode === 'plddt' || renderer.colorMode === 'deepmind')
         ? renderer.plddtColors : renderer && renderer.colors;
-    const sig = `${n}:${renderer && renderer.currentObjectName}:${renderer && renderer.currentFrame}:${renderer && renderer.colorMode}:${renderer && renderer.ssPalette}:${cols ? cols.length : 0}`;
+    const normCols = cols || null;
+    const obj = (renderer && renderer.currentObjectName) || null;
+    const frame = renderer ? (renderer.currentFrame | 0) : 0;
+    const cm = (renderer && renderer.colorMode) || null;
+    const ss = (renderer && renderer.ssPalette) || null;
+    const w = 256;
+    const h = n <= w ? 1 : Math.ceil(n / w);
     let rec = resPalMap.get(renderer);
+    if (rec && rec.h === h && rec.lastN === n && rec.lastObj === obj && rec.lastFrame === frame
+        && rec.lastCM === cm && rec.lastSS === ss && rec.lastCols === normCols) {
+        return rec.tex;
+    }
+    const sig = `${n}:${obj}:${frame}:${cm}:${ss}:${normCols ? normCols.length : 0}`;
     if (!rec) {
-        rec = { tex: gl.createTexture(), w: 256, h: 0, sig: '', lastCols: undefined };
+        rec = {
+            tex: gl.createTexture(), w: 256, h: 0, sig: '', lastCols: undefined,
+            lastN: -1, lastObj: undefined, lastFrame: -999, lastCM: undefined, lastSS: undefined,
+        };
         resPalMap.set(renderer, rec);
     }
-    const normCols = cols || null;
-    const w = 256;
-    const h = Math.max(1, Math.ceil(n / w));
     if (rec.sig !== sig || rec.h !== h || rec.lastCols !== normCols) {
         const data = new Uint8Array(w * h * 4);
         for (let i = 0; i < n; i++) {
@@ -333,23 +349,30 @@ function syncResPaletteTex(gl, resPalMap, renderer) {
         _uploadRgbaTex(gl, gl.TEXTURE6, rec.tex, w, h, data, false);
         rec.h = h;
         rec.sig = sig;
-        rec.lastCols = normCols;
         _resPalBuildCount++;
     }
+    rec.lastN = n; rec.lastObj = obj; rec.lastFrame = frame;
+    rec.lastCM = cm; rec.lastSS = ss; rec.lastCols = normCols;
     return rec.tex;
+}
+
+function _hasOwnProp(obj) {
+    if (!obj) return false;
+    for (const _k in obj) return true;
+    return false;
 }
 
 function surfPalHasAlpha(st) {
     if (!st) return false;
-    if (st.categoryVisible && Object.keys(st.categoryVisible).length > 0) return true;
-    if (st.categoryOpacity && Object.keys(st.categoryOpacity).length > 0) return true;
+    if (_hasOwnProp(st.categoryVisible)) return true;
+    if (_hasOwnProp(st.categoryOpacity)) return true;
     return st.colorMode === 'palette' && st.palette != null;
 }
 
 function syncSurfPaletteTex(gl, surfPalMap, renderer, st, ownerKey) {
     const pal = st && st.palette;
-    const catVis = (st && st.categoryVisible) || {};
-    const catOp = (st && st.categoryOpacity) || {};
+    const catVis = (st && st.categoryVisible) || _emptyCatObj;
+    const catOp = (st && st.categoryOpacity) || _emptyCatObj;
     const fb0 = Math.round(((st && st.solidColor && st.solidColor[0]) ?? 0.76) * 255);
     const fb1 = Math.round(((st && st.solidColor && st.solidColor[1]) ?? 0.80) * 255);
     const fb2 = Math.round(((st && st.solidColor && st.solidColor[2]) ?? 0.86) * 255);
@@ -390,7 +413,7 @@ function syncSurfPaletteTex(gl, surfPalMap, renderer, st, ownerKey) {
         ))
     );
     if (fastMatch) {
-        return { tex: rec.tex, hasTranslucent: rec.hasTranslucent };
+        return rec;
     }
 
     const fallback = [fb0, fb1, fb2, 255];

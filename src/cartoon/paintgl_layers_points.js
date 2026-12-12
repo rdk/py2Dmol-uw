@@ -728,11 +728,23 @@ function drawSortedPass(gl, renderer, passKey, clouds, syncs, params, targetDept
     gl.bindVertexArray(null);
 }
 
+const _passesScratch = {
+    opaqueClouds: [], opaqueSyncs: [],
+    transClouds: [], transSyncs: [],
+    glowClouds: [], glowSyncs: [],
+    frontClouds: [], frontSyncs: [],
+};
+
 function collectPasses(gl, renderer, aux, shared) {
-    const opaqueClouds = [], opaqueSyncs = [];
-    const transClouds = [], transSyncs = [];
-    const glowClouds = [], glowSyncs = [];
-    const frontClouds = [], frontSyncs = [];
+    const out = _passesScratch;
+    const opaqueClouds = out.opaqueClouds; opaqueClouds.length = 0;
+    const opaqueSyncs = out.opaqueSyncs; opaqueSyncs.length = 0;
+    const transClouds = out.transClouds; transClouds.length = 0;
+    const transSyncs = out.transSyncs; transSyncs.length = 0;
+    const glowClouds = out.glowClouds; glowClouds.length = 0;
+    const glowSyncs = out.glowSyncs; glowSyncs.length = 0;
+    const frontClouds = out.frontClouds; frontClouds.length = 0;
+    const frontSyncs = out.frontSyncs; frontSyncs.length = 0;
 
     if (renderer._pointLayers && renderer._pointLayers.size > 0) {
         for (const cloud of renderer._pointLayers.values()) {
@@ -756,7 +768,7 @@ function collectPasses(gl, renderer, aux, shared) {
             }
         }
     }
-    return { opaqueClouds, opaqueSyncs, transClouds, transSyncs, glowClouds, glowSyncs, frontClouds, frontSyncs };
+    return out;
 }
 
 function hasAnyVisible(renderer) {

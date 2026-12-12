@@ -264,19 +264,38 @@ function _ensureMeshBuffers(gl, mesh, surfState, renderer, aux) {
     return rec;
 }
 
-function collectSurfaces(renderer) {
-    const out = [];
-    if (renderer && renderer._surfaceLayers && renderer._surfaceLayers.size > 0) {
+const _surfsCheckScratch = [];
+const _clsCheckScratch = {
+    useSurfPal: false, effectiveColorMode: 'solid', palSync: null,
+    palTex: null, usePalAlpha: false, cm: null, fillOpacity: 1, translucent: false,
+};
+
+function hasAnySurface(renderer) {
+    if (!renderer) return false;
+    if (renderer._surfaceLayers && renderer._surfaceLayers.size > 0) {
         for (const st of renderer._surfaceLayers.values()) {
-            if (st && st.enabled && st.mesh && st.mesh.triCount > 0) out.push(st);
+            if (st && st.enabled && st.mesh && st.mesh.triCount > 0) return true;
         }
-    } else if (renderer && renderer._surfaceLayer && renderer._surfaceLayer.enabled && renderer._surfaceLayer.mesh && renderer._surfaceLayer.mesh.triCount > 0) {
-        out.push(renderer._surfaceLayer);
+        return false;
     }
-    return out;
+    return !!(renderer._surfaceLayer && renderer._surfaceLayer.enabled
+        && renderer._surfaceLayer.mesh && renderer._surfaceLayer.mesh.triCount > 0);
 }
 
-function classifySurface(gl, renderer, st, aux, shared) {
+function collectSurfaces(renderer, out) {
+    const list = out || [];
+    if (out) list.length = 0;
+    if (renderer && renderer._surfaceLayers && renderer._surfaceLayers.size > 0) {
+        for (const st of renderer._surfaceLayers.values()) {
+            if (st && st.enabled && st.mesh && st.mesh.triCount > 0) list.push(st);
+        }
+    } else if (renderer && renderer._surfaceLayer && renderer._surfaceLayer.enabled && renderer._surfaceLayer.mesh && renderer._surfaceLayer.mesh.triCount > 0) {
+        list.push(renderer._surfaceLayer);
+    }
+    return list;
+}
+
+function classifySurface(gl, renderer, st, aux, shared, outCls) {
     const useSurfPal = st.colorMode === 'palette' || aux.surfPalHasAlpha(st);
     const effectiveColorMode = (st.colorMode === 'palette' && !st.palette) ? 'solid' : st.colorMode;
     const palSync = useSurfPal ? aux.syncSurfPaletteTex(gl, surfPalMap, renderer, st, aux.ownerKey) : null;
@@ -297,11 +316,20 @@ function classifySurface(gl, renderer, st, aux, shared) {
         || (effectiveColorMode === 'scalar' && cm.hasAlpha)
         || (!!palSync && palSync.hasTranslucent)
     );
-    return { useSurfPal, effectiveColorMode, palSync, palTex, usePalAlpha, cm, fillOpacity, translucent };
+    const res = outCls || {};
+    res.useSurfPal = useSurfPal;
+    res.effectiveColorMode = effectiveColorMode;
+    res.palSync = palSync;
+    res.palTex = palTex;
+    res.usePalAlpha = usePalAlpha;
+    res.cm = cm;
+    res.fillOpacity = fillOpacity;
+    res.translucent = translucent;
+    return res;
 }
 
 function needsOffscreenTarget(gl, renderer, clipPlanes, aux, shared) {
-    const surfs = collectSurfaces(renderer);
+    const surfs = collectSurfaces(renderer, _surfsCheckScratch);
     if (!surfs.length) return false;
     let hasPlanarClip = false;
     if (Array.isArray(clipPlanes)) {
@@ -309,13 +337,19 @@ function needsOffscreenTarget(gl, renderer, clipPlanes, aux, shared) {
             if (clipPlanes[i] && clipPlanes[i].cap === 'planar') { hasPlanarClip = true; break; }
         }
     }
+    let need = false;
     for (let i = 0; i < surfs.length; i++) {
         const st = surfs[i];
         if (st.style === 'wireframe') continue;
-        if (hasPlanarClip && st.clipCap === 'planar') return true;
-        if (classifySurface(gl, renderer, st, aux, shared).translucent) return true;
+        if ((hasPlanarClip && st.clipCap === 'planar')
+            || classifySurface(gl, renderer, st, aux, shared, _clsCheckScratch).translucent) {
+            need = true;
+            break;
+        }
     }
-    return false;
+    surfs.length = 0;
+    _clsCheckScratch.palSync = null; _clsCheckScratch.palTex = null; _clsCheckScratch.cm = null;
+    return need;
 }
 
 function _bindDepthProgFrameUniforms(gl, locs, mesh, params, aux, shared) {
@@ -581,7 +615,7 @@ function drawSurface(gl, renderer, params, bucket, st, forceWireOnly, preCls, au
 
 function extentForSurfaces(renderer, cx, cy, cz) {
     let maxR = 0;
-    const surfs = collectSurfaces(renderer);
+    const surfs = collectSurfaces(renderer, _surfsCheckScratch);
     for (let i = 0; i < surfs.length; i++) {
         const st = surfs[i];
         const mc = st.mesh.centre;
@@ -591,6 +625,7 @@ function extentForSurfaces(renderer, cx, cy, cz) {
             if (Number.isFinite(d) && d > maxR) maxR = d;
         }
     }
+    surfs.length = 0;
     return maxR;
 }
 
@@ -683,6 +718,7 @@ function stats() {
 
 window.py2dmolLayerSurface = {
     ensurePrograms,
+    hasAnySurface,
     collectSurfaces,
     classifySurface,
     needsOffscreenTarget,
