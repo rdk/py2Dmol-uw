@@ -2304,125 +2304,92 @@ uniform vec2 uViewportOrg;
 out vec4 fragColor;
 void main() { fragColor = texelFetch(uSrc, ivec2(gl_FragCoord.xy - uViewportOrg), 0); }`;
 
-const FSINK = `#version 300 es
+function buildInkFS(clean) {
+    return `#version 300 es
 precision highp float;
-in vec3 vInk; in float vZv; in float vFade; out vec4 fragColor;
-${CLIP_GLSL}
+in vec3 vInk;${clean ? '' : ' in float vZv; in float vFade;'} out vec4 fragColor;
+${clean ? 'uniform vec2 uViewportOrg;' : CLIP_GLSL}
 ${GRAIN_GLSL}
 void main() {
-  if (clipped(vZv, vFade)) discard;
-  fragColor = vec4(grainAt(vInk), 1.0);
+${clean ? '' : 'if (clipped(vZv, vFade)) discard;\n'}fragColor = vec4(grainAt(vInk), 1.0);
+}`;
+}
+const FSINK = buildInkFS(false);
+const FSINK_CLEAN = buildInkFS(true);
+
+// FS & FS_CLEAN share the lone-atom disc shading & rim logic below:
+// - uZOnly makes this pass the depth prepass the shadow is computed from -
+//   the same fragment writing its view depth in Angstrom instead of a colour -
+//   and uAOTex is the answer coming back.
+// - uDiscInk is the outline control, in device pixels, for a lone atom's disc
+//   (the ink pass cannot draw it because the circle is only in the fragment).
+// - Disc shading runs before uZOnly returns, or the shadow pass sees a square.
+// - Disc rim is a fixed number of pixels wide via fwidth, clamped to [0, 0.3].
+// - When uUseAO > 0.5, the shadow term darkens buried regions via uAOTex.
+// - FS_CLEAN (software-GL fast path when clip/partial-fade/AO are all inactive)
+//   omits clipped() discard, uZOnly, and uUseAO while keeping vCull, vIsDisc,
+//   and grainAt.
+const FS_DISC_GLSL = `float discQ = 1.0;
+bool discRim = false;
+if (vIsDisc > 0.5) {
+float r = length(vDisc);
+if (r > 1.0) discard;
+float px = max(fwidth(vDisc.x), fwidth(vDisc.y));
+float wG = clamp((2.0 / max(1e-4, px) - 2.0) / 3.0, 0.0, 1.0);
+float gn = 0.35 * wG;
+if (uShadeAmt > 0.001 && gn >= 0.02) {
+vec2 ls = normalize(vec2(-0.45, 0.6));
+int bands = uCel > 0.5 ? 8 : 4;
+for (int k = 0; k < 8; k++) {
+if (k >= bands) break;
+float t2 = float(k) / float(bands - 1);
+float rk = 1.0 - 0.75 * gn * t2;
+float offk = (1.0 - rk) * t2;
+if (length(vDisc - ls * offk) <= rk) {
+float q = 0.72 + 0.28 * gn * t2 + ((uHiGain > 0.0 && k == bands - 1) ? 0.22 * uHiGain * gn : 0.0);
+if (uCel > 0.5) {
+float lo = 0.72, hi = 0.72 + (0.28 + 0.22 * uHiGain) * gn;
+float qt = clamp((q - lo) / max(1e-9, hi - lo), 0.0, 1.0);
+q = lo + (floor(qt * 7.0 + 0.5) / 7.0) * (hi - lo);
+}
+discQ = q;
+}
+}
+}
+float pen = clamp(uDiscInk * px, 0.0, 0.3);
+if (pen > 0.004 && r > 1.0 - pen) discRim = true;
 }`;
 
-const FS = `#version 300 es
+function buildCartoonFS(clean) {
+    return `#version 300 es
 precision highp float;
-in vec3 vCol; in float vCull; in float vZv; in float vFade; out vec4 fragColor;
+in vec3 vCol; in float vCull;${clean ? '' : ' in float vZv; in float vFade;'} out vec4 fragColor;
 in vec2 vDisc; in float vIsDisc;
-// THE OCCLUSION, BORROWED WHOLE FROM THE TUBE. uZOnly makes this pass the depth
-// prepass the shadow is computed from - the same fragment writing its view
-// depth in Angstrom instead of a colour - and uAOTex is the answer coming back.
-// Nothing in FSAO is about capsules: it reads a depth field and returns how
-// buried each pixel is, so the cartoon needs no shader of its own, only its own
-// constants (see drawResident).
-uniform float uZOnly, uUseAO;
-uniform float uShadeAmt, uHiGain, uCel;
-// THE OUTLINE CONTROL, in device pixels, for the one thing this pass outlines
-// itself: a lone atom's disc (the ink pass cannot - the circle is not in the
-// mesh, only the square around it). Zero means the drawing has no outlines,
-// and the ring must go with them.
+${clean ? '' : 'uniform float uZOnly, uUseAO;\n'}uniform float uShadeAmt, uHiGain, uCel;
 uniform float uDiscInk;
-// how much of the colour the shadow may take where it is fully buried
-uniform float uAOAmt;
+${clean ? 'uniform vec2 uViewportOrg;\n' : `uniform float uAOAmt;
 uniform vec2 uSizeF;
 uniform vec2 uAOTexel;
 uniform vec2 uAOUVMax;
 uniform sampler2D uAOTex;
 ${CLIP_GLSL}
-${GRAIN_GLSL}
+`}${GRAIN_GLSL}
 void main() {
-  // the per-frame version of the renderer's STICK_CULL: a face is dropped when
-  // it turns away, decided now rather than when the mesh was captured
-  if (vCull > 0.5) discard;
-  // ...AND THE RESIDUE'S OWN COVERAGE WITH IT. One call, because the slab and
-  // the ghost are the same kind of thing: a fraction of the pixels kept. It is
-  // dropped here rather than after the prepass on purpose - a ghosted residue
-  // that still wrote depth would go on shadowing what shows through it.
-  if (clipped(vZv, vFade)) discard;
-  // A LONE ATOM: THE QUAD IS A SQUARE AND THE ATOM IS A CIRCLE.
-  //
-  // Solved here rather than tessellated, and shaded the way the 2D pass shades
-  // one - concentric bands stepping toward a centre offset along the light,
-  // which is the flat read of a highlight sitting off-centre on a ball.
-  // Cut BEFORE the depth prepass returns, or the shadow pass sees the square.
-  float discQ = 1.0;
-  bool discRim = false;
-  if (vIsDisc > 0.5) {
-    float r = length(vDisc);
-    if (r > 1.0) discard;
-    float px = max(fwidth(vDisc.x), fwidth(vDisc.y));
-    float wG = clamp((2.0 / max(1e-4, px) - 2.0) / 3.0, 0.0, 1.0);
-    float gn = 0.35 * wG;
-    if (uShadeAmt > 0.001 && gn >= 0.02) {
-      // the light, as the 2D pass sees it on the page: view-space x and y, with
-      // y up because that is the direction this quad's corners were placed in
-      vec2 ls = normalize(vec2(-0.45, 0.6));
-      int bands = uCel > 0.5 ? 8 : 4;
-      for (int k = 0; k < 8; k++) {
-        if (k >= bands) break;
-        float t2 = float(k) / float(bands - 1);
-        float rk = 1.0 - 0.75 * gn * t2;
-        float offk = (1.0 - rk) * t2;
-        if (length(vDisc - ls * offk) <= rk) {
-          float q = 0.72 + 0.28 * gn * t2
-              + ((uHiGain > 0.0 && k == bands - 1) ? 0.22 * uHiGain * gn : 0.0);
-          if (uCel > 0.5) {
-            float lo = 0.72, hi = 0.72 + (0.28 + 0.22 * uHiGain) * gn;
-            float qt = clamp((q - lo) / max(1e-9, hi - lo), 0.0, 1.0);
-            q = lo + (floor(qt * 7.0 + 0.5) / 7.0) * (hi - lo);
-          }
-          discQ = q;
-        }
-      }
-    }
-    // ...and its RIM, which the 2D pass strokes as ink. Nothing else can draw
-    // it: the square's own edges are vetoed in the mesh, because they are not
-    // where the circle is. THIN AND ONLY HALF DARK - the 2D stroke is one
-    // outline width on a ball a dozen pixels across, and a heavy ring read as
-    // a drawn-on target rather than as the edge of a small round thing.
-    // ...A FIXED NUMBER OF PIXELS WIDE, not a fraction of the radius. An
-    // outline is a pen, and a pen does not get fatter because the thing it
-    // draws is nearer: the 2D pass strokes this ring at the outline width
-    // whatever the zoom. As a fraction it looked right at the size an ion
-    // is on a whole-structure view and turned into a thick dark band as
-    // soon as anyone zoomed in on the metal - which is the whole reason to
-    // zoom in on one.
-    //
-    // fwidth gives how much of the disc one pixel spans, so 1 - k*px is the
-    // radius k pixels in from the edge. Clamped because a disc smaller than
-    // the pen is all pen otherwise, and one filling the screen would get a
-    // hairline that aliases away.
-    float pen = clamp(uDiscInk * px, 0.0, 0.3);
-    if (pen > 0.004 && r > 1.0 - pen) discRim = true;
-  }
-  if (uZOnly > 0.5) { fragColor = vec4(vZv, 0.0, 0.0, 1.0); return; }
-  vec3 col = discRim ? (vCol * 0.55)
-      : (discQ < 1.0 ? vCol * discQ : vCol + (vec3(1.0) - vCol) * min(1.0, discQ - 1.0));
-  if (uUseAO > 0.5) {
-    // THE SHADOW TERM ONLY. The tube applies two: it whitens by how EXPOSED a
-    // pixel is and then darkens by how much lies in front of it, because that
-    // pair is what its 2D pass computes and this had to match it. The cartoon's
-    // 2D pass has no exposure term to reproduce, and carrying it here made the
-    // whole drawing 11 levels LIGHTER with no shadow to show for it: every
-    // inked pixel lighter, not one darker, and barely a difference between the
-    // crowded places and the bare ones.
-    vec2 ao = texture(uAOTex, clamp((gl_FragCoord.xy - uViewportOrg) * uAOTexel, 0.5 * uAOTexel, uAOUVMax)).rg;
-    col *= (1.0 - uAOAmt) + uAOAmt * ao.r;
-  }
-  fragColor = vec4(grainAt(col), 1.0);
+if (vCull > 0.5) discard;
+${clean ? '' : 'if (clipped(vZv, vFade)) discard;\n'}${FS_DISC_GLSL}
+${clean ? '' : 'if (uZOnly > 0.5) { fragColor = vec4(vZv, 0.0, 0.0, 1.0); return; }\n'}vec3 col = discRim ? (vCol * 0.55) : (discQ < 1.0 ? vCol * discQ : vCol + (vec3(1.0) - vCol) * min(1.0, discQ - 1.0));
+${clean ? '' : `if (uUseAO > 0.5) {
+vec2 ao = texture(uAOTex, clamp((gl_FragCoord.xy - uViewportOrg) * uAOTexel, 0.5 * uAOTexel, uAOUVMax)).rg;
+col *= (1.0 - uAOAmt) + uAOAmt * ao.r;
+}
+`}fragColor = vec4(grainAt(col), 1.0);
 }`;
+}
+const FS = buildCartoonFS(false);
+const FS_CLEAN = buildCartoonFS(true);
 
 let gl, prog, buf, locPos, locZ, locCol;
-let prog3, buf3, resident = null;   // { count, zMin, zMax, scale }
+let prog3, prog3Clean = null, buf3, resident = null;   // { count, zMin, zMax, scale }
 // THE LAST MESH, AND THE ONE BEFORE IT.
 //
 // A mesh is built for exactly what is on screen, so switching an object off
@@ -3258,7 +3225,7 @@ const MESH_KEEP_MAX_BYTES = 16 * 1024 * 1024;
 let spareMesh = null;            // { sig, fill, edges, edgeCount, resident, pal }
 let activeCacheEntry = null;
 const meshCache = new Map();     // sig -> mesh, caches recent meshes across focus/selection changes
-let progInk, bufInk, edgeCount = 0;
+let progInk, progInkClean = null, bufInk, edgeCount = 0;
 // whether the resident edge buffer holds any contacts - see below
 let residentHasContacts = false;
 let residentPluginKey = '';
@@ -3887,17 +3854,26 @@ function ensureLegacyProg() {
     return prog;
 }
 
-function ensureCartoonProgs(needInk) {
+function ensureCartoonProgs(needInk, clean) {
     if (!gl) return;
+    const useClean = !!(clean && softwareGL);
     const specs = [];
     const targets = [];
-    if (!prog3) { specs.push(['prog3', VS3D_PACKED, FS]); targets.push('prog3'); }
-    if (needInk && !progInk) { specs.push(['progInk', VSINK_PACKED, FSINK]); targets.push('progInk'); }
+    if (useClean) {
+        if (!prog3Clean) { specs.push(['prog3Clean', VS3D_PACKED, FS_CLEAN]); targets.push('prog3Clean'); }
+        if (needInk && !progInkClean) { specs.push(['progInkClean', VSINK_PACKED, FSINK_CLEAN]); targets.push('progInkClean'); }
+    } else {
+        if (!prog3) { specs.push(['prog3', VS3D_PACKED, FS]); targets.push('prog3'); }
+        if (needInk && !progInk) { specs.push(['progInk', VSINK_PACKED, FSINK]); targets.push('progInk'); }
+    }
     if (!specs.length) return;
     const res = linkProgs(specs);
     for (let i = 0; i < targets.length; i++) {
-        if (targets[i] === 'prog3') prog3 = res[i];
-        else progInk = res[i];
+        const t = targets[i];
+        if (t === 'prog3') prog3 = res[i];
+        else if (t === 'progInk') progInk = res[i];
+        else if (t === 'prog3Clean') prog3Clean = res[i];
+        else progInkClean = res[i];
     }
 }
 
@@ -3966,8 +3942,14 @@ function prewarmAppProgs(opts) {
             if (!progCopy) { specs.push(['progCopy', VSQUAD, FSCOPY]); targets.push('copy'); }
         }
     } else {
-        if (!prog3) { specs.push(['prog3', VS3D_PACKED, FS]); targets.push('prog3'); }
-        if (wantInk && !progInk) { specs.push(['progInk', VSINK_PACKED, FSINK]); targets.push('progInk'); }
+        const useClean = !!(softwareGL && opts && opts.clean && !wantAO);
+        if (useClean) {
+            if (!prog3Clean) { specs.push(['prog3Clean', VS3D_PACKED, FS_CLEAN]); targets.push('prog3Clean'); }
+            if (wantInk && !progInkClean) { specs.push(['progInkClean', VSINK_PACKED, FSINK_CLEAN]); targets.push('progInkClean'); }
+        } else {
+            if (!prog3) { specs.push(['prog3', VS3D_PACKED, FS]); targets.push('prog3'); }
+            if (wantInk && !progInk) { specs.push(['progInk', VSINK_PACKED, FSINK]); targets.push('progInk'); }
+        }
         if (wantAO) {
             if (!progAO) { specs.push(['progAO', VSQUAD, FSAO]); targets.push('ao'); }
             if (!progBlur) { specs.push(['progBlur', VSQUAD, FBLUR]); targets.push('blur'); }
@@ -3979,6 +3961,8 @@ function prewarmAppProgs(opts) {
         const t = targets[i];
         if (t === 'prog3') prog3 = res[i];
         else if (t === 'progInk') progInk = res[i];
+        else if (t === 'prog3Clean') prog3Clean = res[i];
+        else if (t === 'progInkClean') progInkClean = res[i];
         else if (t === 'progTube') progTube = res[i];
         else if (t === 'ao') progAO = res[i];
         else if (t === 'blur') progBlur = res[i];
@@ -3998,7 +3982,7 @@ function initGL(cv, opts) {
     liveGLHandles.clear();
     bufVaoMap.clear();
     prog = null; buf = null; locPos = -1; locZ = -1; locCol = -1;
-    prog3 = null; progInk = null; progTube = null; progAO = null; progBlur = null; progCopy = null;
+    prog3 = null; prog3Clean = null; progInk = null; progInkClean = null; progTube = null; progAO = null; progBlur = null; progCopy = null;
     progStations = null; stationLinkError = null; stationProgAttempted = false;
     occExtChecked = false; occOk = false;
     buf3 = trackGL(gl.createBuffer());
@@ -4408,7 +4392,16 @@ function bindPaper(prg, cv, amount) {
 function makeDefaultVisData(texels, cover = 255) {
     const out = new Uint8Array(texels * 2);
     for (let i = 0; i < texels; i++) out[i * 2] = cover;
+    out._hasPartialFade = (cover > 0 && cover < 255);
     return out;
+}
+
+function visHasPartialFade() {
+    return !!(visData && !visData._isDefaultSolid && visData._hasPartialFade);
+}
+
+function canUseCleanCartoon(wantAO) {
+    return softwareGL && !wantAO && clipPlaneCount <= 0 && clipNear <= clipFar && !visHasPartialFade();
 }
 
 function initVisTexStorage() {
@@ -4428,9 +4421,13 @@ function detachCachedVisTex(preserveContents) {
     activeCacheEntry = null; activeTubeEntry = null;
     visTex = trackGL(gl.createTexture());
     if (visW > 0 && visH > 0) {
-        visData = (preserveContents && visData)
-            ? new Uint8Array(visData)
-            : makeDefaultVisData(visW * visH, 255);
+        if (preserveContents && visData) {
+            const prevPartial = !!visData._hasPartialFade;
+            visData = new Uint8Array(visData);
+            visData._hasPartialFade = prevPartial;
+        } else {
+            visData = makeDefaultVisData(visW * visH, 255);
+        }
         initVisTexStorage();
     } else {
         visData = null;
@@ -4473,6 +4470,16 @@ function setResidueCover(idx, v) {
     activeCacheEntry = null; activeTubeEntry = null;
     visData._isDefaultSolid = false;
     visData[idx * 2] = v;
+    if (v > 0 && v < 255) {
+        visData._hasPartialFade = true;
+    } else if (visData._hasPartialFade) {
+        let partial = false;
+        for (let i = 0; i < texels; i++) {
+            const c = visData[i * 2];
+            if (c > 0 && c < 255) { partial = true; break; }
+        }
+        visData._hasPartialFade = partial;
+    }
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, visTex);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -4489,6 +4496,7 @@ function setAllResiduesCover(v) {
     if (!visData) return;
     detachCachedVisTex(false);
     visData._isDefaultSolid = false;
+    visData._hasPartialFade = (v > 0 && v < 255);
     const texels = visData.length >> 1;
     for (let i = 0; i < texels; i++) visData[i * 2] = v;
     gl.activeTexture(gl.TEXTURE0);
@@ -4572,6 +4580,12 @@ function applyResidueOpacity(renderer) {
         }
         visStateUploads++;
     }
+    let partialFade = false;
+    for (let i = 0; i < texels; i++) {
+        const cvByte = visData[i * 2];
+        if (cvByte > 0 && cvByte < 255) { partialFade = true; break; }
+    }
+    visData._hasPartialFade = partialFade;
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, visTex);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -10648,8 +10662,8 @@ function drawResident(cv, prm, prmAO) {
     const P0 = prm || defaultParams();
     if (P0.ortho !== undefined) setOrtho(P0.ortho);
     if (!resident) return;              // nothing built yet; the caller builds
+    const wantAO = !!prmAO && ensureOcc(activeW, activeH);
     if (stationDraw && residentStations && !residentStations.stale) ensureStationProg();
-    ensureCartoonProgs(!!(P0.ink || residentHasContacts));
     // 🔴 ONE DRAW PATH, TWO WAYS OF FEEDING IT. The station program is the same
     // shader reading its geometry from a texture instead of from the instance
     // row (see VS3D_STATIONS), so everything below - the AO prepass, the ink,
@@ -10663,7 +10677,9 @@ function drawResident(cv, prm, prmAO) {
     // caller installs again.
     const useStations = !!(stationDraw && progStations && residentStations
         && !residentStations.stale);
-    const P = useStations ? progStations : prog3;
+    const useClean = !useStations && canUseCleanCartoon(wantAO);
+    ensureCartoonProgs(!!(P0.ink || residentHasContacts), useClean);
+    const P = useStations ? progStations : (useClean ? prog3Clean : prog3);
     // WHICH OF THE TWO PROGRAMS DREW, for a probe. They are different shaders
     // over different buffers, and a frame that falls back to the fill program
     // draws the ribbon from rows the station path does not build.
@@ -10768,7 +10784,6 @@ function drawResident(cv, prm, prmAO) {
     timerOn = (typeof window !== 'undefined' && window.__gpuTimers === true);
     if (!activeVao) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, quadIdx);
 
-    const wantAO = !!prmAO && ensureOcc(activeW, activeH);
     if (wantAO) {
         const tmZ = tmStart('c0-prepass');
         gl.bindFramebuffer(gl.FRAMEBUFFER, zFbo);
@@ -10815,6 +10830,7 @@ function drawResident(cv, prm, prmAO) {
     if (useStations && residentStations.count < resident.count) {
         const restAt = (residentPartSpans && residentPartSpans[1]
             ? residentPartSpans[1].fillAt : residentStations.count * FILL_STRIDE) * 4;
+        if (!prog3) ensureCartoonProgs(false, false);
         gl.useProgram(prog3);
         getOrCreateVAO('rest:' + restAt, buf3, () => bindPackedFillVAO(prog3, restAt));
         mirrorUniforms(P, prog3);
@@ -10845,19 +10861,21 @@ function drawResident(cv, prm, prmAO) {
 function drawInk(cv, prm) {
     const spI = prm || defaultParams();
     if (!edgeCount) return;
-    if (!progInk) ensureCartoonProgs(true);
-    gl.useProgram(progInk);
+    const useClean = canUseCleanCartoon(false);
+    ensureCartoonProgs(true, useClean);
+    const PI = useClean ? progInkClean : progInk;
+    gl.useProgram(PI);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LESS);
     gl.depthMask(false);            // ink must not occlude ink
-    getOrCreateVAO(progInk, bufInk, () => bindPackedInkVAO(progInk));
+    getOrCreateVAO(PI, bufInk, () => bindPackedInkVAO(PI));
     const R = currentRot();
-    const ulI = getPInkULocs(progInk);
+    const ulI = getPInkULocs(PI);
     gl.uniformMatrix3fv(ulI.uRot, false, setRotMat3(R));
-    setU2f(progInk, 56, ulI.uSize, activeW, activeH);
+    setU2f(PI, 56, ulI.uSize, activeW, activeH);
     const inkVX = layerTargetFbo ? 0 : activeVX;
     const inkVY = layerTargetFbo ? 0 : activeVY;
-    setU2f(progInk, 58, ulI.uViewportOrg, inkVX, inkVY);
+    setU2f(PI, 58, ulI.uViewportOrg, inkVX, inkVY);
     const dzprogInk = shiftZ();
     const zrInk = composeZ || (spI.layerZPad ? activeZRange : [resident.zMin + dzprogInk, resident.zMax + dzprogInk]);
     gl.uniform2f(ulI.uZRange, zrInk[0], zrInk[1]);
@@ -10866,35 +10884,35 @@ function drawInk(cv, prm) {
     const inkFloorVal = 1 - (1 - (spI.depthFloor === undefined ? 1 : spI.depthFloor)) * 0.35;
     if (inkFloorVal < 1) {
         const srI = shadeRange();
-        setU2f(progInk, 62, ulI.uShadeRange, srI[0] + dzprogInk, srI[1] + dzprogInk);
+        setU2f(PI, 62, ulI.uShadeRange, srI[0] + dzprogInk, srI[1] + dzprogInk);
     } else {
-        setU2f(progInk, 62, ulI.uShadeRange, 0, 1);
+        setU2f(PI, 62, ulI.uShadeRange, 0, 1);
     }
-    setU1f(progInk, 60, ulI.uScale, drawScale());
-    uploadClip(progInk, drawScale());
+    setU1f(PI, 60, ulI.uScale, drawScale());
+    uploadClip(PI, drawScale());
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, visTex);
-    setU1i(progInk, 25, ulI.uVis, 0);
-    setU1f(progInk, 53, ulI.uVisW, visTex ? visW : 0);
-    setU1f(progInk, 54, ulI.uVisN, (resMap && resMap.nBase) ? resMap.nBase : 1);
-    setU1f(progInk, 21, ulI.uPersp, isPersp() ? 1 : 0);
-    setU1f(progInk, 22, ulI.uFL, focalLength());
-    setU1f(progInk, 23, ulI.uShowRibbon, showRibbon ? 1 : 0);
-    setU1f(progInk, 24, ulI.uShowSticks, showSticks ? 1 : 0);
-    setU1f(progInk, 46, ulI.uWidth, spI.inkWidth * pixelRatio);
-    setU1f(progInk, 47, ulI.uBias, spI.inkBias);
-    setU1f(progInk, 48, ulI.uInkTint, spI.outlineTint || 0);
-    setU1f(progInk, 49, ulI.uHandoff, spI.handoff);
-    setU1f(progInk, 50, ulI.uBiasMax, spI.biasMax);
-    setU1f(progInk, 51, ulI.uInkBase, INK_BASE);
-    setU1f(progInk, 52, ulI.uInkFloor, inkFloorVal);
-    setU3f(progInk, 29, ulI.uPaperInk, PAPER[0], PAPER[1], PAPER[2]);
+    setU1i(PI, 25, ulI.uVis, 0);
+    setU1f(PI, 53, ulI.uVisW, visTex ? visW : 0);
+    setU1f(PI, 54, ulI.uVisN, (resMap && resMap.nBase) ? resMap.nBase : 1);
+    setU1f(PI, 21, ulI.uPersp, isPersp() ? 1 : 0);
+    setU1f(PI, 22, ulI.uFL, focalLength());
+    setU1f(PI, 23, ulI.uShowRibbon, showRibbon ? 1 : 0);
+    setU1f(PI, 24, ulI.uShowSticks, showSticks ? 1 : 0);
+    setU1f(PI, 46, ulI.uWidth, spI.inkWidth * pixelRatio);
+    setU1f(PI, 47, ulI.uBias, spI.inkBias);
+    setU1f(PI, 48, ulI.uInkTint, spI.outlineTint || 0);
+    setU1f(PI, 49, ulI.uHandoff, spI.handoff);
+    setU1f(PI, 50, ulI.uBiasMax, spI.biasMax);
+    setU1f(PI, 51, ulI.uInkBase, INK_BASE);
+    setU1f(PI, 52, ulI.uInkFloor, inkFloorVal);
+    setU3f(PI, 29, ulI.uPaperInk, PAPER[0], PAPER[1], PAPER[2]);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, palTex);
-    setU1i(progInk, 26, ulI.uPal, 1);
-    setU1f(progInk, 55, ulI.uPalW, palTex ? palW : 0);
+    setU1i(PI, 26, ulI.uPal, 1);
+    setU1f(PI, 55, ulI.uPalW, palTex ? palW : 0);
     gl.activeTexture(gl.TEXTURE0);
-    bindPaper(progInk, cv, spI.pencil);
+    bindPaper(PI, cv, spI.pencil);
     const tmI = tmStart('c2-ink');
     gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_BYTE, 0,
         capInstances(edgeCount));
@@ -12211,10 +12229,16 @@ function _appPrewarmOpts(renderer, prewarmMode) {
         ? (!renderer || renderer.shadowEnabled !== false)
         : !!(renderer && renderer.cartoonAO === true && renderer.shadowEnabled !== false);
     const wantInk = !renderer || (renderer.outlineMode !== 'none' && (renderer.relativeOutlineWidth || 0) > 0);
+    const hasClip = !!(renderer && ((renderer.clipSlabOn && renderer.clipSlabOn())
+        || (renderer.clipPlanes && renderer.clipPlanes.length > 0)));
+    const hasOp = !!(renderer && ((typeof renderer.drawnOpacity === 'function'
+        && renderer.drawnOpacity() && renderer.drawnOpacity().size > 0)
+        || (renderer._highlightState && renderer._highlightState.dimUnmarked)));
     return {
         prewarm: mode,
         wantAO,
         wantInk,
+        clean: mode === 'cartoon' && !wantAO && !hasClip && !hasOp,
     };
 }
 
@@ -15799,7 +15823,7 @@ function clearGL() {
     gl = null; paperTex = null; boundPaperTex = null; spareMesh = null; activeCacheEntry = null; meshCacheClear();
     zFbo = null; zTex = null; zRb = null; aoFbo = null; aoTex = null; aoFbo2 = null; aoTex2 = null; cTex = null; gFbo = null;
     residentStations = null;
-    prog = null; prog3 = null; progStations = null; progInk = null; progTube = null; progAO = null; progBlur = null; progCopy = null;
+    prog = null; prog3 = null; prog3Clean = null; progStations = null; progInk = null; progInkClean = null; progTube = null; progAO = null; progBlur = null; progCopy = null;
     parallelCompileExt = null;
     stationLinkError = null; stationProgAttempted = false; occExtChecked = false; occOk = false;
     spareTube = null; activeTubeEntry = null; tubeCacheClear(); tubeLive = null; tubeSig = null; tubeOwner = null; tubeCount = 0;

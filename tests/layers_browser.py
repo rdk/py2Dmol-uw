@@ -1051,6 +1051,31 @@ def main():
                     const seen = new Map();
                     const contexts = [];
                     const origLink = WebGL2RenderingContext.prototype.linkProgram;
+                    const origSrc = WebGL2RenderingContext.prototype.shaderSource;
+                    const origAttach = WebGL2RenderingContext.prototype.attachShader;
+                    const origUse = WebGL2RenderingContext.prototype.useProgram;
+                    const shKind = new WeakMap();
+                    const progKind = new WeakMap();
+                    let usedClean = 0, usedFull = 0;
+                    WebGL2RenderingContext.prototype.shaderSource = function (sh, src) {
+                        if (typeof src === 'string') {
+                            if (src.includes('in vec3 vCol; in float vCull;') || src.includes('in vec3 vInk;')) {
+                                shKind.set(sh, src.includes('clipCover') ? 'full' : 'clean');
+                            }
+                        }
+                        return origSrc.call(this, sh, src);
+                    };
+                    WebGL2RenderingContext.prototype.attachShader = function (prog, sh) {
+                        const k = shKind.get(sh);
+                        if (k) progKind.set(prog, k);
+                        return origAttach.call(this, prog, sh);
+                    };
+                    WebGL2RenderingContext.prototype.useProgram = function (prog) {
+                        const k = prog && progKind.get(prog);
+                        if (k === 'clean') usedClean++;
+                        else if (k === 'full') usedFull++;
+                        return origUse.call(this, prog);
+                    };
                     WebGL2RenderingContext.prototype.linkProgram = function (prog) {
                         let rec = seen.get(this);
                         if (!rec) {
@@ -1064,6 +1089,8 @@ def main():
                     window.__w3LinkContexts = contexts;
                     window.__w3TotalLinks = () => contexts.reduce((a, r) => a + r.links, 0);
                     window.__w3LastCtxLinks = () => contexts.length ? contexts[contexts.length - 1].links : 0;
+                    window.__w5ResetUsage = () => { usedClean = 0; usedFull = 0; };
+                    window.__w5GetUsage = () => ({ usedClean, usedFull });
                 })();
             """,
         )
@@ -1176,6 +1203,68 @@ def main():
             const finalLinks = window.__w3LastCtxLinks();
             const gl = GPU._layersBridge.getGL();
             return {{ firstLinks, finalLinks, glErr: gl ? gl.getError() : -1, errors: window.__testErrors.slice() }};
+        }})()""")
+
+        w5_clean = nav_probe(f"""(async () => {{
+            const cif = {helix_cif!r};
+            const wrap = document.getElementById('w3wrap');
+            const GPU = window.py2dmolCartoonGPU;
+            const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            const snapHash = () => {{
+                const gl = GPU._layersBridge.getGL();
+                const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+                const px = new Uint8Array(w * h * 4);
+                gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+                let hv = 2166136261 >>> 0;
+                for (let i = 0; i < px.length; i += 4) {{
+                    hv = Math.imul(hv ^ px[i] ^ (px[i + 1] << 8) ^ (px[i + 2] << 16), 16777619) >>> 0;
+                }}
+                return {{ hash: hv, glErr: gl.getError() }};
+            }};
+            const v = py2Dmol.show(wrap, cif, {{ width: 320, height: 240, dark: false, style: 'richardson' }});
+            await raf();
+            v.render('w5-sw-init');
+            await raf();
+            window.__w5ResetUsage();
+            v.render('w5-clean-1');
+            const uClean = window.__w5GetUsage();
+            const sClean = snapHash();
+
+            window.__w5ResetUsage();
+            v.clipNear = 2.0;
+            v.clipFar = -2.0;
+            v.render('w5-clip');
+            const uClip = window.__w5GetUsage();
+            const sClip = snapHash();
+
+            window.__w5ResetUsage();
+            v.clipNear = null;
+            v.clipFar = null;
+            v.render('w5-unclip');
+            const uUnclip = window.__w5GetUsage();
+            const sUnclip = snapHash();
+
+            window.__w5ResetUsage();
+            v.setOpacity({{ range: [1, 4] }}, 0.35);
+            v.render('w5-fade');
+            const uFade = window.__w5GetUsage();
+            const sFade = snapHash();
+
+            window.__w5ResetUsage();
+            v.setOpacity({{ range: [1, 4] }}, 1.0);
+            v.render('w5-unfade');
+            const uUnfade = window.__w5GetUsage();
+            const sUnfade = snapHash();
+
+            return {{
+                isSw: GPU._layersBridge.isSoftwareGL(),
+                uClean, sClean,
+                uClip, sClip,
+                uUnclip, sUnclip,
+                uFade, sFade,
+                uUnfade, sUnfade,
+                errors: window.__testErrors.slice(),
+            }};
         }})()""")
     finally:
         if ws and ws.s:
@@ -1371,6 +1460,18 @@ def main():
         f"W3 tube expected 4 linked programs (progTube,progAO,progBlur,progCopy), got {w3_tube}"
     )
     print("PASS W3 lazy/parallel shader compilation assertions")
+    assert w5_clean["errors"] == [], f"W5 clean shader probe errors: {w5_clean['errors']}"
+    assert w5_clean["isSw"] is True, f"W5 probe expected SwiftShader softwareGL=true, got {w5_clean['isSw']}"
+    assert w5_clean["uClean"] == {"usedClean": 2, "usedFull": 0}, f"W5 clean frame expected clean FS/FSINK only: {w5_clean['uClean']}"
+    assert w5_clean["uClip"] == {"usedClean": 0, "usedFull": 2}, f"W5 clipped frame expected full FS/FSINK fallback: {w5_clean['uClip']}"
+    assert w5_clean["uUnclip"] == {"usedClean": 2, "usedFull": 0}, f"W5 unclipped frame expected clean FS/FSINK restore: {w5_clean['uUnclip']}"
+    assert w5_clean["uFade"] == {"usedClean": 0, "usedFull": 2}, f"W5 faded frame expected full FS/FSINK fallback: {w5_clean['uFade']}"
+    assert w5_clean["uUnfade"] == {"usedClean": 2, "usedFull": 0}, f"W5 unfaded frame expected clean FS/FSINK restore: {w5_clean['uUnfade']}"
+    assert all(w5_clean[k]["glErr"] == 0 for k in ("sClean", "sClip", "sUnclip", "sFade", "sUnfade")), f"W5 probe GL error: {w5_clean}"
+    assert w5_clean["sUnclip"]["hash"] == w5_clean["sClean"]["hash"], f"W5 unclip hash mismatch: {w5_clean['sUnclip']} vs {w5_clean['sClean']}"
+    assert w5_clean["sUnfade"]["hash"] == w5_clean["sClean"]["hash"], f"W5 unfade hash mismatch: {w5_clean['sUnfade']} vs {w5_clean['sClean']}"
+    assert w5_clean["sClip"]["hash"] != w5_clean["sClean"]["hash"] and w5_clean["sFade"]["hash"] != w5_clean["sClean"]["hash"], "W5 clip/fade fallback did not alter pixels"
+    print("PASS W5 SwiftShader clean cartoon shader fast path & fallback assertions")
     print("layers_browser: ok")
 
 
