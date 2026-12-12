@@ -8770,6 +8770,11 @@ function shadeRange() {
 //   density   the kernel's areal weight, in segments per square Angstrom
 //   selfBias  how much nearer a sample must be to count as something ELSE
 //   strength  the Shadow control; intensity the per-unit darkening
+function invalidateFbo(target, attachments) {
+    if (gl && typeof gl.invalidateFramebuffer === 'function' && attachments && attachments.length) {
+        gl.invalidateFramebuffer(target, attachments);
+    }
+}
 function runOcclusion(cv, o) {
     // UNITS 4 AND 5, NOT 0 AND 1. The callers leave their own textures bound
     // on the low units - the cartoon reads its visibility map on 0 and its
@@ -8831,6 +8836,10 @@ function runOcclusion(cv, o) {
         const tmB = tmStart('3-blur');
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         tmEnd(tmB);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, aoFbo);
+        invalidateFbo(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0]);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, zFbo);
+        invalidateFbo(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0]);
 }
 
 /**
@@ -10717,6 +10726,7 @@ function drawResident(cv, prm, prmAO) {
         setU1f(P, 42, ul.uZOnly, 0);
         tmEnd(tmZ);
         if (activeVao) gl.bindVertexArray(null);
+        invalidateFbo(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);
         runOcclusion(cv, prmAO);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, visTex);
@@ -10762,6 +10772,11 @@ function drawResident(cv, prm, prmAO) {
         gl.bindVertexArray(null);
     }
     if (sp.ink || residentHasContacts) drawInk(cv, sp);
+    if (wantAO) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, aoFbo2);
+        invalidateFbo(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0]);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, dstFbo);
+    }
     if (prog) gl.useProgram(prog);
 }
 
@@ -13994,6 +14009,18 @@ function drawTube(cv, renderer, prm) {
         tmEnd(tmC);
         gl.depthFunc(gl.LESS);
         gl.depthMask(true);
+    }
+    if (wantAO) {
+        if (useG) {
+            gl.bindFramebuffer(gl.FRAMEBUFFER, gFbo);
+            invalidateFbo(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
+        } else {
+            gl.bindFramebuffer(gl.FRAMEBUFFER, zFbo);
+            invalidateFbo(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, aoFbo2);
+        invalidateFbo(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0]);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, useG ? null : dstFbo);
     }
     tmCollect();
     return true;

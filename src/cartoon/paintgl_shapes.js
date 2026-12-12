@@ -409,7 +409,7 @@ window.py2dmolLayerShapes = {
     ensurePrograms: _ensurePrograms,
 
     drawShapes(gl, renderer, params, passKind, rotMat3, clipPlanesArr) {
-        if (!renderer._shapeLayers || renderer._shapeLayers.size === 0) return;
+        if (!renderer._shapeLayers || renderer._shapeLayers.size === 0) return false;
         const recs = [];
         const gpus = [];
         for (const rec of renderer._shapeLayers.values()) {
@@ -424,7 +424,7 @@ window.py2dmolLayerShapes = {
             recs.push(rec);
             gpus.push(g);
         }
-        if (!recs.length) return;
+        if (!recs.length) return false;
         _bindFrame(gl, params, rotMat3, clipPlanesArr);
 
         if (passKind === 'front') {
@@ -476,6 +476,7 @@ window.py2dmolLayerShapes = {
         }
         gl.disable(gl.CULL_FACE);
         gl.bindVertexArray(null);
+        return true;
     },
 
     releaseShape(glNow, renderer, id) {
