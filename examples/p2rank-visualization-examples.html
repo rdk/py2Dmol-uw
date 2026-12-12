@@ -5814,12 +5814,13 @@
       radius: 0.40,
       opacity: 0.90,
     });
-    await vCmpA.setSurface({ style: 'fresnel', opacity: 0.48, preset: 'standard', colorMode: 'residue' });
-
     const selBKey = document.getElementById('cmpSelectB').value;
     const selCKey = document.getElementById('cmpSelectC').value;
-    await renderCmpPane(vCmpB, selBKey);
-    await renderCmpPane(vCmpC, selCKey);
+    await Promise.all([
+      vCmpA.setSurface({ style: 'fresnel', opacity: 0.48, preset: 'standard', colorMode: 'residue' }),
+      renderCmpPane(vCmpB, selBKey),
+      renderCmpPane(vCmpC, selCKey),
+    ]);
 
     applyHeroView(vCmpA);
     const cam0 = vCmpA.getCamera();
@@ -9650,7 +9651,6 @@
     const wPock = document.getElementById('v-pockets');
     vPockets = py2Dmol.show(wPock, state.cifText, showOpts(wPock));
     allViewers.push(vPockets);
-    await applyPockRecipe(currentPockRecipe);
 
     // 2. Section 2 viewer
     const wSas = document.getElementById('v-sas');
@@ -9658,7 +9658,6 @@
     allViewers.push(vSas);
     ensureCartoonGpuStyle(vSas);
     applyPositionColorsFast(vSas, 'steel', null, getContextColorOverrides(true, true));
-    await applySasPreset('dual');
 
     // 3. Section 3 viewer
     const wFeat = document.getElementById('v-features');
@@ -9667,33 +9666,26 @@
     ensureCartoonGpuStyle(vFeatures);
     applyPositionColorsFast(vFeatures, 'steel', null, getContextColorOverrides(true, true));
     syncFeatureCloudChannels();
-    await updateFeatureDisplay();
-    applyHeroView(vFeatures);
-
-    // 4. Section 4 viewer
-    await mountSurfLabViewer(true);
-
-    // 5. Section 5 3-up synced viewers
-    await mountCompareViewers();
 
     // 6. Section 6 pocket cavity mold viewer
     const wMicro = document.getElementById('v-micro');
     vMicro = py2Dmol.show(wMicro, state.cifText, showOpts(wMicro));
     allViewers.push(vMicro);
     ensureCartoonGpuStyle(vMicro);
-    await updateMicroViewer(true);
 
-    // 7. Section 7 volumetric pocket grid viewer
-    await mountGridViewer();
-
-    // 8. Section 8 pocket descriptors & shape-electrostatics viewer
-    await mountDescViewer();
-
-    // 9. Section 9 multi-pocket grid blobs tightness & blobbiness viewer
-    await mountBlobViewer();
-
-    // 10. Section 10 advanced GPU layers, isosurfaces & planar cutaway viewer
-    await mountAdvViewer();
+    // Parallelize independent viewer setups and surface worker builds
+    await Promise.all([
+      applyPockRecipe(currentPockRecipe),
+      applySasPreset('dual'),
+      updateFeatureDisplay().then(() => applyHeroView(vFeatures)),
+      mountSurfLabViewer(true),
+      mountCompareViewers(),
+      updateMicroViewer(true),
+      mountGridViewer(),
+      mountDescViewer(),
+      mountBlobViewer(),
+      mountAdvViewer(),
+    ]);
 
     // Initialize live pre-made recipe trays beneath all complex panels
     initAllRecipeGalleries();

@@ -339,13 +339,13 @@ def bench_backend(base_url, label, browser_args, dpr, n_frames, snap_dir=None, c
 
                 const g = getGl();
                 const counts = {
-                    drawElements: 0, drawArrays: 0, drawArraysInstanced: 0,
+                    drawElements: 0, drawArrays: 0, drawElementsInstanced: 0, drawArraysInstanced: 0,
                     blitFramebuffer: 0, bindFramebuffer: 0, clear: 0,
                     useProgram: 0, getUniformLocation: 0, tris: 0,
                 };
                 const orig = {};
                 const tracked = [
-                    "drawElements", "drawArrays", "drawArraysInstanced",
+                    "drawElements", "drawArrays", "drawElementsInstanced", "drawArraysInstanced",
                     "blitFramebuffer", "bindFramebuffer", "clear",
                     "useProgram", "getUniformLocation",
                 ];
@@ -355,7 +355,7 @@ def bench_backend(base_url, label, browser_args, dpr, n_frames, snap_dir=None, c
                         g[k] = function (...a) {
                             counts[k]++;
                             if (k === "drawElements" && a[0] === g.TRIANGLES) counts.tris += a[1] / 3;
-                            if (k === "drawElementsInstanced" && a[0] === g.TRIANGLES) counts.tris += (a[1] / 3) * (a[3] || 0);
+                            if (k === "drawElementsInstanced" && a[0] === g.TRIANGLES) counts.tris += (a[1] / 3) * (a[4] || 0);
                             return orig[k](...a);
                         };
                     }
@@ -697,7 +697,7 @@ def main():
             w = b["p2rankStats"]["workers"]
             l = b["p2rankStats"]["layers"]
             iso_s = f"  p2rank-isolated-cold: {b['p2rankIsolatedColdMs']}ms" if b.get("p2rankIsolatedColdMs") is not None else ""
-            print(f"  p2rank-examples cold load: {b['p2rankLoadMs']}ms{iso_s}  workers.dispatched={w['dispatched']} meshLru={l['meshLruCount']} owners={l['ownerCount']}")
+            print(f"  p2rank-examples cold load: {b['p2rankLoadMs']}ms{iso_s}  workers.dispatched={w['dispatched']} peak={w.get('peakActiveWorkers', '?')} meshLru={l['meshLruCount']} owners={l['ownerCount']}")
         if args.save_ref:
             print(f"\nSaved SwiftShader GPU reference snapshots to {args.save_ref}")
         if args.save_hw_ref:
