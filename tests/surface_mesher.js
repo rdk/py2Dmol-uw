@@ -1803,6 +1803,94 @@ function makeRenderer(frames) {
                 cache.clear();
             }
         }
+        // 15. W6 multi-chain sharding + rawWorld merge bit-exact parity & eligibility guards
+        {
+            const mkCompactMultiChain = (counts) => {
+                let total = 0;
+                for (const c of counts) total += c;
+                const coords = new Float32Array(total * 3);
+                const owners = new Int32Array(total);
+                const chains = new Uint16Array(total);
+                const chainNames = counts.map((_, ci) => String.fromCharCode(65 + ci));
+                let idx = 0;
+                for (let ci = 0; ci < counts.length; ci++) {
+                    const ox = (ci % 2) * 35;
+                    const oy = ((ci / 2) | 0) * 35;
+                    for (let j = 0; j < counts[ci]; j++) {
+                        const x = ox + (j % 10) * 1.4;
+                        const y = oy + (((j / 10) | 0) % 10) * 1.4;
+                        const z = ((j / 100) | 0) * 1.4;
+                        coords[idx * 3] = x;
+                        coords[idx * 3 + 1] = y;
+                        coords[idx * 3 + 2] = z;
+                        owners[idx] = ci * 200 + ((j / 8) | 0);
+                        chains[idx] = ci;
+                        idx++;
+                    }
+                }
+                return { coords, owners, chains, chainNames, caOnly: false };
+            };
+
+            const checkClosed = (indices) => {
+                const edges = new Set();
+                for (let i = 0; i < indices.length; i += 3) {
+                    const tri = [indices[i], indices[i + 1], indices[i + 2]];
+                    for (let e = 0; e < 3; e++) {
+                        const a = tri[e], b = tri[(e + 1) % 3];
+                        edges.add(`${a},${b}`);
+                    }
+                }
+                let open = 0;
+                for (const key of edges) {
+                    const [a, b] = key.split(',');
+                    if (!edges.has(`${b},${a}`)) open++;
+                }
+                return open;
+            };
+
+            const atomData4k = mkCompactMultiChain([1000, 1000, 1000, 1000]);
+            const buildOpts = { spacing: 1.8 };
+            const refMesh = mesher.buildGaussianSurface(atomData4k, buildOpts);
+            assert(refMesh && refMesh.vertexCount > 100 && refMesh.closed === true, 'W6 ref mesh valid');
+
+            // 4 chains into 4 shards matches single-pass buildGaussianSurface bit-for-bit
+            const shards4 = mesher.shardGaussianInput(atomData4k, 4, 4000);
+            assert(Array.isArray(shards4) && shards4.length === 4, 'W6 shards 4 balanced chains into 4 shards');
+            const rawParts4 = shards4.map((sd) => mesher.buildGaussianSurface(sd, Object.assign({}, buildOpts, { _rawWorld: true })));
+            assert(rawParts4.every((p) => p && p.rawWorld === true), 'W6 rawWorld flag preserved on shard outputs');
+            const merged4 = mesher.mergeGaussianMeshes(rawParts4);
+            assert(merged4, 'W6 mergeGaussianMeshes returns valid mesh');
+            assert.strictEqual(merged4.vertexCount, refMesh.vertexCount);
+            assert.strictEqual(merged4.triCount, refMesh.triCount);
+            assert.strictEqual(merged4.indexBits, refMesh.indexBits);
+            assert.strictEqual(merged4.closed, true);
+            assert.deepStrictEqual(merged4.centre, refMesh.centre);
+            assert.strictEqual(merged4.radius, refMesh.radius);
+            assert.strictEqual(Buffer.compare(Buffer.from(merged4.positions.buffer), Buffer.from(refMesh.positions.buffer)), 0, 'W6 positions bit-exact');
+            assert.strictEqual(Buffer.compare(Buffer.from(merged4.normalsOct.buffer), Buffer.from(refMesh.normalsOct.buffer)), 0, 'W6 normalsOct bit-exact');
+            assert.strictEqual(Buffer.compare(Buffer.from(merged4.enclosure.buffer), Buffer.from(refMesh.enclosure.buffer)), 0, 'W6 enclosure bit-exact');
+            assert.strictEqual(Buffer.compare(Buffer.from(merged4.resIds.buffer), Buffer.from(refMesh.resIds.buffer)), 0, 'W6 resIds bit-exact');
+            assert.strictEqual(Buffer.compare(Buffer.from(merged4.indices.buffer), Buffer.from(refMesh.indices.buffer)), 0, 'W6 indices bit-exact');
+            assert.strictEqual(checkClosed(merged4.indices), 0, 'W6 4-shard merged surface has zero open edges');
+
+            // LPT packing (4 chains into 2 shards) preserves counts, bounds, and closed topology
+            const shards2 = mesher.shardGaussianInput(atomData4k, 2, 4000);
+            assert(Array.isArray(shards2) && shards2.length === 2, 'W6 LPT packs 4 chains into 2 shards');
+            const merged2 = mesher.mergeGaussianMeshes(
+                shards2.map((sd) => mesher.buildGaussianSurface(sd, Object.assign({}, buildOpts, { _rawWorld: true })))
+            );
+            assert.strictEqual(merged2.vertexCount, refMesh.vertexCount);
+            assert.strictEqual(merged2.triCount, refMesh.triCount);
+            assert.deepStrictEqual(merged2.centre, refMesh.centre);
+            assert.strictEqual(merged2.radius, refMesh.radius);
+            assert.strictEqual(merged2.closed, true);
+            assert.strictEqual(checkClosed(merged2.indices), 0, 'W6 2-shard LPT merged surface has zero open edges');
+
+            // Eligibility guards: <4000 atoms, single-chain, and >85% single-chain dominated inputs return null
+            assert.strictEqual(mesher.shardGaussianInput(mkCompactMultiChain([500, 500]), 4, 4000), null, 'W6 skips <minAtoms');
+            assert.strictEqual(mesher.shardGaussianInput(mkCompactMultiChain([4000]), 4, 4000), null, 'W6 skips single chain');
+            assert.strictEqual(mesher.shardGaussianInput(mkCompactMultiChain([3600, 400]), 4, 4000), null, 'W6 skips >85% dominant chain');
+        }
     }
 
     console.log('PASS Mode A backbone, PRO dedupe, cis-Pro, D-AA, nucleic, ligands & caOnly');

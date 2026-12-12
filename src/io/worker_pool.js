@@ -1275,6 +1275,35 @@ function _createPy2dmolWorkerPool() {
         return workerBlocked || !!(err && err._workerUnavailable);
     }
 
+    function _dispatchSingleSurface(atomData, opts, timeoutMs, cancelKey, transferOwn) {
+        const coords = (transferOwn && atomData.coords instanceof Float32Array)
+            ? atomData.coords : new Float32Array(atomData.coords);
+        const owners = (transferOwn && atomData.owners instanceof Int32Array)
+            ? atomData.owners : new Int32Array(atomData.owners || []);
+        const chArr = atomData.chains || [];
+        let chains;
+        if (transferOwn && (chArr instanceof Uint16Array || chArr instanceof Uint32Array)) {
+            chains = chArr;
+        } else {
+            chains = (chArr instanceof Uint32Array || chArr instanceof Int32Array
+                || (atomData.chainNames && atomData.chainNames.length > 65535))
+                ? new Uint32Array(chArr)
+                : new Uint16Array(chArr);
+        }
+        const tfs = [coords.buffer, owners.buffer, chains.buffer].filter((b) => b.byteLength > 0);
+        return runTask('buildSurface', {
+            atomData: {
+                coords,
+                owners,
+                chains,
+                chainNames: atomData.chainNames || [],
+                caOnly: !!atomData.caOnly,
+                nResidues: atomData.nResidues | 0,
+            },
+            opts: opts || {},
+        }, tfs, timeoutMs, cancelKey);
+    }
+
     async function buildSurfaceAsync(atomData, opts) {
         if (!atomData || !atomData.coords || !atomData.coords.length) return null;
         const mesher = (typeof window !== 'undefined') ? window.py2dmolSurfaceMesher : null;
@@ -1282,26 +1311,31 @@ function _createPy2dmolWorkerPool() {
         const cancelKey = (opts && opts.cancelKey) ? String(opts.cancelKey) : null;
         if (!(opts && opts.noWorker) && updateSupported()) {
             try {
-                const cCopy = new Float32Array(atomData.coords);
-                const oCopy = new Int32Array(atomData.owners || []);
-                const chArr = atomData.chains || [];
-                const chCopy = (chArr instanceof Uint32Array || chArr instanceof Int32Array
-                    || (atomData.chainNames && atomData.chainNames.length > 65535))
-                    ? new Uint32Array(chArr)
-                    : new Uint16Array(chArr);
-                const tfs = [cCopy.buffer, oCopy.buffer, chCopy.buffer].filter((b) => b.byteLength > 0);
-                const res = await runTask('buildSurface', {
-                    atomData: {
-                        coords: cCopy,
-                        owners: oCopy,
-                        chains: chCopy,
-                        chainNames: atomData.chainNames || [],
-                        caOnly: !!atomData.caOnly,
-                        nResidues: atomData.nResidues | 0,
-                    },
-                    opts: opts || {},
-                }, tfs, timeoutMs, cancelKey);
-                if (!res.needMainThread) return res.mesh || null;
+                const limit = maxPoolSize();
+                const canShard = !(opts && opts._mode)
+                    && !(opts && opts.noShard)
+                    && stats.activeWorkers === 0
+                    && limit >= 2
+                    && mesher
+                    && typeof mesher.shardGaussianInput === 'function'
+                    && typeof mesher.mergeGaussianMeshes === 'function';
+                const shards = canShard ? mesher.shardGaussianInput(atomData, limit, 4000) : null;
+                if (shards && shards.length >= 2) {
+                    const shardOpts = Object.assign({}, opts || {}, { _rawWorld: true });
+                    const parts = await Promise.all(shards.map((sd, i) => _dispatchSingleSurface(
+                        sd,
+                        shardOpts,
+                        timeoutMs,
+                        cancelKey ? (cancelKey + '#s' + i) : null,
+                        true
+                    )));
+                    if (!parts.some((r) => !r || r.needMainThread)) {
+                        return mesher.mergeGaussianMeshes(parts.map((r) => r.mesh));
+                    }
+                } else {
+                    const res = await _dispatchSingleSurface(atomData, opts, timeoutMs, cancelKey, false);
+                    if (!res.needMainThread) return res.mesh || null;
+                }
             } catch (err) {
                 if (err && err._workerCancelled) return null;
                 if (!_isWorkerUnavailableError(err)) throw err;
