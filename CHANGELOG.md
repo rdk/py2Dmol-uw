@@ -1,11 +1,14 @@
 # Changelog
 
-## Unreleased (py2Dmol-uw)
+## 3.0.0 (2026-12-13)
+
+First major `py2Dmol-uw` release since forking `sokrypton/py2Dmol` `v2.0.2` (`2328361`), delivering Waves H, U, V, A, C and optimisation workstreams `W1`-`W6`.
 
 ### New
 
 - **TypeScript host contract in `types/py2dmol.embed.d.ts`.** Ships supported declarations (wired via `package.json` `"types"`) for `show`, `showAsync`, `mountGridAsync`, `syncCameras`, `setClipSlab`, `setClipFade`, `getCamera`, `setCamera`, `exportCameraJSON`, `importCameraJSON`, `batch`, `dispose`, optional `signal?: AbortSignal`, and the exact clip tuple `clip: [number | null, number | null, number] | null`.
 - **`AbortSignal` support and `SurfaceMeshCache` telemetry (`A2`, `A3`).** `showAsync()`, `mountGridAsync()`, and `framesFromTextAsync()` accept `{ signal?: AbortSignal }` and immediately terminate superseded/aborted worker parses (`worker_pool.js` PF18); `window.py2dmolSurfaceCache` / `surfaceMeshCacheStats()` / `configureSurfaceMeshCache()` expose the unified pending+finished mesh cache and byte budget.
+- **Documentation & CI workflow cleanup.** Consolidated repository agent instructions into `AGENTS.md` with an `@AGENTS.md` shim in `CLAUDE.md`, shrunk architecture/panel/incident documentation into focused guides under `docs/`, inventoried test lanes (`tests/inventory.py` + portable `tests/run.py`), fixed `numpy` setup in `.github/workflows/pages.yml`, and removed the unused PyPI publish workflow (`.github/workflows/publish-to-pypi.yml`).
 
 ### Breaking
 
@@ -270,6 +273,19 @@ reload of the same file), it is now sent what it lacks in one update: 200
 frames of 400 positions went from 200 outputs and 2.9 MB to one output of
 2.0 MB. When it shows anything else, nothing is sent: a note says the screen
 keeps its scene, and `show()` displays the restored one.
+
+### Faster
+
+- **Packed-array biological assembly expansion (`A1`, `PF11`).** Expanding multi-operator assemblies directly over packed typed/residue arrays cuts `21nr_bcif_biounit` worker parse time by 78.1% cold / 90.3% warm and `1fbl_cif` sync parse by 40.5% on RTX 4090 `lab`.
+- **Material-only opacity routing & painter pass-input reuse (`A5`).** Added `setObjectOpacity(opacityMap, target)` with cached `drawnOpacity()` and `finally`-cleared reusable painter pass inputs/scratch objects; `handleIncrementalStateUpdate` separates reload metadata from material-only updates (with an empty-`{}` `addedFrames` guard), making incremental opacity updates 35x faster on average with 95.9% less allocation and zero segment invalidations, while cutting camera-move GPU allocations by 24-30% and CPU opacity allocations by 65.0%.
+- **Point-cloud & WebGL2 pipeline optimisations (`W1`-`W6`).**
+  - `W1`: Split depth-tested vs depthless point shader programs (`EXT_conservative_depth` front-cap Z on HW), switched quads to indexed `drawElementsInstanced`, and reused sorted `Float32Array` + `bufferSubData` (`15_stress_det_fresnel_cloud19k` 1.25x HW / 1.14x SW).
+  - `W2`: Raised `MAX_FBO_BUCKETS` to 8 with a `256 MiB` pool cap, combined MSAA resolves (`COLOR | DEPTH`), skipped `frontFbo` depth blit when `!hasOpaqueDepth`, and added transient `gl.invalidateFramebuffer()` calls.
+  - `W3`: Added `KHR_parallel_shader_compile` and lazy batched shader linking (`first_surface_materials` -16.0% uncached on RTX 4090).
+  - `W4`: Parallelized independent showcase section mounts (`p2rank_all_ready` -11.0%), clamped drag inertia `dt`, and fixed multi-viewer SwiftShader context-reset repaints.
+  - `W5`: Added a `softwareGL`-gated clean cartoon/ink shader fast path (`FS_CLEAN`/`FSINK_CLEAN`), hitting the 99.7 ms trivial-FS floor with zero pixel diff.
+  - `W6`: Added parallel per-chain Gaussian surface worker sharding and single-centering merge (`4HHB` 1.65x cold / 1.55x warm; `large12k_4chain_std` 2.25x cold / 1.96x warm, `0` open edges).
+- **Cumulative Q5 RTX 4090 benchmark delta vs `8a76624` (`5addfd3`):** `single_spin_shadowed_large` -19.1%, `surface_lifecycle_churn` -9.7%, `split_2x_direct_group` -7.0%, `synced_3up_surface_drag` -4.8%, `mixed_4x_scratch_deck` -4.5%, with zero regressions across core and extended scenarios.
 
 ## 2.0.0
 

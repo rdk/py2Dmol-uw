@@ -29,10 +29,10 @@ git-tracked file under the package and the wheel comes out complete whatever
 package_data says. That is what happens on this machine: the wheel contained all
 seventeen resources, including the one setup.py had forgotten.
 
-The release does not. `.github/workflows/publish-to-pypi.yml` installs `build`
-and `twine` and nothing else, so `python -m build` gets an isolated environment
-with no plugin, `include_package_data` contributes nothing, and package_data is
-the whole of it. The missing file would have reached PyPI and nowhere else.
+The release does not. `ci.yml`'s `wheel` job installs `build` and nothing else
+for `python -m build --wheel`, so `python -m build` gets an isolated environment
+with no plugin, `include_package_data` contributes nothing, and `package_data` is
+the whole of it. The missing file would have vanished in an isolated wheel build.
 
 So the STATIC check is the one that means something, and --wheel warns when the
 environment is lying to it.

@@ -14,7 +14,7 @@ setup(
     author='Sergey Ovchinnikov (upstream py2Dmol); rdk / UniWeave contributors (py2Dmol-uw)',
     author_email='so3@mit.edu',
     description='UniWeave fork of sokrypton/py2Dmol with WebGL2 Gaussian surfaces (molart-inspired), depth-peel translucency, point clouds, BinaryCIF, and shared-GL multi-viewer support.',
-    # The PyPI page. Every link in it is absolute, so it renders off GitHub.
+    # Package metadata description. Every link in it is absolute, so it renders off GitHub.
     long_description=Path(__file__).parent.joinpath('README.md').read_text(encoding='utf-8'),
     long_description_content_type='text/markdown',
     url='https://github.com/rdk/py2Dmol-uw',

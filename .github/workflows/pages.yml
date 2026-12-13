@@ -35,6 +35,9 @@ jobs:
       - name: Install the pinned bundle minifier (terser, from package-lock.json)
         run: npm ci
 
+      - name: Install Python test dependencies
+        run: pip install numpy
+
       - name: Run full verification gate
         run: ./tools/check.sh
 

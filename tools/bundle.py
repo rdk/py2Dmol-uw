@@ -638,8 +638,8 @@ def source_for_bundle(path):
 #                     against it: no minifier, 0.05 s here. Without --fast it
 #                     also rebuilds every bundle into a temporary folder, in
 #                     parallel, and compares bytes. CI runs it on main, on tags
-#                     and on pull requests into main, and the PyPI workflow
-#                     before it builds; tools/check.sh only reports it.
+#                     and on pull requests into main; tools/check.sh only
+#                     reports it.
 #
 # AND THE MINIFIER IS PINNED. `npx terser` resolved the package from the
 # registry on every call, so the bytes depended on the day: 5.49.2 to 5.51.4
