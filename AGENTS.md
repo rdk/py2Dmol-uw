@@ -106,7 +106,7 @@ When creating or updating interactive showcase HTML documents in `examples/`:
 - Tiered benchmark launcher (`./tools/bench.sh`) and cadence:
   - **Smoke (`~6 s`)**: `./tools/bench.sh smoke` (CPU surface parity/timing vs committed [surface_cpu_baseline.json](tests/baselines/surface_cpu_baseline.json) + 4 hot WebGL2 scenarios).
   - **Quick (`< 20 s`)**: `./tools/bench.sh quick` (runs `./tools/check.sh --fast` + CPU surface parity + all 11 WebGL2 scenarios vs `--compare latest --max-regression-pct 15`).
-  - **Full (pre-PR / hot-path rewrites)**: `./tools/bench.sh full` (adds HW showcase test, 16-case `tests/surface_gpu_bench.py`, 7-mode parity vs `2328361`, and `N=1,4,9` scaling).
+  - **Full (pre-PR / hot-path rewrites)**: `./tools/bench.sh full` (adds HW showcase test, 16-case `tests/surface_gpu_bench.py`, 7-mode parity vs `f72243c`, and `N=1,4,9` scaling).
   - **Release (statistical multi-repeat cold-cache run before bigger releases / vendoring into `uniweave-web`)**: `./tools/bench.sh release --repeats 5` (fresh subprocesses per repeat, zero cache carryover, `p50` / `mean +- 95% CI` / `CV%` Markdown & JSON reports).
 
 ## Typography & Hygiene

@@ -289,7 +289,7 @@ case "$TIER" in
       --repo "$ROOT"
       ${BUILD_SRC_ARGS[@]+"${BUILD_SRC_ARGS[@]}"}
       ${BUNDLE_ARGS[@]+"${BUNDLE_ARGS[@]}"}
-      --parity-baseline 2328361
+      --parity-baseline f72243c
       --gpu "$GPU"
       --assert-invariants
     )
@@ -346,7 +346,7 @@ case "$TIER" in
       ${BUNDLE_ARGS[@]+"${BUNDLE_ARGS[@]}"}
       --repeats "$REPEATS"
       --gpu "$GPU"
-      --parity-baseline 2328361
+      --parity-baseline f72243c
     )
     if [ -n "$COOLDOWN_SEC" ]; then
       CMD+=(--cooldown-sec "$COOLDOWN_SEC")
