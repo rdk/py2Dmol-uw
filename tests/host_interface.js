@@ -49,6 +49,11 @@ for (const sym of [
     'show', 'showAsync', 'mountGridAsync', 'syncCameras',
     'setClipSlab', 'setClipFade', 'getCamera', 'setCamera',
     'exportCameraJSON', 'importCameraJSON', 'batch', 'dispose',
+    'hasObject', 'getObjectNames', 'getActiveObjectName', 'setActiveObject',
+    'removeObject', 'clearAllObjects', 'getObjectFrameCount', 'getObjectFrame',
+    'getObjectExtent', 'getObjectCenter', 'getViewCenter', 'getObjectStyle',
+    'setStyleForObject', 'clearObjectRotation', 'clearObjectColors',
+    'clearContacts', 'setObjectOpacity',
     'signal?: AbortSignal', '[number | null, number | null, number]',
 ]) {
     assert(dtsText.includes(sym), `${pkg.types} missing required declaration: ${sym}`);
@@ -83,27 +88,108 @@ if (tscBin) {
 const bundlePath = path.join(ROOT, 'py2Dmol', 'resources', 'bundles', 'py2Dmol.embed.min.js');
 assert(fs.existsSync(bundlePath), `missing staged bundle: ${bundlePath}`);
 
+function mkSandboxEl(id) {
+    const el = {
+        id: id || '',
+        _innerHTML: '',
+        get innerHTML() { return this._innerHTML; },
+        set innerHTML(v) { this._innerHTML = v; if (!v) this.children = []; },
+        clientWidth: 300,
+        clientHeight: 300,
+        style: {},
+        children: [],
+        _py2dmolRenderer: null,
+        appendChild(child) { this.children.push(child); return child; },
+        setAttribute() {},
+        hasAttribute() { return false; },
+        addEventListener() {},
+        removeEventListener() {},
+        querySelector(sel) {
+            if (sel === '#canvas') {
+                return this.children.find((c) => c && c.id === 'canvas') || null;
+            }
+            return null;
+        },
+        querySelectorAll() { return []; },
+        closest() { return null; },
+        getBoundingClientRect() { return { left: 0, top: 0, width: 300, height: 300 }; },
+    };
+    return el;
+}
+
+function mkSandboxCtx() {
+    return {
+        canvas: null,
+        fillStyle: '',
+        strokeStyle: '',
+        lineWidth: 1,
+        scale() {},
+        clearRect() {},
+        fillRect() {},
+        save() {},
+        restore() {},
+        setTransform() {},
+        drawImage() {},
+        beginPath() {},
+        moveTo() {},
+        lineTo() {},
+        stroke() {},
+        fill() {},
+        arc() {},
+        closePath() {},
+        rect() {},
+        clip() {},
+    };
+}
+
+const hostElA = mkSandboxEl('hostA');
 const sb = {
-    window: { addEventListener() {}, dispatchEvent() {}, removeEventListener() {} },
-    console: { log() {}, warn() {}, error() {} },
+    addEventListener() {},
+    dispatchEvent() {},
+    removeEventListener() {},
+    console: { log() {}, warn() {}, error(...a) { console.error('[sb]', ...a); } },
     performance: { now: () => 0 },
     navigator: {},
-    Event: function () {},
+    Event: function (name) { this.name = name || ''; },
+    CustomEvent: function (name, init) { this.name = name || ''; this.detail = init && init.detail; },
     TextDecoder,
     document: {
-        createElement: () => ({ getContext: () => null, style: {}, appendChild() {}, setAttribute() {} }),
+        createElement: (tag) => {
+            const ctx = tag === 'canvas' ? mkSandboxCtx() : null;
+            const node = {
+                id: '',
+                tagName: String(tag || '').toUpperCase(),
+                style: {},
+                width: 300,
+                height: 300,
+                getContext: (kind) => {
+                    if (kind !== '2d') return null;
+                    ctx.canvas = node;
+                    return ctx;
+                },
+                appendChild() {},
+                setAttribute() {},
+                hasAttribute() { return false; },
+                addEventListener() {},
+                removeEventListener() {},
+                closest() { return null; },
+                getBoundingClientRect() { return { left: 0, top: 0, width: 300, height: 300 }; },
+            };
+            return node;
+        },
         addEventListener() {},
         removeEventListener() {},
         dispatchEvent() {},
         querySelector: () => null,
-        getElementById: () => null,
+        querySelectorAll: () => [],
+        getElementById: (id) => (id === 'hostA' ? hostElA : null),
         body: { appendChild() {} },
+        head: { appendChild() {} },
         currentScript: { src: '' },
     },
 };
-sb.window.window = sb.window;
-sb.window.document = sb.document;
-sb.self = sb.window;
+sb.window = sb;
+sb.self = sb;
 sb.globalThis = sb;
 vm.createContext(sb);
 vm.runInContext(fs.readFileSync(bundlePath, 'utf8'), sb, { filename: 'py2Dmol.embed.min.js' });
@@ -180,4 +266,89 @@ assert.strictEqual(
     'object-form clip must be rejected'
 );
 
+// Verify public object-management and zero-copy read APIs on a live staged embed viewer
+const cifA = [
+    'data_testA',
+    'loop_',
+    '_atom_site.group_PDB', '_atom_site.id', '_atom_site.type_symbol',
+    '_atom_site.label_atom_id', '_atom_site.label_comp_id', '_atom_site.label_asym_id',
+    '_atom_site.label_seq_id', '_atom_site.Cartn_x', '_atom_site.Cartn_y', '_atom_site.Cartn_z',
+    '_atom_site.B_iso_or_equiv',
+    'ATOM 1 C CA ALA A 1 0.0 0.0 0.0 90.0',
+    'ATOM 2 C CA GLY A 2 3.8 0.0 0.0 88.0',
+    'ATOM 3 C CA SER A 3 7.6 1.0 0.0 85.0',
+].join('\n') + '\n';
+const viewer = sb.window.py2Dmol.show(hostElA, cifA, { width: 300, height: 300, controls: false, play: false, orient: false });
+assert.strictEqual(viewer.hasObject('structure'), true);
+assert.strictEqual(viewer.hasObject('missing'), false);
+assert.strictEqual(viewer.hasObject('toString'), false);
+assert.deepStrictEqual(Array.from(viewer.getObjectNames()), ['structure']);
+assert.strictEqual(viewer.getActiveObjectName(), 'structure');
+assert.strictEqual(viewer.getObjectFrameCount('structure'), 1);
+assert.strictEqual(viewer.getObjectFrameCount('missing'), 0);
+
+// Zero-copy read identity checks
+const frameA0 = viewer.getObjectFrame('structure', 0);
+const frameADefault = viewer.getObjectFrame();
+assert(frameA0 && frameA0.coords.length === 3, 'expected 3 residues on frame 0');
+assert.strictEqual(frameA0, frameADefault, 'getObjectFrame() must return exact reference without cloning');
+assert.strictEqual(viewer.getObjectFrame('structure', 99), null);
+const extentA = viewer.getObjectExtent('structure');
+assert(typeof extentA === 'number' && extentA > 0, 'getObjectExtent must return positive extent');
+assert.strictEqual(viewer.getObjectExtent('missing'), null);
+const centerA1 = viewer.getObjectCenter('structure');
+const centerA2 = viewer.getObjectCenter();
+assert(Array.isArray(centerA1) && centerA1.length === 3 && centerA1 === centerA2, 'getObjectCenter must return exact array reference');
+const vc = viewer.getViewCenter('structure');
+assert(vc && typeof vc.x === 'number' && typeof vc.y === 'number' && typeof vc.z === 'number');
+
+// Style, rotation, color, contact, and opacity helpers
+assert.strictEqual(viewer.getObjectStyle('structure'), null);
+assert.strictEqual(viewer.setStyleForObject('structure', 'tube'), true);
+assert.strictEqual(viewer.getObjectStyle('structure'), 'tube');
+assert.strictEqual(viewer.setStyleForObject('structure', 'tube'), false);
+viewer.objectsData.structure.rotation_matrix = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+assert.strictEqual(viewer.clearObjectRotation('structure'), true);
+assert.strictEqual(viewer.clearObjectRotation('structure'), false);
+viewer.setColor('red', { object: 'structure', chain: 'A' });
+assert.strictEqual(viewer.clearObjectColors('structure'), true);
+assert.strictEqual(viewer.clearObjectColors('structure'), false);
+assert.strictEqual(viewer.colorsNeedUpdate, true);
+assert.strictEqual(viewer.plddtColorsNeedUpdate, true);
+
+// Second object, active switching, opacity cache & removal cleanup
+const frameB = {
+    coords: [[10, 0, 0], [13.8, 0, 0]],
+    chains: ['B', 'B'],
+    residue_numbers: [1, 2],
+    position_names: ['ALA', 'VAL'],
+    position_types: ['P', 'P'],
+    plddts: [92, 91],
+};
+viewer.addObject('partner');
+viewer.addFrame(frameB, 'partner');
+assert.deepStrictEqual(Array.from(viewer.getObjectNames()), ['structure', 'partner']);
+assert.strictEqual(viewer.getActiveObjectName(), 'partner');
+assert.strictEqual(viewer.setActiveObject('missing'), false);
+assert.strictEqual(viewer.setActiveObject('structure', { frame: 0, skipRender: true }), true);
+assert.strictEqual(viewer.getActiveObjectName(), 'structure');
+assert.strictEqual(viewer.getObjectFrame('partner', 0), frameB, 'getObjectFrame must return exact frame reference for non-active object');
+
+viewer.setShownObjects(['structure', 'partner'], true);
+assert.strictEqual(viewer.setObjectOpacity({ '0': 0.25 }, 'partner'), true);
+assert(viewer.drawnOpacity() && viewer.drawnOpacity().size === 1, 'drawnOpacity should reflect partner opacity');
+viewer.setContacts([[0, 1, 1.0]], 'structure');
+assert.strictEqual(viewer.clearContacts('structure', { skipRender: true }), true);
+assert.strictEqual(viewer.objectsData.structure.contacts, null);
+
+assert.strictEqual(viewer.removeObject('partner', { skipRender: true }), true);
+assert.strictEqual(viewer.removeObject('partner'), false);
+assert.strictEqual(viewer.hasObject('partner'), false);
+assert.deepStrictEqual(Array.from(viewer.getObjectNames()), ['structure']);
+assert.strictEqual(viewer.drawnOpacity(), null, 'removing object must invalidate drawnOpacity cache');
+assert.strictEqual(viewer.removeObject('structure'), true);
+assert.deepStrictEqual(Array.from(viewer.getObjectNames()), []);
+assert.strictEqual(viewer.getActiveObjectName(), null);
+
+viewer.dispose();
 console.log('host_interface: ok');

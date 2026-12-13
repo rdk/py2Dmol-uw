@@ -1,6 +1,7 @@
 import type {
   Py2DmolCameraState,
   Py2DmolClipTuple,
+  Py2DmolFrame,
   Py2DmolGlobal,
   Py2DmolMountGridItem,
   Py2DmolShowOptions,
@@ -80,6 +81,29 @@ export async function verifyHostInterface(py2dmol: Py2DmolGlobal): Promise<void>
   const exported: string = syncViewer.exportCameraJSON(true);
   const imported: boolean = asyncViewer.importCameraJSON(exported, { animate: false });
   void imported;
+
+  // Public object-management and zero-copy read APIs
+  const hasStruct: boolean = syncViewer.hasObject('structure');
+  const names: string[] = syncViewer.getObjectNames();
+  const active: string | null = syncViewer.getActiveObjectName();
+  const frameCount: number = syncViewer.getObjectFrameCount(active);
+  const frame0: Py2DmolFrame | null = syncViewer.getObjectFrame(active, 0);
+  const extent: number | null = syncViewer.getObjectExtent(active);
+  const center: [number, number, number] | null = syncViewer.getObjectCenter(active);
+  const viewCenter: { x: number; y: number; z: number } | null = syncViewer.getViewCenter(active);
+  const objStyle: 'cartoon' | 'tube' | null = syncViewer.getObjectStyle(active);
+  const styled: boolean = syncViewer.setStyleForObject('structure', 'cartoon');
+  const switched: boolean = syncViewer.setActiveObject('structure', { frame: 0, skipRender: true });
+  const rotCleared: boolean = syncViewer.clearObjectRotation(active);
+  const colCleared: boolean = syncViewer.clearObjectColors(active);
+  const contactsCleared: boolean = syncViewer.clearContacts(null, { skipRender: true });
+  const opacitySet: boolean = syncViewer.setObjectOpacity({ '0': 0.5 }, 'structure');
+  const removed: boolean = syncViewer.removeObject('partner', { skipRender: true });
+  void [
+    hasStruct, names, active, frameCount, frame0, extent, center, viewCenter,
+    objStyle, styled, switched, rotCleared, colCleared, contactsCleared, opacitySet, removed,
+  ];
+  syncViewer.clearAllObjects();
 
   cleanup.dispose();
   cleanup();

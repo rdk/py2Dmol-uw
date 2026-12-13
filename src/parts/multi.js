@@ -826,11 +826,24 @@
             return (st === 'cartoon' || st === 'tube') ? st : this.style;
         },
 
+        /** Return an object's explicit style ('cartoon' | 'tube') when synced, or null if unset/mixed. */
+        getObjectStyle(name) {
+            const target = (name === undefined || name === null) ? this.currentObjectName : name;
+            const o = (target && this.objectsData) ? this.objectsData[target] : null;
+            if (!o || typeof o !== 'object') return null;
+            const st = (o.style === 'cartoon' || o.style === 'tube') ? o.style : null;
+            if (!st) return null;
+            if (o.viewerState && o.viewerState.style !== undefined && o.viewerState.style !== st) {
+                return null;
+            }
+            return st;
+        },
+
         /** ...and give one object a style of its own. */
         setStyleForObject(name, style) {
             const o = this.objectsData && this.objectsData[name];
             if (!o || (style !== 'cartoon' && style !== 'tube')) return false;
-            if (o.style === style) return false;
+            if (o.style === style && (!o.viewerState || o.viewerState.style === style)) return false;
             o.style = style;
             // the saved view carries it too, because that is what a switch back
             // to single-object mode reads

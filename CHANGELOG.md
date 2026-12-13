@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.1.0 (2026-12-13)
+
+Adds public zero-copy object-management and read APIs on `Pseudo3DRenderer` (`Py2DmolViewer`) so host integrations never read or mutate private `objectsData` / `currentObjectName` fields directly.
+
+### New
+
+- **Public object lifecycle and zero-copy getters on `Pseudo3DRenderer`.** Added `hasObject(name)`, `getObjectNames()`, `getActiveObjectName()`, `setActiveObject(name, opts?)`, `getObjectFrameCount(name?)`, `getObjectFrame(name?, index?)`, `getObjectExtent(name?)`, `getObjectCenter(name?)`, `getViewCenter(name?)`, `getObjectStyle(name?)`, `clearObjectRotation(name?)`, `clearObjectColors(name?)`, and `clearContacts(name?, opts?)`, plus hardened `setStyleForObject(name, style)` and omitted-object handling in `_computeViewCentre()` and `_viewportScale()`. All frame and vector getters return existing references directly without copying.
+- **Complete cache and WebGL2 surface lease teardown in `removeObject` and `clearAllObjects`.** `removeObject(name, opts?)` and `clearAllObjects()` clean `_framedObjects`, `_opacityMap` / `_drawnOpacityCache` / `_ghostMaskCache`, `_surfaceLayers` / `_surfaceBuildGens` / `_surfaceInFlightGens`, `py2dmolSurfaceCache` leases and owner entries, merged-geometry and chain-table caches, segment/shadow caches, and active/shown object lists cleanly on partial or final object removal.
+- **TypeScript declarations and lifecycle tests.** Updated `types/py2dmol.embed.d.ts` (deprecating `objectsData` and `currentObjectName`, declaring `Py2DmolFrame` and the new public methods), extended `tests/fixtures/host_interface_check.ts` and `tests/host_interface.js`, and added the WebGL2 `objectLifecycle` suite in `tests/lifetime_browser.py`.
+
 ## 3.0.0 (2026-12-13)
 
 First major `py2Dmol-uw` release since forking `sokrypton/py2Dmol` `v2.0.2` (`2328361`), delivering Waves H, U, V, A, C and optimisation workstreams `W1`-`W6`.

@@ -16,9 +16,9 @@ A WebGL2 + Python molecular visualization library for illustrated cartoons, anal
 
 ## Installation
 
-Install `py2Dmol-uw` at release tag `v3.0.0` (or `@develop` for latest development; the Python import name remains `import py2Dmol` for now; renaming the import is a separate change and is not a compatibility guarantee):
+Install `py2Dmol-uw` at release tag `v3.1.0` (or `@develop` for latest development; the Python import name remains `import py2Dmol` for now; renaming the import is a separate change and is not a compatibility guarantee):
 ```bash
-pip install git+https://github.com/rdk/py2Dmol-uw.git@v3.0.0
+pip install git+https://github.com/rdk/py2Dmol-uw.git@v3.1.0
 ```
 
 Upstream `sokrypton/py2Dmol` (unmodified release):

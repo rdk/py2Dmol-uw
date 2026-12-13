@@ -128,6 +128,40 @@ export type Py2DmolSyncCleanup = (() => void) & {
   dispose: () => void;
 };
 
+export interface Py2DmolFrame {
+  coords: number[][];
+  chains?: string[];
+  residue_numbers?: number[];
+  position_names?: string[];
+  position_types?: string[];
+  plddts?: number[];
+  elements?: string[];
+  bonds?: number[][];
+  sidechains?: unknown;
+  heavyAtoms?: {
+    coords?: Float32Array | number[];
+    owners?: Int32Array | number[];
+    [key: string]: unknown;
+  } | null;
+  covalentLinks?: unknown;
+  [key: string]: unknown;
+}
+
+export interface Py2DmolRemoveObjectOptions {
+  skipRender?: boolean;
+}
+
+export interface Py2DmolSetActiveObjectOptions {
+  frame?: number;
+  skipRender?: boolean;
+}
+
+export interface Py2DmolClearContactsOptions {
+  skipRender?: boolean;
+  keepCross?: boolean;
+  keepObjects?: boolean;
+}
+
 export interface Py2DmolViewerState {
   rotation: number[][];
   center: { x: number; y: number; z: number } | null;
@@ -140,16 +174,45 @@ export interface Py2DmolViewerState {
   clipNear?: number | null;
   clipFar?: number | null;
   clipFade?: number;
+  style?: string;
 }
 
 export interface Py2DmolViewer {
   readonly canvas: HTMLCanvasElement | null;
   readonly viewerState: Py2DmolViewerState;
+  /** @deprecated Use getActiveObjectName() */
   readonly currentObjectName: string;
-  readonly objectsData: Record<string, { viewerState?: Py2DmolViewerState; maxExtent?: number }>;
+  /** @deprecated Use public object-management and read APIs (hasObject, getObjectNames, getObjectFrame, getObjectExtent, removeObject) */
+  readonly objectsData: Record<string, { viewerState?: Py2DmolViewerState; maxExtent?: number; frames?: Py2DmolFrame[] }>;
   clipNear: number | null;
   clipFar: number | null;
   clipFade: number;
+
+  hasObject(name: string): boolean;
+  getObjectNames(): string[];
+  getActiveObjectName(): string | null;
+  setActiveObject(name: string, opts?: Py2DmolSetActiveObjectOptions): boolean;
+  removeObject(name: string, opts?: Py2DmolRemoveObjectOptions): boolean;
+  clearAllObjects(): void;
+  getObjectFrameCount(name?: string | null): number;
+  getObjectFrame(name?: string | null, index?: number): Py2DmolFrame | null;
+  getObjectExtent(name?: string | null): number | null;
+  getObjectCenter(name?: string | null): [number, number, number] | null;
+  getViewCenter(name?: string | null): { x: number; y: number; z: number } | null;
+  getObjectStyle(name?: string | null): 'cartoon' | 'tube' | null;
+  setStyleForObject(name: string, style: 'cartoon' | 'tube'): boolean;
+  clearObjectRotation(name?: string | null): boolean;
+  clearObjectColors(name?: string | null): boolean;
+  clearContacts(name?: string | null, opts?: Py2DmolClearContactsOptions): boolean;
+  setObjectOpacity(opacityMap: Record<string, number> | null, target?: string | object): boolean;
+
+  addObject(name: string): void;
+  addFrame(frame: Py2DmolFrame, objectName?: string): void;
+  replaceFrame(frame: Py2DmolFrame, objectName?: string): this;
+  setFrame(frameIndex: number, skipRender?: boolean): void;
+  showObjects(names?: string[]): this;
+  setShownObjects(names: string[] | null, skipRender?: boolean): boolean;
+  drawnObjects(): string[];
 
   batch<T>(fn: (viewer: this) => T): T;
   render(reason?: string): void;

@@ -1447,6 +1447,126 @@ def check_all_panels(res):
     assert not res["errors"], f"page errors: {res['errors']}"
 
 
+# Public object-management/read API and WebGL2 surface/opacity/cache teardown on removeObject
+OBJECT_LIFECYCLE = [r"""
+const cifA = __makeCIF(40, 'objA');
+const r = L.vObj = py2Dmol.show(hostA, cifA, Object.assign({}, UW, { name: 'objA' }));
+await raf(); await raf();
+const frameB = py2Dmol.frameFromText(__makeCIF(24, 'objB'));
+r.addObject('objB');
+r.addFrame(frameB, 'objB');
+r.showObjects(['objA', 'objB']);
+await raf(); await raf();
+
+const fA0 = r.getObjectFrame('objA', 0);
+const fA0Again = r.getObjectFrame('objA', 0);
+const fB0 = r.getObjectFrame('objB', 0);
+const cA1 = r.getObjectCenter('objA');
+const cA2 = r.getObjectCenter('objA');
+const extentA = r.getObjectExtent('objA');
+const vc = r.getViewCenter('objA');
+const namesBefore = r.getObjectNames();
+const switchedOk = r.setActiveObject('objA');
+const activeAfterSwitch = r.getActiveObjectName();
+const switchedBad = r.setActiveObject('nonexistent');
+
+r.setStyleForObject('objB', 'tube');
+const styleB = r.getObjectStyle('objB');
+r.setObjectOpacity({ 0: 0.35, 1: 0.5 }, 'objB');
+const drawnOpBefore = r.drawnOpacity() ? r.drawnOpacity().size : 0;
+
+// Enable Gaussian surface and wait until built so a surface cache lease is active
+await r.setSurface({ preset: 'coarse', sync: true });
+await raf();
+const surfBefore = r.getSurface('default');
+const cacheBefore = window.py2dmolSurfaceCache ? window.py2dmolSurfaceCache.meshCacheStats() : null;
+
+// Remove objB and verify caches, opacity, shownObjects, and drawn positions update cleanly
+const removedB = r.removeObject('objB');
+await raf(); await raf();
+const namesAfterB = r.getObjectNames();
+const drawnAfterB = r.drawnObjects();
+const drawnOpAfterB = r.drawnOpacity() ? r.drawnOpacity().size : 0;
+const coordsLenAfterB = r.coords ? r.coords.length : 0;
+const surfAfterB = r.getSurface('default');
+const glErrMid = r.gl ? r.gl.getError() : 0;
+
+// Remove final object objA -> delegates to clearAllObjects and releases all surface leases
+const removedA = r.removeObject('objA');
+await raf();
+const namesAfterA = r.getObjectNames();
+const activeAfterA = r.getActiveObjectName();
+const surfAfterA = r.getSurface('default');
+const cacheAfterA = window.py2dmolSurfaceCache ? window.py2dmolSurfaceCache.meshCacheStats() : null;
+const glErrEnd = r.gl ? r.gl.getError() : 0;
+
+// Re-mount on same viewer after clearing to prove no stale state persists
+r.addObject('fresh');
+r.addFrame(frameB, 'fresh');
+await raf();
+const namesAfterRemount = r.getObjectNames();
+const coordsAfterRemount = r.coords ? r.coords.length : 0;
+destroyLikeUniWeave(r, hostA);
+
+return {
+    namesBefore,
+    hasA: fA0 !== null,
+    zeroCopyFrame: fA0 === fA0Again && fB0 === frameB,
+    zeroCopyCenter: Array.isArray(cA1) && cA1.length === 3 && cA1 === cA2,
+    extentA,
+    extentAAfterRemove: r.getObjectExtent('objA'),
+    hasViewCenter: !!(vc && Number.isFinite(vc.x) && Number.isFinite(vc.y) && Number.isFinite(vc.z)),
+    switchedOk,
+    activeAfterSwitch,
+    switchedBad,
+    styleB,
+    drawnOpBefore,
+    surfBuilt: !!(surfBefore && surfBefore.enabled && surfBefore.vertexCount > 0),
+    leasesBefore: cacheBefore ? cacheBefore.leases : -1,
+    removedB,
+    namesAfterB,
+    drawnAfterB,
+    drawnOpAfterB,
+    coordsLenAfterB,
+    surfAfterB: surfAfterB ? { enabled: surfAfterB.enabled, vertexCount: surfAfterB.vertexCount } : null,
+    glErrMid,
+    removedA,
+    namesAfterA,
+    activeAfterA,
+    surfAfterA,
+    leasesAfterA: cacheAfterA ? cacheAfterA.leases : -1,
+    glErrEnd,
+    namesAfterRemount,
+    coordsAfterRemount,
+    errors: errors(),
+};
+"""]
+
+
+def check_object_lifecycle(res):
+    print("   objectLifecycle:", json.dumps(res, sort_keys=True))
+    assert res["namesBefore"] == ["objA", "objB"], res
+    assert res["hasA"] and res["zeroCopyFrame"] and res["zeroCopyCenter"], res
+    assert isinstance(res["extentA"], (int, float)) and res["extentA"] > 0, res
+    assert res["extentAAfterRemove"] is None, res
+    assert res["hasViewCenter"], res
+    assert res["switchedOk"] and res["activeAfterSwitch"] == "objA" and not res["switchedBad"], res
+    assert res["styleB"] == "tube", res
+    assert res["drawnOpBefore"] == 2, res
+    assert res["surfBuilt"] and res["leasesBefore"] >= 1, res
+    assert res["removedB"] and res["namesAfterB"] == ["objA"] and res["drawnAfterB"] == ["objA"], res
+    assert res["drawnOpAfterB"] == 0, f"opacity cache not invalidated on removeObject: {res}"
+    assert res["coordsLenAfterB"] == 40, f"drawn coords not rebuilt to objA length: {res}"
+    assert res["surfAfterB"] and res["surfAfterB"]["enabled"] and res["surfAfterB"]["vertexCount"] > 0, res
+    assert res["glErrMid"] in (0, None), res
+    assert res["removedA"] and res["namesAfterA"] == [] and res["activeAfterA"] is None, res
+    assert res["surfAfterA"] is None and res["leasesAfterA"] == 0, (
+        f"final removeObject did not release surface slot/lease: {res}")
+    assert res["glErrEnd"] in (0, None), res
+    assert res["namesAfterRemount"] == ["fresh"] and res["coordsAfterRemount"] == 24, res
+    assert not res["errors"], f"page errors: {res['errors']}"
+
+
 def main():
     httpd, http_port = start_server()
     cdp_port = free_port()
@@ -1486,6 +1606,9 @@ def main():
             ready_expr="document.readyState === 'complete' && !!window.py2Dmol && typeof window.initializePy2DmolViewer === 'function'",
             what="allPanels",
         )
+        results["objectLifecycle"] = run_page(
+            ws, http_port, OBJECT_LIFECYCLE, what="objectLifecycle",
+        )
     finally:
         if ws and ws.s:
             try:
@@ -1516,6 +1639,8 @@ def main():
          "25 notebook viewers share one page MutationObserver and auto-dispose on DOM removal (PF17/A2)"),
         ("allPanels", check_all_panels,
          "full mount with all panels returns listeners, observers, styles, and scheduler to baseline on dispose (A2)"),
+        ("objectLifecycle", check_object_lifecycle,
+         "public object APIs, zero-copy reads, and removeObject/clearAllObjects WebGL2 surface/opacity cleanup"),
     ):
         try:
             check(results[name])
