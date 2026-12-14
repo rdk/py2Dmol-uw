@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.1.1 (2026-12-14)
+
+Eliminates GPU RG8 visibility/highlight texture upload churn when multiple viewers share one WebGL2 context.
+
+### Fixed
+
+- **Per-renderer visibility texture ownership in `src/cartoon/paintgl.js`.** Moved RG8 visibility and highlight state textures (`visTex`) out of `meshCache`/`tubeCache` (`cachedMeshRefs.glVisTex` / `cachedTubeRefs.glVisTex`) into per-renderer `WeakMap` slots (`rendererVisSlots`) cleaned up deterministically in `releaseOwner()` / `clearGL()`, backed by an immutable shared 1x1 `defaultSolidVisTex` (`uVisW = 0`) when a viewer has no non-solid opacity or highlight state. Simultaneous rotated/highlighted multi-viewer decks no longer trigger geometry cache invalidation or steady-state `visStateUploads` churn (`tests/lifetime_browser.py` `multiViewerHighlight`).
+
 ## 3.1.0 (2026-12-13)
 
 Adds public zero-copy object-management and read APIs on `Pseudo3DRenderer` (`Py2DmolViewer`) so host integrations never read or mutate private `objectsData` / `currentObjectName` fields directly.

@@ -1567,6 +1567,101 @@ def check_object_lifecycle(res):
     assert not res["errors"], f"page errors: {res['errors']}"
 
 
+# Multi-viewer highlight/opacity isolation across shared WebGL2 context (zero steady-state visStateUploads)
+MULTI_VIEWER_HIGHLIGHT = [r"""
+const GPU = window.py2dmolCartoonGPU;
+const gridHost = document.createElement('div');
+gridHost.style.cssText = 'position:fixed;left:10px;top:10px;display:flex;flex-wrap:wrap;gap:6px;';
+document.body.appendChild(gridHost);
+
+const viewers = [];
+const hosts = [];
+const NVIEW = 8;
+for (let i = 0; i < NVIEW; i++) {
+    const h = document.createElement('div');
+    h.style.cssText = 'width:120px;height:120px;';
+    gridHost.appendChild(h);
+    hosts.push(h);
+    const style = i < 6 ? 'cartoon' : 'tube';
+    const v = py2Dmol.show(h, __makeCIF(40 + i * 6, 'mv_' + i), Object.assign({}, UW, { style }));
+    v.setColor('plddt');
+    v.setHighlightState({ selected: [0, 2, 4], dimmed: [6, 7], dimUnmarked: true }, true);
+    viewers.push(v);
+}
+for (let i = 0; i < NVIEW; i++) viewers[i].render('init-highlight');
+await raf(); await raf();
+
+// Settle one-time deferred software-GL AA drop before measuring steady state.
+for (let f = 0; f < 3; f++) {
+    const ang = (f + 1) * 0.05;
+    const c = Math.cos(ang), s = Math.sin(ang);
+    const rot = [[c, 0, s], [0, 1, 0], [-s, 0, c]];
+    for (let i = 0; i < NVIEW; i++) {
+        viewers[i].setCamera({ rotation: rot }, { motion: true, silent: true });
+    }
+    await raf();
+}
+
+const visAfterWarmup = GPU ? GPU.occStats().visStateUploads : -1;
+const slotsAtPeak = GPU ? GPU.occStats().visSlots : -1;
+
+for (let frame = 0; frame < 32; frame++) {
+    const ang = 0.2 + (frame + 1) * 0.08;
+    const c = Math.cos(ang), s = Math.sin(ang);
+    const rot = [[c, 0, s], [0, 1, 0], [-s, 0, c]];
+    for (let i = 0; i < NVIEW; i++) {
+        viewers[i].setCamera({ rotation: rot }, { motion: true, silent: true });
+    }
+    await raf();
+}
+
+const visAfterRotate = GPU ? GPU.occStats().visStateUploads : -1;
+const cacheAtPeak = GPU ? GPU.meshCacheStats() : null;
+const glErrRotate = (viewers[0] && viewers[0].gl) ? viewers[0].gl.getError() : 0;
+
+for (let i = 0; i < NVIEW; i++) {
+    viewers[i].setHighlightState(null, false);
+}
+await raf();
+const visAfterClear = GPU ? GPU.occStats().visStateUploads : -1;
+const glErrClear = (viewers[0] && viewers[0].gl) ? viewers[0].gl.getError() : 0;
+
+for (let i = 0; i < NVIEW; i++) {
+    destroyLikeUniWeave(viewers[i], hosts[i]);
+}
+gridHost.remove();
+await raf();
+const slotsAfterDestroy = GPU ? GPU.occStats().visSlots : -1;
+
+return {
+    visAfterWarmup,
+    visAfterRotate,
+    visDeltaRotate: visAfterRotate - visAfterWarmup,
+    visDeltaClear: visAfterClear - visAfterRotate,
+    slotsAtPeak,
+    slotsAfterDestroy,
+    cacheEntries: cacheAtPeak ? cacheAtPeak.entries : -1,
+    tubeEntries: cacheAtPeak ? cacheAtPeak.tubeEntries : -1,
+    glErrRotate,
+    glErrClear,
+    errors: errors(),
+};
+"""]
+
+
+def check_multi_viewer_highlight(res):
+    print("   multiViewerHighlight:", json.dumps(res, sort_keys=True))
+    assert res["visAfterWarmup"] >= 8, f"expected initial per-viewer highlight uploads: {res}"
+    assert res["visDeltaRotate"] == 0, f"steady-state multi-viewer rotation caused visStateUploads churn: {res}"
+    assert res["visDeltaClear"] == 0, f"clearing highlights caused extra visStateUploads: {res}"
+    assert res["slotsAtPeak"] == 8, f"expected 8 live per-renderer visibility slots: {res}"
+    assert res["slotsAfterDestroy"] == 0, f"disposing viewers leaked visibility slots: {res}"
+    assert res["cacheEntries"] >= 5, f"meshCache evicted shared cartoon structures unexpectedly: {res}"
+    assert res["tubeEntries"] >= 1, f"tubeCache evicted shared tube structures unexpectedly: {res}"
+    assert res["glErrRotate"] in (0, None) and res["glErrClear"] in (0, None), res
+    assert not res["errors"], f"page errors: {res['errors']}"
+
+
 def main():
     httpd, http_port = start_server()
     cdp_port = free_port()
@@ -1609,6 +1704,9 @@ def main():
         results["objectLifecycle"] = run_page(
             ws, http_port, OBJECT_LIFECYCLE, what="objectLifecycle",
         )
+        results["multiViewerHighlight"] = run_page(
+            ws, http_port, MULTI_VIEWER_HIGHLIGHT, what="multiViewerHighlight",
+        )
     finally:
         if ws and ws.s:
             try:
@@ -1641,6 +1739,8 @@ def main():
          "full mount with all panels returns listeners, observers, styles, and scheduler to baseline on dispose (A2)"),
         ("objectLifecycle", check_object_lifecycle,
          "public object APIs, zero-copy reads, and removeObject/clearAllObjects WebGL2 surface/opacity cleanup"),
+        ("multiViewerHighlight", check_multi_viewer_highlight,
+         "8 highlighted cartoon/tube multi-viewers share GL context with zero steady-state visStateUploads and clean slot teardown"),
     ):
         try:
             check(results[name])
