@@ -14578,7 +14578,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
          */
         _drawFrame(ctx, displayWidth, displayHeight, overlays = true) {
             const clearBg = () => {
-                if (ctx === this.ctx) this._overlay2dDirty = true;
+                if (ctx === this.ctx) this._overlay2dDirty = !this.isTransparent;
                 ctx.save();
                 ctx.setTransform(1, 0, 0, 1, 0, 0);
                 const cw = (ctx.canvas && ctx.canvas.width) || displayWidth;
@@ -14653,7 +14653,8 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 : ((this.shownObjects && this.shownObjects.size === 1)
                     ? this._drawStyle() : this.styleForObject(this.currentObjectName));
             const deferRot = this._gpuWillTake(ctx, drawStyle);
-            if (ctx === this.ctx && deferRot) this._overlay2dDirty = false;
+            // Preserve _overlay2dDirty here: DirectGroup and ViewportOverlay
+            // clear stale 2D overlays on the next present before painting anew.
             let bgCleared = !deferRot || !!this.isTransparent;
             const ensureBgCleared = () => { if (!bgCleared) { bgCleared = true; clearBg(); } };
             if (bgCleared) clearBg();

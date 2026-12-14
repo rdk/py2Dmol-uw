@@ -352,6 +352,10 @@ assert.strictEqual(viewer.getActiveObjectName(), null);
 
 viewer.dispose();
 assert.strictEqual(typeof sb.window.py2dmolCartoonGPU.prewarmGL, 'function', 'py2dmolCartoonGPU must expose prewarmGL');
+const occ = sb.window.py2dmolCartoonGPU.occStats();
+assert.strictEqual(typeof occ.groupFrames, 'number', 'occStats must expose groupFrames');
+assert.strictEqual(typeof occ.groupPanes, 'number', 'occStats must expose groupPanes');
+assert.strictEqual(typeof occ.voPanes, 'number', 'occStats must expose voPanes');
 assert.strictEqual(typeof sb.window.py2dmolCartoonGPU.__internals.bucketDim, 'function', 'bucketDim helper must be exposed on __internals');
 assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(256), 256);
 assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(512), 512);

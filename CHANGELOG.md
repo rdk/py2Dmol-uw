@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.1.3 (2026-12-14)
+
+Eliminates per-present style recalculation and 2D clear churn in shared `DirectGroup` rendering and adds frame-level presentation telemetry.
+
+### Fixed
+
+- **Guarded steady-state CSS and 2D canvas clears in `presentDirectGroup` and `syncDirectGroupCss` (`src/cartoon/paintgl.js`).** `presentDirectGroup` now runs `getComputedStyle(cv).position` and canvas style setup once per attached host canvas (`__groupCanvasReady` / `__groupCanvasEl`) instead of on every pane present, memoizes `appCv.style.cssText` (`directGroup._lastAppCss`) and `layerWrap.style.display`, and skips 2D overlay `clearRect` unless `__groupClearedOnce` is unset or `_overlay2dDirty` is true (mirroring `presentViewportOverlay`).
+- **Preserved `_overlay2dDirty` across GPU frame entry (`src/core/mol.js`).** Stopped clearing `this._overlay2dDirty` before `finishRenderTarget` when `deferRot` is active (and set `_overlay2dDirty = !this.isTransparent` in `clearBg`) so `presentDirectGroup` and `presentViewportOverlay` reliably clear stale 2D hover halos and labels after overlays clear.
+
+### New
+
+- **Frame-level DirectGroup telemetry in `occStats()` (`src/cartoon/paintgl.js`, `types/py2dmol.embed.d.ts`).** Added `groupFrames` (distinct presentation frames via `document.timeline.currentTime` token), `groupPanes` (`directGroup.viewers.size`), and `voPanes` (`voViewers.size`) alongside typed `Py2DmolOccStats`.
+
 ## 3.1.2 (2026-12-14)
 
 Eliminates cold first-render GL context/program stall via public `prewarmGL` and reduces offscreen backing reallocations with power-of-two hardware bucketing.

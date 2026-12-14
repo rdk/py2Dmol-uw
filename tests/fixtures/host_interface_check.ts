@@ -4,6 +4,7 @@ import type {
   Py2DmolFrame,
   Py2DmolGlobal,
   Py2DmolMountGridItem,
+  Py2DmolOccStats,
   Py2DmolPrewarmGLOptions,
   Py2DmolShowOptions,
   Py2DmolSyncCleanup,
@@ -121,6 +122,13 @@ export function checkGlobalWindowTyping(): Py2DmolGlobal | undefined {
     wantInk: true,
   };
   const prewarmed: boolean | undefined = window.py2dmolCartoonGPU?.prewarmGL?.(prewarmOpts);
+  const stats: Py2DmolOccStats | undefined = window.py2dmolCartoonGPU?.occStats?.();
+  if (stats) {
+    const _frames: number = stats.groupFrames;
+    const _panes: number = stats.groupPanes;
+    const _voPanes: number = stats.voPanes;
+    void [_frames, _panes, _voPanes];
+  }
   void prewarmed;
   return window.py2Dmol ?? window.py2DmolUW;
 }

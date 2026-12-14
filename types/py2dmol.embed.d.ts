@@ -254,12 +254,41 @@ export interface Py2DmolPrewarmGLOptions {
   antialias?: boolean;
 }
 
+export interface Py2DmolOccStats {
+  occAllocs: number;
+  appResizes: number;
+  aoPasses: number;
+  aoSkipsMotion: number;
+  visStateUploads: number;
+  visSlots: number;
+  projectCalls: number;
+  projectMarkCalls: number;
+  groupPresents: number;
+  groupFrames: number;
+  groupPanes: number;
+  viewportOverlayPresents: number;
+  voPanes: number;
+  voSkippedOffscreen: number;
+  scratchBlits: number;
+  singlePresents: number;
+  plainBlits: number;
+  occW: number;
+  occH: number;
+  occTexW: number;
+  occTexH: number;
+  appW: number;
+  appH: number;
+  groupShown: boolean;
+  viewportOverlayShown: boolean;
+  [key: string]: unknown;
+}
+
 export interface Py2DmolCartoonGPU {
   available?: () => boolean;
   hasGL?: () => boolean;
   prewarmGL?: (opts?: Py2DmolPrewarmGLOptions) => boolean;
   isConstrained?: () => boolean;
-  occStats?: () => Record<string, unknown>;
+  occStats?: () => Py2DmolOccStats;
 }
 
 declare global {

@@ -3490,8 +3490,21 @@ let gFbo = null, cTex = null;
 let occTexW = 0, occTexH = 0;     // grow-only bucketed physical dimensions
 let occAllocs = 0, appResizes = 0, aoPasses = 0, aoSkipsMotion = 0;
 let projectCalls = 0, projectMarkCalls = 0;
-let groupPresents = 0, scratchBlits = 0, singlePresents = 0, plainBlits = 0;
+let groupPresents = 0, groupFrames = 0, lastGroupFrameToken = -1;
+let scratchBlits = 0, singlePresents = 0, plainBlits = 0;
 let activeVX = 0, activeVY = 0, activeW = 0, activeH = 0;
+
+function noteGroupFramePresented() {
+    const tl = typeof document !== 'undefined' && document.timeline ? document.timeline.currentTime : null;
+    if (typeof tl === 'number' && Number.isFinite(tl)) {
+        if (tl !== lastGroupFrameToken) {
+            lastGroupFrameToken = tl;
+            groupFrames++;
+        }
+        return;
+    }
+    groupFrames++;
+}
 let maxBackingCache = 0;
 
 function isMotionCoarse(renderer, ctx, compose) {
@@ -14692,6 +14705,11 @@ function releaseDirectGroup() {
             v.canvas.style.background = v.__groupPaper;
             delete v.__groupPaper;
         }
+        if (v) {
+            delete v.__groupCanvasReady;
+            delete v.__groupCanvasEl;
+            delete v.__groupClearedOnce;
+        }
     }
     directGroup = null;
     directGroupShown = false;
@@ -14717,6 +14735,7 @@ function setDirectGroup(hostEl, viewers = [], opts = {}) {
             scratchH: Math.max(0, opts.scratchMinH || 0),
             geomDirty: true,
             needsClear: true,
+            _lastAppCss: '',
             mo: null,
             ro: null,
         };
@@ -14756,6 +14775,9 @@ function leaveDirectGroup(renderer) {
         renderer.canvas.style.background = renderer.__groupPaper;
         delete renderer.__groupPaper;
     }
+    delete renderer.__groupCanvasReady;
+    delete renderer.__groupCanvasEl;
+    delete renderer.__groupClearedOnce;
     directGroup.geomDirty = true;
     directGroup.needsClear = true;
     if (directGroup.viewers.size === 0) releaseDirectGroup();
@@ -14860,10 +14882,15 @@ function measureDirectGroup() {
 function syncDirectGroupCss() {
     if (!directGroup || !directGroup.layerWrap || !appCv) return;
     const wrap = directGroup.layerWrap;
-    appCv.style.cssText = 'position:absolute;left:0;top:0;width:'
+    const nextCss = 'position:absolute;left:0;top:0;width:'
         + (appCv.width / directGroup.dprX) + 'px;height:'
         + (appCv.height / directGroup.dprY) + 'px;pointer-events:none;display:block;';
-    if (appCv.parentNode !== wrap) wrap.appendChild(appCv);
+    const moved = appCv.parentNode !== wrap;
+    if (moved || directGroup._lastAppCss !== nextCss) {
+        appCv.style.cssText = nextCss;
+        directGroup._lastAppCss = nextCss;
+    }
+    if (moved) wrap.appendChild(appCv);
 }
 
 function clipAncestorsOf(cv, stCache) {
@@ -15598,17 +15625,25 @@ function presentViewportOverlay(renderer, ctx, info) {
 function presentDirectGroup(renderer, ctx) {
     if (!directGroup || !directGroup.layerWrap || !appCv) return;
     const cv = renderer.canvas;
-    if (renderer.__groupPaper === undefined) renderer.__groupPaper = cv.style.background;
-    if (getComputedStyle(cv).position === 'static') cv.style.position = 'relative';
-    if (cv.style.background !== 'transparent') cv.style.background = 'transparent';
-    directGroup.layerWrap.style.display = 'block';
+    if (!renderer.__groupCanvasReady || renderer.__groupCanvasEl !== cv) {
+        if (renderer.__groupPaper === undefined) renderer.__groupPaper = cv.style.background;
+        if (getComputedStyle(cv).position === 'static') cv.style.position = 'relative';
+        if (cv.style.background !== 'transparent') cv.style.background = 'transparent';
+        renderer.__groupCanvasReady = true;
+        renderer.__groupCanvasEl = cv;
+    }
+    if (directGroup.layerWrap.style.display !== 'block') directGroup.layerWrap.style.display = 'block';
     syncDirectGroupCss();
     directGroupShown = true;
     directGroupDrew.add(renderer);
-    ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-    ctx.restore();
+    if (!renderer.__groupClearedOnce || renderer._overlay2dDirty) {
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+        ctx.restore();
+        renderer.__groupClearedOnce = true;
+        renderer._overlay2dDirty = false;
+    }
 }
 
 function finishRenderTarget(renderer, ctx, compose, info) {
@@ -15621,6 +15656,7 @@ function finishRenderTarget(renderer, ctx, compose, info) {
     } else if (m === 'group') {
         presentDirectGroup(renderer, ctx);
         groupPresents++;
+        noteGroupFramePresented();
     } else if (m === 'single' && canPresent(renderer, ctx, compose)) {
         presentApp(renderer, ctx);
         singlePresents++;
@@ -16222,7 +16258,8 @@ window.py2dmolCartoonGPU = {
     occStats: () => ({ occAllocs, appResizes, aoPasses, aoSkipsMotion, visStateUploads,
         visSlots: liveVisSlots.size,
         projectCalls, projectMarkCalls,
-        groupPresents, viewportOverlayPresents, voSkippedOffscreen, scratchBlits, singlePresents, plainBlits,
+        groupPresents, groupFrames, groupPanes: directGroup ? directGroup.viewers.size : 0,
+        viewportOverlayPresents, voPanes: voViewers.size, voSkippedOffscreen, scratchBlits, singlePresents, plainBlits,
         occW, occH, occTexW, occTexH,
         appW: appCv ? appCv.width : 0, appH: appCv ? appCv.height : 0,
         groupShown: directGroupShown, viewportOverlayShown }),

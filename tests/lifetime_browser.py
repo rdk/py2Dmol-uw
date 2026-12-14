@@ -1753,6 +1753,130 @@ def check_prewarm_and_bucket(res):
     assert not res["errors"], f"page errors: {res['errors']}"
 
 
+# DirectGroup steady-state style/clear optimization and frame-level telemetry
+DIRECT_GROUP_HOT_PATH = [r"""
+const GPU = window.py2dmolCartoonGPU;
+const groupHost = document.createElement('div');
+groupHost.style.cssText = 'position:fixed;left:20px;top:20px;width:700px;height:400px;pointer-events:none;';
+document.body.appendChild(groupHost);
+
+const host1 = document.createElement('div');
+host1.style.cssText = 'position:fixed;left:24px;top:24px;width:280px;height:280px;';
+document.body.appendChild(host1);
+const host2 = document.createElement('div');
+host2.style.cssText = 'position:fixed;left:340px;top:24px;width:280px;height:280px;';
+document.body.appendChild(host2);
+
+const cif = __makeCIF(36, 'dg');
+const v1 = py2Dmol.show(host1, cif, Object.assign({}, UW, {
+    width: 280, height: 280, rendering: { gpuDirectGroup: groupHost },
+}));
+const v2 = py2Dmol.show(host2, cif, Object.assign({}, UW, {
+    width: 280, height: 280, rendering: { gpuDirectGroup: groupHost },
+}));
+GPU.joinDirectGroup(groupHost, v1);
+GPU.joinDirectGroup(groupHost, v2);
+v1.render('warmup-1');
+v2.render('warmup-2');
+await raf(); await raf();
+
+const appCanvas = groupHost.querySelector('canvas');
+let gcsCalls = 0;
+let clearRectCalls = 0;
+let cssTextSets = 0;
+const origGcs = window.getComputedStyle;
+const origClear1 = v1.ctx.clearRect.bind(v1.ctx);
+const origClear2 = v2.ctx.clearRect.bind(v2.ctx);
+window.getComputedStyle = function () { gcsCalls++; return origGcs.apply(window, arguments); };
+v1.ctx.clearRect = function () { clearRectCalls++; return origClear1.apply(v1.ctx, arguments); };
+v2.ctx.clearRect = function () { clearRectCalls++; return origClear2.apply(v2.ctx, arguments); };
+const cssProto = CSSStyleDeclaration.prototype;
+const cssDesc = Object.getOwnPropertyDescriptor(cssProto, 'cssText');
+if (appCanvas && cssDesc && cssDesc.set && cssDesc.get) {
+    Object.defineProperty(appCanvas.style, 'cssText', {
+        configurable: true,
+        get() { return cssDesc.get.call(this); },
+        set(val) { cssTextSets++; return cssDesc.set.call(this, val); },
+    });
+}
+
+const before = GPU.occStats();
+for (let i = 0; i < 5; i++) {
+    await raf();
+    v1.render('spin-1');
+    v2.render('spin-2');
+}
+await raf();
+const afterSteady = GPU.occStats();
+const steadyGcs = gcsCalls;
+const steadyClear = clearRectCalls;
+const steadyCss = cssTextSets;
+
+// Dirtying 2D overlay on v1 must trigger exactly one clearRect on its next present.
+v1._overlay2dDirty = true;
+await raf();
+v1.render('dirty-clear');
+await raf();
+const dirtyClearCount = clearRectCalls - steadyClear;
+const dirtyReset = v1._overlay2dDirty;
+
+// Real hover readout dirties 2D overlay; clearing hover must clearRect once on the next GPU frame.
+v1.setHover(null, { text: 'A GLY 1' });
+v1.render('hover-on');
+await raf();
+const hoverOnDirty = v1._overlay2dDirty;
+v1.setHover(null, null);
+v1.render('hover-off');
+await raf();
+const hoverClearCount = clearRectCalls - steadyClear - dirtyClearCount;
+const hoverOffDirty = v1._overlay2dDirty;
+
+window.getComputedStyle = origGcs;
+if (appCanvas && cssDesc) delete appCanvas.style.cssText;
+
+GPU.leaveDirectGroup(v2);
+const statsAfterLeave = GPU.occStats();
+destroyLikeUniWeave(v1, host1);
+destroyLikeUniWeave(v2, host2);
+groupHost.remove();
+await raf();
+const statsAfterDestroy = GPU.occStats();
+
+return {
+    before,
+    afterSteady,
+    steadyGcs,
+    steadyClear,
+    steadyCss,
+    dirtyClearCount,
+    dirtyReset,
+    hoverOnDirty,
+    hoverClearCount,
+    hoverOffDirty,
+    statsAfterLeave,
+    statsAfterDestroy,
+    errors: errors(),
+};
+"""]
+
+
+def check_direct_group_hot_path(res):
+    print("   directGroupHotPath:", json.dumps(res, sort_keys=True))
+    b = res["before"]
+    a = res["afterSteady"]
+    assert res["steadyGcs"] == 0, f"expected 0 getComputedStyle calls on steady DirectGroup frames: {res}"
+    assert res["steadyClear"] == 0, f"expected 0 clearRect calls on steady DirectGroup frames: {res}"
+    assert res["steadyCss"] == 0, f"expected 0 appCanvas.style.cssText writes on steady DirectGroup frames: {res}"
+    assert (a["groupPresents"] - b["groupPresents"]) == 10, res
+    assert (a["groupFrames"] - b["groupFrames"]) == 5, res
+    assert a["groupPanes"] == 2, res
+    assert res["dirtyClearCount"] == 1 and res["dirtyReset"] is False, res
+    assert res["hoverOnDirty"] is True and res["hoverClearCount"] >= 1 and res["hoverOffDirty"] is False, res
+    assert res["statsAfterLeave"]["groupPanes"] == 1, res
+    assert res["statsAfterDestroy"]["groupPanes"] == 0, res
+    assert not res["errors"], f"page errors: {res['errors']}"
+
+
 def main():
     httpd, http_port = start_server()
     cdp_port = free_port()
@@ -1801,6 +1925,9 @@ def main():
         results["prewarmAndBucket"] = run_page(
             ws, http_port, PREWARM_AND_BUCKET, what="prewarmAndBucket",
         )
+        results["directGroupHotPath"] = run_page(
+            ws, http_port, DIRECT_GROUP_HOT_PATH, what="directGroupHotPath",
+        )
     finally:
         if ws and ws.s:
             try:
@@ -1837,6 +1964,8 @@ def main():
          "8 highlighted cartoon/tube multi-viewers share GL context with zero steady-state visStateUploads and clean slot teardown"),
         ("prewarmAndBucket", check_prewarm_and_bucket,
          "prewarmGL initializes WebGL2 idempotently without DOM/appResizes churn and bucketDim steps cleanly"),
+        ("directGroupHotPath", check_direct_group_hot_path,
+         "DirectGroup skips steady-state style/clearRect churn and reports groupFrames/groupPanes telemetry"),
     ):
         try:
             check(results[name])
