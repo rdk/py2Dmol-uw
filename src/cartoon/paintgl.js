@@ -3524,6 +3524,11 @@ function bucketDim(n) {
     const req = Math.max(1, Math.round(n));
     const maxDim = maxGLBackingDim();
     if (req >= maxDim) return maxDim;
+    if (!softwareGL && req > 512) {
+        let p = 1024;
+        while (p < req && p < maxDim) p *= 2;
+        return Math.min(maxDim, p);
+    }
     const step = req > 512 ? 128 : 64;
     return Math.min(maxDim, Math.ceil(req / step) * step);
 }
@@ -12302,6 +12307,40 @@ function prewarmVO() {
     return initGL(appCv);
 }
 
+function prewarmGL(opts) {
+    if (!available()) return false;
+    const cfg = (opts && typeof opts === 'object') ? opts : {};
+    const mode = cfg.prewarm || 'cartoon';
+    const prewarmOpts = {
+        prewarm: mode,
+        wantAO: cfg.wantAO === true,
+        wantInk: cfg.wantInk !== false,
+        clean: cfg.clean === true,
+    };
+    if (typeof cfg.antialias === 'boolean') prewarmOpts.antialias = cfg.antialias;
+    const maxCap = Math.min(2048, maxGLBackingDim());
+    const rawW = (typeof cfg.minW === 'number' && Number.isFinite(cfg.minW) && cfg.minW > 0)
+        ? Math.min(maxCap, Math.round(cfg.minW)) : 0;
+    const rawH = (typeof cfg.minH === 'number' && Number.isFinite(cfg.minH) && cfg.minH > 0)
+        ? Math.min(maxCap, Math.round(cfg.minH)) : 0;
+    const targetW = rawW > 0 ? bucketDim(rawW) : 0;
+    const targetH = rawH > 0 ? bucketDim(rawH) : 0;
+    if (!appCv) {
+        appCv = createAppCanvas(0, 0, null, false);
+        if (targetW > 0 && targetH > 0) {
+            appCv.width = targetW;
+            appCv.height = targetH;
+        }
+    } else if (targetW > 0 && targetH > 0
+        && !appOwner && !directShown && !directGroupShown && !viewportOverlayShown) {
+        if (appCv.width < targetW) appCv.width = targetW;
+        if (appCv.height < targetH) appCv.height = targetH;
+    }
+    if (!gl) return initGL(appCv, prewarmOpts);
+    prewarmAppProgs(prewarmOpts);
+    return true;
+}
+
 function _appPrewarmOpts(renderer, prewarmMode) {
     const mode = prewarmMode || 'cartoon';
     const wantAO = mode === 'tube'
@@ -16189,7 +16228,7 @@ window.py2dmolCartoonGPU = {
         groupShown: directGroupShown, viewportOverlayShown }),
     setDirectGroup, joinDirectGroup, leaveDirectGroup, releaseDirectGroup,
     projectPositions, projectPending,
-    available, prewarmVO, initGL, hasGL, clearGL, setZoomExact,
+    available, prewarmVO, prewarmGL, initGL, hasGL, clearGL, setZoomExact,
     setResidueMap, setSize, setPaletteSource, setDefaultParams, setOrtho,
     setPixelRatio, setFocalLength, setPaper, recolour,
     facesOf, makeResident, drawResident, drawInk, nullCtx,
@@ -16254,7 +16293,7 @@ window.py2dmolCartoonGPU = {
         onResetGL: (fn) => { if (typeof fn === 'function') resetCallbacks.push(fn); },
     },
     __internals: {
-        PAPER, toneOf, residueOf, paintCPU, paintGPU,
+        PAPER, toneOf, residueOf, paintCPU, paintGPU, bucketDim,
         matT, matMul, dotv, apply, rotYawPitch,
         rotationMatrixX: glRotX, rotationMatrixY: glRotY,
     },

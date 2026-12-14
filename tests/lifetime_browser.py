@@ -1663,6 +1663,96 @@ def check_multi_viewer_highlight(res):
     assert not res["errors"], f"page errors: {res['errors']}"
 
 
+# Public prewarmGL() & geometric bucketDim() without DOM churn or appResizes
+PREWARM_AND_BUCKET = [r"""
+const GPU = window.py2dmolCartoonGPU;
+const bodyKidsBefore = document.body.children.length;
+const hasGlBefore = GPU ? GPU.hasGL() : false;
+const bucketBefore = GPU && GPU.__internals && GPU.__internals.bucketDim
+    ? [GPU.__internals.bucketDim(256), GPU.__internals.bucketDim(512), GPU.__internals.bucketDim(600), GPU.__internals.bucketDim(1200)]
+    : null;
+
+const prewarmOk1 = GPU && GPU.prewarmGL ? GPU.prewarmGL({ minW: 1200, minH: 700, prewarm: 'cartoon', wantAO: false, wantInk: true }) : false;
+const hasGlAfter1 = GPU ? GPU.hasGL() : false;
+const statsAfter1 = GPU ? GPU.occStats() : null;
+const bodyKidsAfter1 = document.body.children.length;
+const prewarmOk2 = GPU && GPU.prewarmGL ? GPU.prewarmGL({ minW: 800, minH: 600, prewarm: 'cartoon', wantAO: false, wantInk: true }) : false;
+const statsAfter2 = GPU ? GPU.occStats() : null;
+
+const groupHost = document.createElement('div');
+groupHost.style.cssText = 'position:fixed;left:20px;top:20px;width:900px;height:600px;pointer-events:none;';
+document.body.appendChild(groupHost);
+const cardHost = document.createElement('div');
+cardHost.style.cssText = 'position:fixed;left:24px;top:24px;width:256px;height:240px;';
+document.body.appendChild(cardHost);
+
+const v = py2Dmol.show(cardHost, __makeCIF(32, 'pw'), Object.assign({}, UW, {
+    width: 256,
+    height: 240,
+    rendering: { gpuDirectGroup: groupHost },
+}));
+GPU.joinDirectGroup(groupHost, v);
+v.render('after-prewarm');
+await raf(); await raf();
+
+const statsAfterRender = GPU ? GPU.occStats() : null;
+const isSwAfterRender = GPU ? GPU.isConstrained() : null;
+const bucketAfterRender = GPU && GPU.__internals && GPU.__internals.bucketDim
+    ? [GPU.__internals.bucketDim(256), GPU.__internals.bucketDim(600), GPU.__internals.bucketDim(1200)]
+    : null;
+const glErr = v.gl ? v.gl.getError() : 0;
+
+cardHost.style.width = '480px';
+cardHost.style.height = '420px';
+v.render('after-resize');
+await raf(); await raf();
+const statsAfterResize = GPU ? GPU.occStats() : null;
+
+destroyLikeUniWeave(v, cardHost);
+groupHost.remove();
+await raf();
+
+return {
+    hasGlBefore,
+    bucketBefore,
+    prewarmOk1,
+    hasGlAfter1,
+    bodyKidsSame: bodyKidsBefore === bodyKidsAfter1,
+    statsAfter1,
+    prewarmOk2,
+    statsAfter2,
+    statsAfterRender,
+    statsAfterResize,
+    isSwAfterRender,
+    bucketAfterRender,
+    glErr,
+    errors: errors(),
+};
+"""]
+
+
+def check_prewarm_and_bucket(res):
+    print("   prewarmAndBucket:", json.dumps(res, sort_keys=True))
+    assert res["hasGlBefore"] is False, res
+    assert res["bucketBefore"] == [256, 512, 1024, 2048], res
+    assert res["prewarmOk1"] is True and res["hasGlAfter1"] is True, res
+    assert res["bodyKidsSame"] is True, f"prewarmGL attached DOM nodes unexpectedly: {res}"
+    assert res["statsAfter1"]["appResizes"] == 0, res
+    assert res["statsAfter1"]["appW"] == 2048 and res["statsAfter1"]["appH"] == 1024, res
+    assert res["prewarmOk2"] is True and res["statsAfter2"]["appResizes"] == 0, res
+    expected_after_render = 1 if res["isSwAfterRender"] else 0
+    assert res["statsAfterRender"]["appResizes"] == expected_after_render, res
+    assert res["statsAfterResize"]["appResizes"] == expected_after_render, res
+    assert res["statsAfterResize"]["plainBlits"] == 0, res
+    assert res["statsAfterResize"]["groupPresents"] > res["statsAfterRender"]["groupPresents"], res
+    if res["isSwAfterRender"]:
+        assert res["bucketAfterRender"] == [256, 640, 1280], res
+    else:
+        assert res["bucketAfterRender"] == [256, 1024, 2048], res
+    assert res["glErr"] in (0, None), res
+    assert not res["errors"], f"page errors: {res['errors']}"
+
+
 def main():
     httpd, http_port = start_server()
     cdp_port = free_port()
@@ -1708,6 +1798,9 @@ def main():
         results["multiViewerHighlight"] = run_page(
             ws, http_port, MULTI_VIEWER_HIGHLIGHT, what="multiViewerHighlight",
         )
+        results["prewarmAndBucket"] = run_page(
+            ws, http_port, PREWARM_AND_BUCKET, what="prewarmAndBucket",
+        )
     finally:
         if ws and ws.s:
             try:
@@ -1742,6 +1835,8 @@ def main():
          "public object APIs, zero-copy reads, and removeObject/clearAllObjects WebGL2 surface/opacity cleanup"),
         ("multiViewerHighlight", check_multi_viewer_highlight,
          "8 highlighted cartoon/tube multi-viewers share GL context with zero steady-state visStateUploads and clean slot teardown"),
+        ("prewarmAndBucket", check_prewarm_and_bucket,
+         "prewarmGL initializes WebGL2 idempotently without DOM/appResizes churn and bucketDim steps cleanly"),
     ):
         try:
             check(results[name])

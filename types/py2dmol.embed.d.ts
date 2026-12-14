@@ -244,9 +244,28 @@ export interface Py2DmolGlobal {
   ): Py2DmolSyncCleanup;
 }
 
+export interface Py2DmolPrewarmGLOptions {
+  minW?: number;
+  minH?: number;
+  prewarm?: 'cartoon' | 'tube' | 'standalone';
+  wantAO?: boolean;
+  wantInk?: boolean;
+  clean?: boolean;
+  antialias?: boolean;
+}
+
+export interface Py2DmolCartoonGPU {
+  available?: () => boolean;
+  hasGL?: () => boolean;
+  prewarmGL?: (opts?: Py2DmolPrewarmGLOptions) => boolean;
+  isConstrained?: () => boolean;
+  occStats?: () => Record<string, unknown>;
+}
+
 declare global {
   interface Window {
     py2Dmol?: Py2DmolGlobal;
     py2DmolUW?: Py2DmolGlobal;
+    py2dmolCartoonGPU?: Py2DmolCartoonGPU;
   }
 }

@@ -4,6 +4,7 @@ import type {
   Py2DmolFrame,
   Py2DmolGlobal,
   Py2DmolMountGridItem,
+  Py2DmolPrewarmGLOptions,
   Py2DmolShowOptions,
   Py2DmolSyncCleanup,
   Py2DmolViewer,
@@ -112,6 +113,15 @@ export async function verifyHostInterface(py2dmol: Py2DmolGlobal): Promise<void>
 }
 
 export function checkGlobalWindowTyping(): Py2DmolGlobal | undefined {
+  const prewarmOpts: Py2DmolPrewarmGLOptions = {
+    minW: 1024,
+    minH: 1024,
+    prewarm: 'cartoon',
+    wantAO: false,
+    wantInk: true,
+  };
+  const prewarmed: boolean | undefined = window.py2dmolCartoonGPU?.prewarmGL?.(prewarmOpts);
+  void prewarmed;
   return window.py2Dmol ?? window.py2DmolUW;
 }
 

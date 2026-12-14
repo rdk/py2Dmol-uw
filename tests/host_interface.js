@@ -53,7 +53,7 @@ for (const sym of [
     'removeObject', 'clearAllObjects', 'getObjectFrameCount', 'getObjectFrame',
     'getObjectExtent', 'getObjectCenter', 'getViewCenter', 'getObjectStyle',
     'setStyleForObject', 'clearObjectRotation', 'clearObjectColors',
-    'clearContacts', 'setObjectOpacity',
+    'clearContacts', 'setObjectOpacity', 'prewarmGL', 'Py2DmolPrewarmGLOptions',
     'signal?: AbortSignal', '[number | null, number | null, number]',
 ]) {
     assert(dtsText.includes(sym), `${pkg.types} missing required declaration: ${sym}`);
@@ -351,4 +351,11 @@ assert.deepStrictEqual(Array.from(viewer.getObjectNames()), []);
 assert.strictEqual(viewer.getActiveObjectName(), null);
 
 viewer.dispose();
+assert.strictEqual(typeof sb.window.py2dmolCartoonGPU.prewarmGL, 'function', 'py2dmolCartoonGPU must expose prewarmGL');
+assert.strictEqual(typeof sb.window.py2dmolCartoonGPU.__internals.bucketDim, 'function', 'bucketDim helper must be exposed on __internals');
+assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(256), 256);
+assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(512), 512);
+assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(600), 1024);
+assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(1200), 2048);
+assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(2200), 4096);
 console.log('host_interface: ok');

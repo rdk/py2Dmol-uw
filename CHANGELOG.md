@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.1.2 (2026-12-14)
+
+Eliminates cold first-render GL context/program stall via public `prewarmGL` and reduces offscreen backing reallocations with power-of-two hardware bucketing.
+
+### New
+
+- **Public `prewarmGL(opts?)` on `window.py2dmolCartoonGPU` in `src/cartoon/paintgl.js`.** Initializes the shared WebGL2 context on a detached offscreen canvas sized via `bucketDim` (clamped at 2048px) and starts `KHR_parallel_shader_compile` program compilation before any viewer mounts, returning `true` idempotently without attaching to the DOM or incrementing `appResizes`. Declared in `types/py2dmol.embed.d.ts` (`Py2DmolPrewarmGLOptions`, `Py2DmolCartoonGPU`).
+
+### Improved
+
+- **Power-of-two `bucketDim(n)` above 512px for hardware WebGL2.** Non-software WebGL2 backing canvases above `512px` now grow in `1024 -> 2048 -> 4096` power-of-two tiers instead of `128px` linear steps, while `<= 512px` thumbnails (`64px` steps) and `softwareGL` (`128px` steps) remain unchanged.
+
 ## 3.1.1 (2026-12-14)
 
 Eliminates GPU RG8 visibility/highlight texture upload churn when multiple viewers share one WebGL2 context.
