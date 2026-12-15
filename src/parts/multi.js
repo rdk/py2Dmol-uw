@@ -277,7 +277,8 @@
                 const p = n ? co[i] : null;
                 if (p) s += (((p.x + p.y * 3 + p.z * 7) * 1000) | 0) + ',';
             }
-            return this._arrayKey() + '|' + n + ':' + s;
+            const cv = this._coordsVersion || 0;
+            return this._arrayKey() + '|' + n + ':' + s + (cv ? '|cv' + cv : '');
         },
 
         /**

@@ -1877,6 +1877,109 @@ def check_direct_group_hot_path(res):
     assert not res["errors"], f"page errors: {res['errors']}"
 
 
+UPDATE_FRAME_IN_PLACE = [r"""
+const host = document.createElement('div');
+host.style.cssText = 'position:fixed;left:24px;top:24px;width:280px;height:280px;';
+document.body.appendChild(host);
+
+const cif = __makeCIF(36, 'ip');
+const v = py2Dmol.show(host, cif, Object.assign({}, UW, { width: 280, height: 280, style: 'richardson' }));
+v.render('initial');
+await raf(); await raf();
+
+const rot = [[0, -1, 0], [1, 0, 0], [0, 0, 1]];
+v.viewerState.zoom = 1.65;
+v.viewerState.rotation = rot.map((r) => r.slice());
+v.viewerState.center = { x: 1, y: 2, z: 3 };
+v.viewerState.extent = 45;
+v.viewerState.extentAspect = { x: 0.9, y: 0.8 };
+
+const makeCoords = (n, offsetY) => {
+    const out = [];
+    for (let i = 0; i < n; i++) {
+        out.push([i * 3.8, Math.sin(i * 0.4) * 1.4 + offsetY, Math.cos(i * 0.4) * 1.4]);
+    }
+    return out;
+};
+
+// 1. In-place morph slot swap (different residue count, zero object switching, camera preserved)
+v.updateFrameInPlace({
+    coords: makeCoords(42, 0),
+    chains: Array(42).fill('A'),
+    residue_numbers: Array.from({ length: 42 }, (_, i) => i + 1),
+    position_names: Array(42).fill('ALA'),
+    position_types: Array(42).fill('P'),
+    plddts: Array(42).fill(92),
+}, { preserveCamera: true, skipRender: false, sidechains: null, sse: null });
+await raf();
+
+window.__faceBuilds = 0;
+window.__stationFastPath = 0;
+// 2. Fast keepTopology steps route via WebGL2 station updates without mesh rebuilds
+for (let s = 1; s <= 6; s++) {
+    v.updateFrameInPlace(
+        { coords: makeCoords(42, s * 0.08), plddts: Array(42).fill(92) },
+        { keepTopology: true, preserveCamera: true, skipRender: false }
+    );
+    await raf();
+}
+const midFast = window.__stationFastPath || 0;
+const midBuilds = window.__faceBuilds || 0;
+
+// 3. Settled in-place swap back to target length preserves manual zoom/rotation/extent
+v.updateFrameInPlace({
+    coords: makeCoords(36, 0.5),
+    chains: Array(36).fill('A'),
+    residue_numbers: Array.from({ length: 36 }, (_, i) => i + 1),
+    position_names: Array(36).fill('GLY'),
+    position_types: Array(36).fill('P'),
+    plddts: Array(36).fill(94),
+}, { preserveCamera: true, skipRender: false, sidechains: null, sse: null });
+await raf();
+
+const vs = v.viewerState;
+const G = window.py2dmolCartoonGPU;
+const gl = G && G._layersBridge && G._layersBridge.getGL ? G._layersBridge.getGL() : null;
+const glError = gl ? gl.getError() : null;
+const out = {
+    objectNames: Array.from(v.getObjectNames()),
+    shownObjects: v.shownObjects,
+    zoom: vs.zoom,
+    rotation: vs.rotation,
+    center: vs.center,
+    extent: vs.extent,
+    extentAspect: vs.extentAspect,
+    coordsLen: v.coords ? v.coords.length : 0,
+    midFast,
+    midBuilds,
+    gpuDrewLastFrame: !!v.gpuDrewLastFrame,
+    glError,
+    errors: errors(),
+};
+destroyLikeUniWeave(v, host);
+host.remove();
+await raf();
+return out;
+"""]
+
+
+def check_update_frame_in_place(res):
+    print("   updateFrameInPlace:", json.dumps(res, sort_keys=True))
+    assert res["objectNames"] == ["structure"], res
+    assert res["shownObjects"] is None, res
+    assert abs(res["zoom"] - 1.65) < 1e-6, res
+    assert res["rotation"] == [[0, -1, 0], [1, 0, 0], [0, 0, 1]], res
+    assert res["center"] == {"x": 1, "y": 2, "z": 3}, res
+    assert res["extent"] == 45, res
+    assert res["extentAspect"] == {"x": 0.9, "y": 0.8}, res
+    assert res["coordsLen"] == 36, res
+    assert res["midFast"] >= 5, f"expected WebGL2 station fast path during keepTopology steps: {res}"
+    assert res["midBuilds"] == 0, f"expected zero mesh rebuilds during keepTopology steps: {res}"
+    assert res["gpuDrewLastFrame"] is True, res
+    assert res["glError"] in (0, None), res
+    assert not res["errors"], f"page errors: {res['errors']}"
+
+
 def main():
     httpd, http_port = start_server()
     cdp_port = free_port()
@@ -1928,6 +2031,9 @@ def main():
         results["directGroupHotPath"] = run_page(
             ws, http_port, DIRECT_GROUP_HOT_PATH, what="directGroupHotPath",
         )
+        results["updateFrameInPlace"] = run_page(
+            ws, http_port, UPDATE_FRAME_IN_PLACE, what="updateFrameInPlace",
+        )
     finally:
         if ws and ws.s:
             try:
@@ -1966,6 +2072,8 @@ def main():
          "prewarmGL initializes WebGL2 idempotently without DOM/appResizes churn and bucketDim steps cleanly"),
         ("directGroupHotPath", check_direct_group_hot_path,
          "DirectGroup skips steady-state style/clearRect churn and reports groupFrames/groupPanes telemetry"),
+        ("updateFrameInPlace", check_update_frame_in_place,
+         "updateFrameInPlace mutates coords via WebGL2 station fast path with zero rebuilds and camera locked"),
     ):
         try:
             check(results[name])

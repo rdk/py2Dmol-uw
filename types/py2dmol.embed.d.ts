@@ -162,6 +162,16 @@ export interface Py2DmolClearContactsOptions {
   keepObjects?: boolean;
 }
 
+export interface Py2DmolUpdateFrameInPlaceOptions {
+  objectName?: string;
+  frameIndex?: number;
+  keepTopology?: boolean;
+  preserveCamera?: boolean;
+  skipRender?: boolean;
+  sidechains?: Set<number> | number[] | null;
+  sse?: Record<number, 'H' | 'E' | 'C'> | null;
+}
+
 export interface Py2DmolViewerState {
   rotation: number[][];
   center: { x: number; y: number; z: number } | null;
@@ -209,6 +219,7 @@ export interface Py2DmolViewer {
   addObject(name: string): void;
   addFrame(frame: Py2DmolFrame, objectName?: string): void;
   replaceFrame(frame: Py2DmolFrame, objectName?: string): this;
+  updateFrameInPlace(frame: Py2DmolFrame, opts?: Py2DmolUpdateFrameInPlaceOptions): this;
   setFrame(frameIndex: number, skipRender?: boolean): void;
   showObjects(names?: string[]): this;
   setShownObjects(names: string[] | null, skipRender?: boolean): boolean;

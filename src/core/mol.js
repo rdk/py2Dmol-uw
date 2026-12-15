@@ -5137,6 +5137,234 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             return this;
         }
 
+        /**
+         * Update an object's frame data in place in memory without creating,
+         * deleting, or switching objects and without resetting camera state.
+         *
+         * When `opts.keepTopology` is true and the coordinate length matches with
+         * no active side-chain, overlay, or merge state changes, mutates
+         * coordinates (and optional `opts.sse`) in place so the WebGL2 station
+         * fast path updates in memory without rebuilding meshes or reallocating
+         * frame arrays. Otherwise replaces `object.frames[frameIndex]` and
+         * reloads drawn arrays in place while keeping `viewerState` untouched
+         * unless `opts.preserveCamera === false`.
+         *
+         * @param {Object} frame Frame payload in addFrame/replaceFrame shape.
+         * @param {Object} [opts]
+         * @returns {this}
+         */
+        updateFrameInPlace(frame, opts = {}) {
+            const name = (opts && opts.objectName) || this.currentObjectName
+                || Object.keys(this.objectsData)[0];
+            const object = name && this.objectsData[name];
+            if (!object) {
+                throw new Error(`updateFrameInPlace: no object ${JSON.stringify(name)}`);
+            }
+            const fi = (opts && opts.frameIndex !== undefined)
+                ? parseInt(opts.frameIndex, 10)
+                : (this.currentFrame >= 0 ? this.currentFrame : 0);
+            if (!frame || typeof frame !== 'object') {
+                throw new Error('updateFrameInPlace: invalid frame');
+            }
+
+            const skipRender = !!(opts && opts.skipRender);
+            const preserveCamera = !opts || opts.preserveCamera !== false;
+            const keepTopology = !!(opts && opts.keepTopology);
+            const hasSidechainsOpt = !!(opts && opts.sidechains !== undefined);
+            const hasSseOpt = !!(opts && opts.sse !== undefined);
+
+            if (!object.frames) object.frames = [];
+            if (fi < 0 || fi > object.frames.length) {
+                throw new Error(`updateFrameInPlace: frame index ${fi} out of range`);
+            }
+
+            const srcFlat = frame.coordsFlat && frame.coordsFlat.length > 0 ? frame.coordsFlat : null;
+            const srcArr = !srcFlat && frame.coords && frame.coords.length > 0 ? frame.coords : null;
+            const newLen = srcFlat ? ((srcFlat.length / 3) | 0) : (srcArr ? srcArr.length : 0);
+
+            const canFastTopologyPath = keepTopology
+                && newLen > 0
+                && !hasSidechainsOpt
+                && !(object.sidechains && object.sidechains.size > 0)
+                && (!this.sidechainMap || this.sidechainMap.size === 0)
+                && !(this.overlayState && this.overlayState.enabled)
+                && !(this.multiState && this.multiState.enabled)
+                && !(typeof this._mergeWanted === 'function' && this._mergeWanted())
+                && name === this.currentObjectName
+                && this.currentFrame === fi
+                && object.frames[fi]
+                && this.coords && this.coords.length === newLen
+                && frame.bonds === undefined
+                && frame.chains === undefined
+                && frame.position_types === undefined
+                && frame.position_names === undefined
+                && frame.residue_numbers === undefined
+                && frame.position_elements === undefined;
+
+            if (canFastTopologyPath) {
+                const target = object.frames[fi];
+                if (this._frameSums && target.coords) {
+                    this._frameSums.delete(target.coords);
+                }
+                if (srcFlat) {
+                    if (!target.coordsFlat || target.coordsFlat.length !== srcFlat.length) {
+                        target.coordsFlat = new Float32Array(srcFlat.length);
+                    }
+                    target.coordsFlat.set(srcFlat);
+                    if (target.coords && target.coords.length === newLen) {
+                        for (let i = 0; i < newLen; i++) {
+                            const o3 = i * 3;
+                            const dst = target.coords[i];
+                            if (dst) {
+                                dst[0] = srcFlat[o3];
+                                dst[1] = srcFlat[o3 + 1];
+                                dst[2] = srcFlat[o3 + 2];
+                            }
+                            const v = this.coords[i];
+                            v.x = srcFlat[o3];
+                            v.y = srcFlat[o3 + 1];
+                            v.z = srcFlat[o3 + 2];
+                        }
+                    } else {
+                        for (let i = 0; i < newLen; i++) {
+                            const o3 = i * 3;
+                            const v = this.coords[i];
+                            v.x = srcFlat[o3];
+                            v.y = srcFlat[o3 + 1];
+                            v.z = srcFlat[o3 + 2];
+                        }
+                    }
+                } else if (srcArr) {
+                    target.coordsFlat = null;
+                    if (!target.coords || target.coords.length !== newLen) {
+                        target.coords = new Array(newLen);
+                    }
+                    for (let i = 0; i < newLen; i++) {
+                        const c = srcArr[i];
+                        const x = c[0], y = c[1], z = c[2];
+                        if (target.coords[i]) {
+                            target.coords[i][0] = x;
+                            target.coords[i][1] = y;
+                            target.coords[i][2] = z;
+                        } else {
+                            target.coords[i] = [x, y, z];
+                        }
+                        const v = this.coords[i];
+                        v.x = x;
+                        v.y = y;
+                        v.z = z;
+                    }
+                }
+
+                if (frame.plddts && frame.plddts.length === newLen) {
+                    if (!target.plddts || target.plddts.length !== newLen) {
+                        target.plddts = frame.plddts.slice();
+                    } else {
+                        for (let i = 0; i < newLen; i++) target.plddts[i] = frame.plddts[i];
+                    }
+                    if (this.plddts && this.plddts.length === newLen) {
+                        for (let i = 0; i < newLen; i++) this.plddts[i] = frame.plddts[i];
+                    }
+                    this.plddtColorsNeedUpdate = true;
+                    object._lastPlddtFrame = fi;
+                }
+
+                if (hasSseOpt) {
+                    object.sse = opts.sse ? { ...opts.sse } : null;
+                }
+                object._stationEligible = true;
+                this._coordsVersion = (this._coordsVersion || 0) + 1;
+                this._gpuFastSnap = null;
+                if (typeof this._invalidateScreenProjection === 'function') {
+                    this._invalidateScreenProjection();
+                }
+                this._invalidateShadowCache();
+                this.lastShadowRotationMatrix = null;
+                if (!skipRender) {
+                    this.render('updateFrameInPlace-fast');
+                }
+                return this;
+            }
+
+            const data = Object.assign({}, frame);
+            if (data.coordsFlat && data.coordsFlat.length > 0 && !data.coords) {
+                const cf = data.coordsFlat;
+                const cLen = (cf.length / 3) | 0;
+                const expanded = new Array(cLen);
+                for (let ci = 0; ci < cLen; ci++) {
+                    const o3 = ci * 3;
+                    expanded[ci] = [cf[o3], cf[o3 + 1], cf[o3 + 2]];
+                }
+                data.coords = expanded;
+            }
+            if (this._frameSums && data.coords) {
+                this._frameSums.delete(data.coords);
+            }
+            object.frames[fi] = data;
+
+            if (hasSidechainsOpt) {
+                object.sidechains = opts.sidechains instanceof Set
+                    ? new Set(opts.sidechains)
+                    : (Array.isArray(opts.sidechains) ? new Set(opts.sidechains) : null);
+            }
+            if (hasSseOpt) {
+                object.sse = opts.sse ? { ...opts.sse } : null;
+            }
+            if (data.contacts !== undefined) object.contacts = data.contacts ?? null;
+            if (data.bonds !== undefined) object.bonds = data.bonds ?? null;
+            if (data.disulfideResidues !== undefined) {
+                object.disulfideResidues = data.disulfideResidues ?? null;
+            }
+            if (this._hasPlddtData(data)) object._lastPlddtFrame = fi;
+            else if (fi === 0) object._lastPlddtFrame = -1;
+            if (window.Heatmap && window.Heatmap.isValid(data.pae)) object._lastPaeFrame = fi;
+            else if (fi === 0) object._lastPaeFrame = -1;
+
+            object._statsAcc = null;
+            object._stationEligible = true;
+            this._coordsVersion = (this._coordsVersion || 0) + 1;
+            this._gpuFastSnap = null;
+            this._recomputeObjectStats(object, !preserveCamera);
+
+            this.cachedPlddts = null;
+            this.cachedChains = null;
+            this.cachedPositionTypes = null;
+            this.cachedPositionNames = null;
+            this.cachedResidueNumbers = null;
+            this.cachedPositionAtoms = null;
+            this.cachedPositionElements = null;
+            this._segmentColourKeyValue = null;
+            this._invalidateSegmentCache();
+            this._invalidateShadowCache();
+            this.lastShadowRotationMatrix = null;
+
+            if (this.overlayState && this.overlayState.enabled) {
+                const merged = this._mergeFrameRange(object, 0, object.frames.length - 1);
+                if (merged) {
+                    this.overlayState.frameIdMap = merged.frameIdMap;
+                    this.overlayState.autoColor = merged.autoColor;
+                    this._loadDataIntoRenderer(merged, true);
+                    this._composeAndApplyMask(true);
+                }
+            } else if ((this.multiState && this.multiState.enabled)
+                || (typeof this._mergeWanted === 'function' && this._mergeWanted())) {
+                this._applyShownObjects(true);
+            } else if (name === this.currentObjectName) {
+                this.currentFrame = fi;
+                this.viewerState.currentFrame = fi;
+                const resolvedData = this._resolvedFrame(object, fi);
+                if (resolvedData) {
+                    this._loadDataIntoRenderer(resolvedData, true);
+                    this._noteArrayLoaded();
+                }
+            }
+
+            if (!skipRender) {
+                this.render('updateFrameInPlace');
+            }
+            return this;
+        }
+
 
         // Extract current selection to a new object
         /**

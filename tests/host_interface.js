@@ -52,7 +52,7 @@ for (const sym of [
     'hasObject', 'getObjectNames', 'getActiveObjectName', 'setActiveObject',
     'removeObject', 'clearAllObjects', 'getObjectFrameCount', 'getObjectFrame',
     'getObjectExtent', 'getObjectCenter', 'getViewCenter', 'getObjectStyle',
-    'setStyleForObject', 'clearObjectRotation', 'clearObjectColors',
+    'setStyleForObject', 'clearObjectRotation', 'clearObjectColors', 'updateFrameInPlace',
     'clearContacts', 'setObjectOpacity', 'prewarmGL', 'Py2DmolPrewarmGLOptions',
     'signal?: AbortSignal', '[number | null, number | null, number]',
 ]) {
@@ -315,6 +315,49 @@ assert.strictEqual(viewer.clearObjectColors('structure'), true);
 assert.strictEqual(viewer.clearObjectColors('structure'), false);
 assert.strictEqual(viewer.colorsNeedUpdate, true);
 assert.strictEqual(viewer.plddtColorsNeedUpdate, true);
+
+// In-place frame update keeps single object, preserves camera & updates coordinates cleanly
+viewer.viewerState.zoom = 1.75;
+viewer.viewerState.rotation = [[0, -1, 0], [1, 0, 0], [0, 0, 1]];
+viewer.viewerState.center = { x: 4, y: 5, z: 6 };
+viewer.viewerState.extent = 42;
+viewer.viewerState.extentAspect = { x: 0.9, y: 0.8 };
+const prevVer = viewer._coordsVersion || 0;
+viewer.updateFrameInPlace(
+    { coords: [[1, 2, 3], [4.8, 2, 3], [8.6, 3, 3]], plddts: [80, 82, 84] },
+    { keepTopology: true, preserveCamera: true, skipRender: true, sse: { 0: 'H', 1: 'H', 2: 'C' } }
+);
+assert.deepStrictEqual(Array.from(viewer.getObjectNames()), ['structure']);
+assert.strictEqual(viewer.getObjectFrameCount('structure'), 1);
+assert.strictEqual(viewer.shownObjects, null);
+assert.strictEqual(viewer.viewerState.zoom, 1.75);
+assert.deepStrictEqual(viewer.viewerState.rotation, [[0, -1, 0], [1, 0, 0], [0, 0, 1]]);
+assert.deepStrictEqual(viewer.viewerState.center, { x: 4, y: 5, z: 6 });
+assert.strictEqual(viewer.viewerState.extent, 42);
+assert.deepStrictEqual(viewer.viewerState.extentAspect, { x: 0.9, y: 0.8 });
+assert.strictEqual(viewer.coords[0].x, 1);
+assert.strictEqual(viewer.coords[1].y, 2);
+assert.strictEqual(viewer.objectsData.structure.sse[0], 'H');
+assert((viewer._coordsVersion || 0) > prevVer, 'updateFrameInPlace fast path must bump _coordsVersion');
+
+// Full in-place length swap preserves camera state and single structure object
+viewer.updateFrameInPlace(
+    {
+        coords: [[10, 0, 0], [13.8, 0, 0], [17.6, 0, 0], [21.4, 0, 0]],
+        chains: ['A', 'A', 'A', 'A'],
+        residue_numbers: [1, 2, 3, 4],
+        position_names: ['ALA', 'GLY', 'TYR', 'LEU'],
+        position_types: ['P', 'P', 'P', 'P'],
+        plddts: [91, 92, 93, 94],
+    },
+    { preserveCamera: true, skipRender: true, sse: null, sidechains: null }
+);
+assert.deepStrictEqual(Array.from(viewer.getObjectNames()), ['structure']);
+assert.strictEqual(viewer.coords.length, 4);
+assert.strictEqual(viewer.viewerState.zoom, 1.75);
+assert.deepStrictEqual(viewer.viewerState.center, { x: 4, y: 5, z: 6 });
+assert.strictEqual(viewer.objectsData.structure.sse, null);
+assert.strictEqual(viewer.objectsData.structure.sidechains, null);
 
 // Second object, active switching, opacity cache & removal cleanup
 const frameB = {

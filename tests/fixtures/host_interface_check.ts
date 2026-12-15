@@ -98,12 +98,25 @@ export async function verifyHostInterface(py2dmol: Py2DmolGlobal): Promise<void>
   const switched: boolean = syncViewer.setActiveObject('structure', { frame: 0, skipRender: true });
   const rotCleared: boolean = syncViewer.clearObjectRotation(active);
   const colCleared: boolean = syncViewer.clearObjectColors(active);
+  const updatedInPlace: Py2DmolViewer = syncViewer.updateFrameInPlace(
+    {
+      coords: [[0, 0, 0], [3.8, 0, 0], [7.6, 1, 0]],
+      plddts: [90, 91, 92],
+    },
+    {
+      keepTopology: true,
+      preserveCamera: true,
+      skipRender: true,
+      sidechains: null,
+      sse: { 0: 'H', 1: 'H', 2: 'C' },
+    }
+  );
   const contactsCleared: boolean = syncViewer.clearContacts(null, { skipRender: true });
   const opacitySet: boolean = syncViewer.setObjectOpacity({ '0': 0.5 }, 'structure');
   const removed: boolean = syncViewer.removeObject('partner', { skipRender: true });
   void [
     hasStruct, names, active, frameCount, frame0, extent, center, viewCenter,
-    objStyle, styled, switched, rotCleared, colCleared, contactsCleared, opacitySet, removed,
+    objStyle, styled, switched, rotCleared, colCleared, updatedInPlace, contactsCleared, opacitySet, removed,
   ];
   syncViewer.clearAllObjects();
 

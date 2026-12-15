@@ -11224,7 +11224,7 @@ function sharedGeometryKey(r, topological) {
             : r._coordsKey ? r._coordsKey()
             : (r.currentFrame + '|' + ((r.multiState && r.multiState.enabled
                 && r.multiState.sourceNames) ? r.multiState.sourceNames.join(',') : '')
-               + '|' + coordsProbe(r.coords)),
+               + '|' + coordsProbe(r.coords, r._coordsVersion || 0)),
         r.segmentIndices && r.segmentIndices.length,
         // THE MASK BY WHAT IS IN IT. It is rebuilt from the objects' own
         // records whenever the drawn set changes, so an identical picture
@@ -11292,7 +11292,7 @@ function sharedGeometryKey(r, topological) {
 
 // THREE SAMPLES OF A COORDINATE ARRAY. Enough to notice that the geometry
 // moved - an alignment moves everything - and cheap enough to ask every frame.
-function coordsProbe(co) {
+function coordsProbe(co, ver = 0) {
     if (!co || !co.length) return '0';
     const n = co.length;
     let s = '';
@@ -11300,7 +11300,7 @@ function coordsProbe(co) {
         const p = co[i];
         if (p) s += (((p.x + p.y * 3 + p.z * 7) * 1000) | 0) + ',';
     }
-    return n + ':' + s;
+    return n + ':' + s + (ver ? '|v' + ver : '');
 }
 
 // WHAT FORCES A REBUILD. Deliberately generous: a signature that misses
@@ -12447,7 +12447,7 @@ function fastMatchGpuSnap(r, w, h, colors) {
     if (s.frObj !== fr || (fr && fr.color)) return null;
     const co = r.coords;
     const coLen = co ? co.length : 0;
-    if (s.coords !== co || s.coordsLen !== coLen) return null;
+    if (s.coords !== co || s.coordsLen !== coLen || s.coordsVer !== (r._coordsVersion || 0)) return null;
     if (coLen > 0) {
         const p0 = co[0];
         const pm = co[coLen >> 1];
@@ -12519,7 +12519,7 @@ function recordGpuSnap(r, w, h, colors, sigBody, sig, palSig, colourKey, modelCe
         w, h,
         objName: r.currentObjectName, o,
         frame: r.currentFrame, frObj: fr,
-        coords: co, coordsLen: coLen,
+        coords: co, coordsLen: coLen, coordsVer: r._coordsVersion || 0,
         p0, pm, pe,
         p0x: p0 ? p0.x : 0, p0y: p0 ? p0.y : 0, p0z: p0 ? p0.z : 0,
         pmx: pm ? pm.x : 0, pmy: pm ? pm.y : 0, pmz: pm ? pm.z : 0,
@@ -12701,7 +12701,7 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
         if (!stationDraw && renderer._autoStationTable !== false
             && stationGaveUpFor !== renderer.currentObjectName) {
             const ob = (renderer.objectsData || {})[renderer.currentObjectName];
-            if (ob && ob.frames && ob.frames.length > 1) {
+            if (ob && ((ob.frames && ob.frames.length > 1) || ob._stationEligible)) {
                 setStationDraw(true);
                 stationAuto = true;
                 stationTries = 0;
@@ -14357,7 +14357,7 @@ function fastMatchTubeSnap(r, S) {
     if (o && (o.color || o.sse || o.pairs || (o.contacts && o.contacts.length > 0))) return null;
     const co = r.coords;
     const coLen = co ? co.length : 0;
-    if (s.coords !== co || s.coordsLen !== coLen) return null;
+    if (s.coords !== co || s.coordsLen !== coLen || s.coordsVer !== (r._coordsVersion || 0)) return null;
     if (coLen > 0) {
         const p0 = co[0], pm = co[coLen >> 1], pe = co[coLen - 1];
         if (s.p0 !== p0 || s.pm !== pm || s.pe !== pe) return null;
@@ -14398,7 +14398,7 @@ function recordTubeSnap(r, S, key, ck) {
     else { rm.nBase = coLen; rm.sidechainMap = r.sidechainMap || null; }
     r._tubeFastSnap = {
         objName: r.currentObjectName, o, frame: r.currentFrame,
-        coords: co, coordsLen: coLen, p0, pm, pe,
+        coords: co, coordsLen: coLen, coordsVer: r._coordsVersion || 0, p0, pm, pe,
         p0x: p0 ? p0.x : 0, p0y: p0 ? p0.y : 0, p0z: p0 ? p0.z : 0,
         pmx: pm ? pm.x : 0, pmy: pm ? pm.y : 0, pmz: pm ? pm.z : 0,
         pex: pe ? pe.x : 0, pey: pe ? pe.y : 0, pez: pe ? pe.z : 0,

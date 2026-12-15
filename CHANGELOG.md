@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.1.4 (2026-12-15)
+
+Adds in-place frame mutation support (`updateFrameInPlace`) for single-object coordinate interpolation and camera-locked structure replacement without object switching or camera resets.
+
+### New
+
+- **`Pseudo3DRenderer.updateFrameInPlace(frame, opts?)` (`src/core/mol.js`, `src/parts/multi.js`, `src/cartoon/paintgl.js`, `types/py2dmol.embed.d.ts`).** Replaces or mutates the active object's frame in place in memory without creating, deleting, or switching objects or entering `_switchQuiet`. With `opts.keepTopology = true` on a matching-length frame, coordinates (and optional `opts.sse`) mutate in place, mark `object._stationEligible = true`, bump `_coordsVersion` (checked by `_coordsKey`, `coordsProbe`, `fastMatchGpuSnap`, and `recordTubeSnap`), and route directly through the WebGL2 `updateStations` path without mesh rebuilds. With `opts.preserveCamera !== false` (default), `viewerState` (`rotation`, `zoom`, `center`, `extent`, `extentAspect`, `ortho`, `focalLength`) stays completely locked.
+
 ## 3.1.3 (2026-12-14)
 
 Eliminates per-present style recalculation and 2D clear churn in shared `DirectGroup` rendering and adds frame-level presentation telemetry.
