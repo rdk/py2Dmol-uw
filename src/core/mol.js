@@ -3028,7 +3028,11 @@ function initializePy2DmolViewer(containerElement, viewerId) {
 
             onCanvas('mouseup', (e) => {
                 if (!this.isDragging) return;
+                this._flushDragRender();
                 this.isDragging = false;
+                if (this._activeDragCleanup) this._activeDragCleanup();
+                const wasPanning = this.isPanning;
+                this.isPanning = false;
 
                 // CLICK ON EMPTY BACKGROUND CLEARS THE SELECTION, the way
                 // clicking the background deselects in PyMOL. Only a click, not
@@ -3038,7 +3042,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 // A pan gesture is never a selection click, even if it happened
                 // not to move: middle-click and Cmd-click mean "grab", not "pick".
                 if (this.selectionEnabled
-                    && e && this._pressX !== undefined && !this.isPanning) {
+                    && e && this._pressX !== undefined && !wasPanning) {
                     const moved = Math.hypot(e.clientX - this._pressX,
                         e.clientY - this._pressY);
                     if (moved < 4) {

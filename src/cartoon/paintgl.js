@@ -13392,6 +13392,7 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
         // options and the compose rules beside them; a fast path that returned
         // early would be a second copy of all of that, drifting from the first
         // the moment either is touched. All it does is skip the rebuild.
+        let syncedOwner = false;
         if (!stationFast && (sig !== appSig || !resident)) {
             // ...and whatever the station path was holding describes the mesh
             // about to be replaced. See useStations in drawResident.
@@ -13642,6 +13643,7 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
         } else {
             // Ensure current owner's palette source, residue map, params, and size are always active on same-sig or station hits.
             syncActiveOwnerBindings(renderer, fastSnap, displayWidth, displayHeight, prmGetter, sig);
+            syncedOwner = true;
             // A COLOUR CHANGE IS AN UPLOAD, not a rebuild - three texels per
             // segment against a mesh that never moves.
             const key = fastSnap ? fastSnap.colourKey : colourKeyOf(colors);
@@ -13662,7 +13664,9 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
             }
         }
         if (!resident) return false;
-        syncActiveOwnerBindings(renderer, fastSnap, displayWidth, displayHeight, prmGetter, sig);
+        if (!syncedOwner) {
+            syncActiveOwnerBindings(renderer, fastSnap, displayWidth, displayHeight, prmGetter, sig);
+        }
         if (!fastSnap) {
             recordGpuSnap(renderer, w, h, colors, sigBody, sig, appPalSig, appColourKey, currentModelCenter);
         }

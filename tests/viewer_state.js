@@ -358,6 +358,85 @@ const py2Dmol = sb.window.py2Dmol;
     v.dispose();
 }
 
+// 3b. Canvas-target mouseup flushes pending drag render, removes window drag listeners, and resets isPanning
+{
+    const el = sb.registerEl('host_canvas_mouseup');
+    const v = py2Dmol.show(el, mkCif(6), { controls: false, rotate: false });
+    v._inertiaAllowed = () => false;
+    v.selectionEnabled = true;
+    v.residueSelection = new Set([1]);
+    sb.flushRaf();
+
+    let renderCount = 0;
+    const origRender = v.render.bind(v);
+    v.render = (...args) => {
+        renderCount += 1;
+        return origRender(...args);
+    };
+
+    sb.setNow(2000);
+    v.canvas.dispatch('mousedown', {
+        button: 0, clientX: 100, clientY: 100,
+        shiftKey: false, ctrlKey: false, metaKey: false, altKey: false,
+        target: v.canvas, preventDefault() {},
+    });
+    // First move triggers leading render + arms _dragRenderRaf
+    sb.setNow(2008);
+    sb.emitWindowEvent('mousemove', { clientX: 112, clientY: 100, shiftKey: false, buttons: 1, target: v.canvas });
+    const rendersAfterFirstMove = renderCount;
+    assert.strictEqual(rendersAfterFirstMove, 1, 'first move performs leading drag render');
+
+    // Second move while _dragRenderRaf is pending queues trailing flush
+    sb.setNow(2014);
+    sb.emitWindowEvent('mousemove', { clientX: 128, clientY: 100, shiftKey: false, buttons: 1, target: v.canvas });
+    assert.strictEqual(v._dragNeedsFlush, true, 'second move sets _dragNeedsFlush while RAF is armed');
+    assert.strictEqual(renderCount, 1, 'second move stays coalesced before mouseup');
+
+    // Dispatch target-phase canvas mouseup before any window bubble mouseup
+    sb.setNow(2020);
+    v.canvas.dispatch('mouseup', {
+        button: 0, clientX: 128, clientY: 100,
+        shiftKey: false, ctrlKey: false, metaKey: false, altKey: false,
+        target: v.canvas,
+    });
+    assert.strictEqual(renderCount, 2, 'canvas mouseup flushes pending drag render immediately');
+    assert.strictEqual(v._dragNeedsFlush, false, 'canvas mouseup clears _dragNeedsFlush');
+    assert.strictEqual(v._activeDragCleanup, null, 'canvas mouseup runs _activeDragCleanup immediately');
+
+    // Draining RAF afterward (plus window mouseup bubble) must not duplicate renders
+    sb.emitWindowEvent('mouseup', { clientX: 128, clientY: 100, target: v.canvas });
+    sb.flushRaf();
+    assert.strictEqual(renderCount, 2, 'subsequent RAF/window mouseup produces 0 extra renders');
+
+    // Window mousemove after canvas mouseup must be detached and inert
+    const rotAfterRelease = v.viewerState.rotation.map((r) => r.slice());
+    sb.setNow(2032);
+    sb.emitWindowEvent('mousemove', { clientX: 190, clientY: 130, shiftKey: false, buttons: 0, target: v.canvas });
+    assert.deepStrictEqual(v.viewerState.rotation, rotAfterRelease, 'window mousemove detached after canvas mouseup');
+    assert.strictEqual(renderCount, 2, 'no render after mousemove post-release');
+
+    // Middle-button pan released on canvas resets isPanning=false and does not alter residueSelection
+    sb.setNow(2100);
+    v.canvas.dispatch('mousedown', {
+        button: 1, clientX: 100, clientY: 100,
+        shiftKey: false, ctrlKey: false, metaKey: false, altKey: false,
+        target: v.canvas, preventDefault() {},
+    });
+    assert.strictEqual(v.isPanning, true, 'middle button enters pan mode');
+    sb.setNow(2110);
+    sb.emitWindowEvent('mousemove', { clientX: 101, clientY: 100, shiftKey: false, buttons: 4, target: v.canvas });
+    sb.setNow(2116);
+    v.canvas.dispatch('mouseup', {
+        button: 1, clientX: 101, clientY: 100,
+        shiftKey: false, ctrlKey: false, metaKey: false, altKey: false,
+        target: v.canvas,
+    });
+    assert.strictEqual(v.isPanning, false, 'canvas mouseup resets isPanning immediately');
+    assert.deepStrictEqual(Array.from(v.residueSelection), [1], 'pan release on canvas does not treat gesture as selection click');
+
+    v.dispose();
+}
+
 // 4. VIEW-8 + VIEW-11: zero visibility/selection leak across clearAllObjects/removeObject/load; merged load preserves partner
 {
     const el = sb.registerEl('host_clear');

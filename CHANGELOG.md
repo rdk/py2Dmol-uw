@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.2.3 (2026-12-16)
+
+Fixes canvas-target `mouseup` drag completion and avoids redundant GPU owner rebinding on cache/station hits.
+
+### Fixed
+
+- **Canvas `mouseup` drag flush, listener cleanup, and pan reset (`src/core/mol.js`).** Target-phase `onCanvas('mouseup')` previously cleared `this.isDragging` before the bubble-phase `window` `handleUp` listener ran, causing `handleUp` to return early without flushing pending coalesced drag renders, removing `window` `mousemove`/`mouseup` listeners, or resetting `this.isPanning`. Canvas `mouseup` now flushes `_flushDragRender()`, runs `_activeDragCleanup()`, and resets `isPanning` while preserving pan click suppression (`tests/viewer_state.js`).
+- **Skip duplicate `syncActiveOwnerBindings()` call in `renderApp()` (`src/cartoon/paintgl.js`).** Same-signature and station-hit branches no longer re-run `syncActiveOwnerBindings()` twice in the same frame.
+
 ## 3.2.2 (2026-12-16)
 
 Cuts per-frame `syncCameras` peer sync and offscreen FBO allocation overhead for synchronized multi-view drags (`synced_3up_surface_drag`).
