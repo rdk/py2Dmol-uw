@@ -1888,8 +1888,16 @@ function _currentSurfaceAlignSig(renderer, shownSig) {
     return sig;
 }
 
-function _captureSyncTuple(renderer) {
-    if (!renderer) return null;
+const _syncTupleScratch = {
+    obj: null,
+    frameIdx: 0,
+    shownSig: '',
+    coordsRef: null,
+    coordsVer: 0,
+    alignSig: '',
+};
+
+function _fillSyncTuple(renderer, out) {
     let shownSig = '';
     if (renderer.shownObjects instanceof Set && renderer.shownObjects.size > 0) {
         for (const nm of renderer.shownObjects) shownSig = shownSig ? (shownSig + '|' + nm) : nm;
@@ -1898,14 +1906,25 @@ function _captureSyncTuple(renderer) {
     const frameIdx = (typeof renderer._parkedFrameIndex === 'function' && objName)
         ? renderer._parkedFrameIndex(objName)
         : (renderer.currentFrame >= 0 ? renderer.currentFrame : 0);
-    return {
-        obj: objName,
-        frameIdx,
-        shownSig,
-        coordsRef: renderer.coords || null,
-        coordsVer: renderer._coordsVersion || 0,
-        alignSig: _currentSurfaceAlignSig(renderer, shownSig),
-    };
+    out.obj = objName;
+    out.frameIdx = frameIdx;
+    out.shownSig = shownSig;
+    out.coordsRef = renderer.coords || null;
+    out.coordsVer = renderer._coordsVersion || 0;
+    out.alignSig = _currentSurfaceAlignSig(renderer, shownSig);
+    return out;
+}
+
+function _captureSyncTuple(renderer) {
+    if (!renderer) return null;
+    return _fillSyncTuple(renderer, {
+        obj: null,
+        frameIdx: 0,
+        shownSig: '',
+        coordsRef: null,
+        coordsVer: 0,
+        alignSig: '',
+    });
 }
 
 function _applySyncTuple(st, tuple) {
@@ -2493,7 +2512,7 @@ function _lookupSurfaceSlot(renderer, idOrArg, explicitId) {
 
         _syncSurfaceForCurrentFrame() {
             if (this._disposed || !this._surfaceLayers || this._surfaceLayers.size === 0) return;
-            const curSync = _captureSyncTuple(this);
+            const curSync = _fillSyncTuple(this, _syncTupleScratch);
             let pendingSlots = null;
             for (const [slotId, st] of this._surfaceLayers) {
                 if (!st || !st.enabled || st.atomSource === 'explicit' || st.source === 'isosurface') continue;

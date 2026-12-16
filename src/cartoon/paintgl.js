@@ -12570,6 +12570,7 @@ function createAppCanvas(w, h, compose, forceVO, renderer, ctx) {
             g.needsClear = true;
             g.geomDirty = true;
             g._lastAppCss = '';
+            g._lastAppW = 0; g._lastAppH = 0; g._lastDprX = 0; g._lastDprY = 0;
         }
         directGroupShown = false;
         activeDirectGroup = null;
@@ -15141,6 +15142,10 @@ function getOrCreateDirectGroup(hostEl, opts = {}) {
             geomDirty: true,
             needsClear: true,
             _lastAppCss: '',
+            _lastAppW: 0,
+            _lastAppH: 0,
+            _lastDprX: 0,
+            _lastDprY: 0,
             mo: null,
             ro: null,
         };
@@ -15329,14 +15334,22 @@ function syncDirectGroupCss(g) {
     const grp = g || activeDirectGroup;
     if (!grp || !grp.layerWrap || !appCv) return;
     const wrap = grp.layerWrap;
+    const moved = appCv.parentNode !== wrap;
+    if (!moved && grp._lastAppW === appCv.width && grp._lastAppH === appCv.height
+        && grp._lastDprX === grp.dprX && grp._lastDprY === grp.dprY && grp._lastAppCss) {
+        return;
+    }
     const nextCss = 'position:absolute;left:0;top:0;width:'
         + (appCv.width / grp.dprX) + 'px;height:'
         + (appCv.height / grp.dprY) + 'px;pointer-events:none;display:block;';
-    const moved = appCv.parentNode !== wrap;
     if (moved || grp._lastAppCss !== nextCss) {
         appCv.style.cssText = nextCss;
         grp._lastAppCss = nextCss;
     }
+    grp._lastAppW = appCv.width;
+    grp._lastAppH = appCv.height;
+    grp._lastDprX = grp.dprX;
+    grp._lastDprY = grp.dprY;
     if (moved) wrap.appendChild(appCv);
 }
 
@@ -16514,6 +16527,7 @@ function clearGL() {
     activeDirectGroup = null; directGroupShown = false; directGroupDrew.clear();
     for (const g of directGroups.values()) {
         g.geomDirty = true; g.needsClear = true; g._lastAppCss = '';
+        g._lastAppW = 0; g._lastAppH = 0; g._lastDprX = 0; g._lastDprY = 0;
     }
     releaseDirect();
     releaseViewportOverlay();

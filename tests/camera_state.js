@@ -868,6 +868,51 @@ function makeMockRenderer() {
         assert.strictEqual(rafQueue.length, 0, 'LIFE-6: cancelOrient cancels queued flight RAF');
     }
 
+    // Perf: syncCameras skips redundant peer getCamera() while preserving user listeners & chained groups
+    {
+        const sA = makeMockRenderer();
+        const sB = makeMockRenderer();
+        const sC = makeMockRenderer();
+        const sD = makeMockRenderer();
+        const getCamCounts = { B: 0, C: 0 };
+        for (const [k, v] of [['B', sB], ['C', sC]]) {
+            const orig = v.getCamera.bind(v);
+            v.getCamera = function (...args) {
+                getCamCounts[k]++;
+                return orig(...args);
+            };
+        }
+
+        rafQueue.length = 0;
+        const stop1 = sandbox.window.py2Dmol.syncCameras([sA, sB, sC], { motionMs: 160, statusThrottleMs: 0 });
+        getCamCounts.B = 0;
+        getCamCounts.C = 0;
+        sA.setCamera({ v: 1, rotation: [[0, -1, 0], [1, 0, 0], [0, 0, 1]], zoom: 2.3 }, { animate: false });
+        assert.strictEqual(getCamCounts.B, 0, 'peer B skips redundant getCamera() on same-group sync push');
+        assert.strictEqual(getCamCounts.C, 0, 'peer C skips redundant getCamera() on same-group sync push');
+        assert(Math.abs(sB.viewerState.zoom - 2.3) < 1e-6 && Math.abs(sC.viewerState.zoom - 2.3) < 1e-6);
+
+        // Chained group + user listeners (ignoreSync false vs true) still receive updates without echo loops
+        const userAll = [];
+        const userNoSync = [];
+        sB.onCameraChange((c, reason) => userAll.push({ z: c.zoom, reason }), { debounceMs: 0 });
+        sB.onCameraChange((c, reason) => userNoSync.push({ z: c.zoom, reason }), { debounceMs: 0, ignoreSync: true });
+        while (rafQueue.length) rafQueue.shift()();
+        const stop2 = sandbox.window.py2Dmol.syncCameras([sB, sD], { motionMs: 160, statusThrottleMs: 0 });
+        let dUserCalls = 0;
+        sD.onCameraChange(() => { dUserCalls++; }, { debounceMs: 0 });
+
+        sA.setCamera({ v: 1, rotation: [[0, 1, 0], [-1, 0, 0], [0, 0, 1]], zoom: 2.9 }, { animate: false });
+        assert.strictEqual(userAll.length, 1, 'peer user listener fires when not ignoreSync');
+        assert.strictEqual(userAll[0].reason, 'camera-sync');
+        assert.strictEqual(userNoSync.length, 0, 'ignoreSync listener stays suppressed on camera-sync');
+        assert(Math.abs(sD.viewerState.zoom - 2.9) < 1e-6, 'chained group peer sD updates cleanly');
+        assert.strictEqual(dUserCalls, 1, 'chained peer sD fires listener once without echo');
+
+        stop1.dispose();
+        stop2.dispose();
+    }
+
     console.log('PASS onCameraChange silent suppression, M6/H5/L6 checks, worldToScreen & opt-in persistence');
     console.log('camera_state: ok');
 })();

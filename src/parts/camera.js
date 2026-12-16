@@ -319,18 +319,20 @@ function _cameraKey(c) {
     if (!c) return '';
     const r = c.rotation;
     const f = (n) => Math.round(n * 1e5);
-    return [
-        f(r[0][0]), f(r[0][1]), f(r[0][2]),
-        f(r[1][0]), f(r[1][1]), f(r[1][2]),
-        f(r[2][0]), f(r[2][1]), f(r[2][2]),
-        c.center ? [f(c.center[0]), f(c.center[1]), f(c.center[2])].join(',') : 'null',
-        c.extent === null ? 'null' : f(c.extent),
-        c.aspect ? [f(c.aspect[0]), f(c.aspect[1])].join(',') : 'null',
-        f(c.zoom),
-        f(c.ortho),
-        c.clip ? [f(c.clip[0]), f(c.clip[1]), f(typeof c.clip[2] === 'number' ? c.clip[2] : 0.1)].join(',') : 'null',
-        c.focalLength ? f(c.focalLength) : 'auto',
-    ].join('|');
+    const r0 = r[0], r1 = r[1], r2 = r[2];
+    const ctr = c.center;
+    const asp = c.aspect;
+    const clp = c.clip;
+    return f(r0[0]) + '|' + f(r0[1]) + '|' + f(r0[2]) + '|'
+        + f(r1[0]) + '|' + f(r1[1]) + '|' + f(r1[2]) + '|'
+        + f(r2[0]) + '|' + f(r2[1]) + '|' + f(r2[2]) + '|'
+        + (ctr ? (f(ctr[0]) + ',' + f(ctr[1]) + ',' + f(ctr[2])) : 'null') + '|'
+        + (c.extent === null ? 'null' : f(c.extent)) + '|'
+        + (asp ? (f(asp[0]) + ',' + f(asp[1])) : 'null') + '|'
+        + f(c.zoom) + '|'
+        + f(c.ortho) + '|'
+        + (clp ? (f(clp[0]) + ',' + f(clp[1]) + ',' + f(typeof clp[2] === 'number' ? clp[2] : 0.1)) : 'null') + '|'
+        + (c.focalLength ? f(c.focalLength) : 'auto');
 }
 
 function _syncListenerKeys(renderer) {
@@ -488,7 +490,9 @@ function _syncApplyCamera(renderer, cam, opts) {
 
     const renderReason = opts.silent ? 'camera-sync' : (opts.syncReason || opts.reason || 'camera-set');
     const prevSyncTok = renderer._activeSyncToken;
+    const prevSyncKey = renderer._activeSyncKey;
     if (opts && opts._syncToken) renderer._activeSyncToken = opts._syncToken;
+    if (opts && opts._syncKey) renderer._activeSyncKey = opts._syncKey;
     try {
         if (typeof renderer.batch === 'function') {
             renderer.batch(() => {
@@ -501,6 +505,7 @@ function _syncApplyCamera(renderer, cam, opts) {
         }
     } finally {
         renderer._activeSyncToken = prevSyncTok;
+        renderer._activeSyncKey = prevSyncKey;
         if (opts.silent) renderer._suppressCameraChange = false;
     }
 }
@@ -632,6 +637,9 @@ function syncCameras(viewers, opts = {}) {
         recordToken(token);
         const snapshot = cam || (typeof source.getCamera === 'function' ? source.getCamera() : null);
         if (!snapshot) return;
+        const validated = validCamera(snapshot);
+        if (!validated) return;
+        const syncKey = (validated._partial && validated._partial.isFullSchema) ? _cameraKey(validated) : null;
         syncing = true;
         try {
             const peers = list.slice();
@@ -646,6 +654,8 @@ function syncCameras(viewers, opts = {}) {
                     reason: syncReason,
                     syncReason,
                     _syncToken: token,
+                    _validatedCam: validated,
+                    _syncKey: syncKey,
                 });
             }
             emitSync({ source, camera: snapshot, reason });
@@ -703,7 +713,7 @@ function syncCameras(viewers, opts = {}) {
             const tok = src._activeSyncToken || null;
             if (tok && seenTokens.has(tok)) return;
             scheduleBroadcast(src, cam, typeof reason === 'string' ? reason : (reason && reason.reason), tok);
-        }, { debounceMs: 0 });
+        }, { debounceMs: 0, _syncSeenTokens: seenTokens });
         if (typeof unsubCam === 'function') fns.push(unsubCam);
 
         if (stopPeerMomentum && src.canvas && typeof src.canvas.addEventListener === 'function') {
@@ -859,20 +869,23 @@ window.py2dmolCamera = { validCamera, computeProjectionBasis, syncCameras };
         },
 
         setCamera(state, opts = {}) {
-            const parsed = (typeof state === 'string') ? (() => {
-                try { return JSON.parse(state); } catch (_) { return null; }
-            })() : state;
-            let cam = validCamera(parsed);
+            let cam = (opts && opts._validatedCam) ? opts._validatedCam : null;
             if (!cam) {
-                if (!(opts && opts.lenient === true)) return false;
-                const salvaged = _sanitizeLenientCamera(parsed);
-                if (!salvaged) return false;
-                cam = salvaged.cam;
-                if (salvaged.warnings.length > 0) {
-                    if (typeof opts.onWarning === 'function') {
-                        try { opts.onWarning(salvaged.warnings.slice()); } catch (_) {}
-                    } else if (typeof console !== 'undefined' && console.warn) {
-                        console.warn('py2Dmol.setCamera:', salvaged.warnings.join('; '));
+                const parsed = (typeof state === 'string') ? (() => {
+                    try { return JSON.parse(state); } catch (_) { return null; }
+                })() : state;
+                cam = validCamera(parsed);
+                if (!cam) {
+                    if (!(opts && opts.lenient === true)) return false;
+                    const salvaged = _sanitizeLenientCamera(parsed);
+                    if (!salvaged) return false;
+                    cam = salvaged.cam;
+                    if (salvaged.warnings.length > 0) {
+                        if (typeof opts.onWarning === 'function') {
+                            try { opts.onWarning(salvaged.warnings.slice()); } catch (_) {}
+                        } else if (typeof console !== 'undefined' && console.warn) {
+                            console.warn('py2Dmol.setCamera:', salvaged.warnings.join('; '));
+                        }
                     }
                 }
             }
@@ -926,6 +939,7 @@ window.py2dmolCamera = { validCamera, computeProjectionBasis, syncCameras };
                 cb,
                 debounceMs,
                 ignoreSync: Boolean(opts && opts.ignoreSync),
+                _syncSeenTokens: (opts && opts._syncSeenTokens) || null,
                 lastKey: _cameraKey(this.getCamera()),
                 timer: null,
             };
@@ -944,20 +958,44 @@ window.py2dmolCamera = { validCamera, computeProjectionBasis, syncCameras };
         },
 
         _onCameraRendered(reason) {
-            if (!this._cameraListeners || this._cameraListeners.size === 0) return;
+            const listeners = this._cameraListeners;
+            if (!listeners || listeners.size === 0) return;
             if (this._suppressCameraChange) {
                 _syncListenerKeys(this);
                 return;
             }
+            const tok = this._activeSyncToken || null;
+            const isSync = reason === 'camera-sync';
+            const syncKey = this._activeSyncKey || null;
+            if (syncKey) {
+                let anyActive = false;
+                for (const entry of listeners) {
+                    if (isSync && entry.ignoreSync) continue;
+                    if (tok && entry._syncSeenTokens && entry._syncSeenTokens.has(tok)) continue;
+                    if (entry.lastKey === syncKey) continue;
+                    anyActive = true;
+                    break;
+                }
+                if (!anyActive) {
+                    for (const entry of listeners) {
+                        entry.lastKey = syncKey;
+                        if (isSync && entry.ignoreSync && entry.timer) {
+                            clearTimeout(entry.timer);
+                            entry.timer = null;
+                        }
+                    }
+                    return;
+                }
+            }
             const snap = this.getCamera();
             if (!snap) return;
             const key = _cameraKey(snap);
-            const isSync = reason === 'camera-sync';
-            for (const entry of Array.from(this._cameraListeners)) {
+            const iter = listeners.size > 1 ? Array.from(listeners) : listeners;
+            for (const entry of iter) {
                 if (entry.lastKey === key) continue;
-                if (isSync && entry.ignoreSync) {
+                if ((isSync && entry.ignoreSync) || (tok && entry._syncSeenTokens && entry._syncSeenTokens.has(tok))) {
                     entry.lastKey = key;
-                    if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
+                    if (isSync && entry.ignoreSync && entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
                     continue;
                 }
                 const delay = entry.debounceMs;

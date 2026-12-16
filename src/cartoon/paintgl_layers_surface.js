@@ -305,10 +305,12 @@ function _ensureMeshBuffers(gl, mesh, surfState, renderer, aux) {
     } else {
         rec.lastCycle = surfCycleId;
         if (renderer && rec.owners) rec.owners.add(renderer);
-        const idx = meshGlLru.indexOf(rec);
-        if (idx >= 0 && idx < meshGlLru.length - 1) {
-            meshGlLru.splice(idx, 1);
-            meshGlLru.push(rec);
+        if (meshGlLru[meshGlLru.length - 1] !== rec) {
+            const idx = meshGlLru.indexOf(rec);
+            if (idx >= 0 && idx < meshGlLru.length - 1) {
+                meshGlLru.splice(idx, 1);
+                meshGlLru.push(rec);
+            }
         }
     }
 
@@ -646,7 +648,14 @@ function drawSurface(gl, renderer, params, bucket, st, forceWireOnly, preCls, au
     } else {
         gl.bindFramebuffer(gl.FRAMEBUFFER, bucket.frontFbo);
         gl.clearDepth(1.0);
-        gl.clear(gl.DEPTH_BUFFER_BIT);
+        if (bucket.w > params.w || bucket.h > params.h) {
+            gl.enable(gl.SCISSOR_TEST);
+            gl.scissor(0, 0, params.w, params.h);
+            gl.clear(gl.DEPTH_BUFFER_BIT);
+            gl.disable(gl.SCISSOR_TEST);
+        } else {
+            gl.clear(gl.DEPTH_BUFFER_BIT);
+        }
     }
     gl.viewport(0, 0, params.w, params.h);
     gl.enable(gl.DEPTH_TEST);
@@ -681,7 +690,14 @@ function drawSurface(gl, renderer, params, bucket, st, forceWireOnly, preCls, au
         gl.bindFramebuffer(gl.FRAMEBUFFER, bucket.peelFbo);
         gl.viewport(0, 0, params.w, params.h);
         gl.clearDepth(1.0);
-        gl.clear(gl.DEPTH_BUFFER_BIT);
+        if (bucket.w > params.w || bucket.h > params.h) {
+            gl.enable(gl.SCISSOR_TEST);
+            gl.scissor(0, 0, params.w, params.h);
+            gl.clear(gl.DEPTH_BUFFER_BIT);
+            gl.disable(gl.SCISSOR_TEST);
+        } else {
+            gl.clear(gl.DEPTH_BUFFER_BIT);
+        }
         gl.depthFunc(gl.LESS);
         gl.depthMask(true);
         if (progSurfPeel && surfPeelLocs && !hasAlphaDiscard && _ensureVaoZ(gl, rec)) {

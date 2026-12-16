@@ -608,6 +608,67 @@ function mkTestMesh(vertCount) {
         assert.strictEqual(b[7], 300, `GL-1: MSAA blit dx1 must equal params.w (300), got ${b[7]}`);
         assert.strictEqual(b[8], 200, `GL-1: MSAA blit dy1 must equal params.h (200), got ${b[8]}`);
     }
+
+    // Exact-first FBO sizing under low pool pressure (600x520 stays 600x520, not 640x640)
+    const HExact = loadMockGL({ layers: true });
+    const vExact = HExact.mkRenderer(HExact.helix(10, 0.2), segs, {
+        _surfaceLayers: new Map([[
+            's0',
+            {
+                id: 's0',
+                enabled: true,
+                opacity: 0.5,
+                style: 'solid',
+                colorMode: 'solid',
+                solidColor: [0.6, 0.7, 0.8],
+                mesh,
+            },
+        ]]),
+    });
+    vExact.canvas.width = 600;
+    vExact.canvas.height = 520;
+    vExact.canvas.clientWidth = 600;
+    vExact.canvas.clientHeight = 520;
+    assert.strictEqual(HExact.G.render(vExact, vExact.ctx, 600, 520, cols), true);
+    const exStats = HExact.Layers.stats();
+    assert.strictEqual(exStats.fboW, 600, `GL-1 exact-first: expected fboW=600, got ${exStats.fboW}`);
+    assert.strictEqual(exStats.fboH, 520, `GL-1 exact-first: expected fboH=520, got ${exStats.fboH}`);
+
+    // 10 distinct pane sizes transition to quantized fallback at MAX_FBO_BUCKETS without frame-to-frame FBO thrash
+    const tenSizes = [
+        [300, 200], [310, 200], [320, 200], [330, 200], [340, 200],
+        [350, 200], [360, 200], [370, 200], [385, 200], [395, 200],
+    ];
+    const tenViewers = tenSizes.map(([w, h], idx) => {
+        const v = HExact.mkRenderer(HExact.helix(10, idx * 0.2), segs, {
+            _surfaceLayers: new Map([[
+                's0',
+                {
+                    id: 's0',
+                    enabled: true,
+                    opacity: 0.5,
+                    style: 'solid',
+                    colorMode: 'solid',
+                    solidColor: [0.6, 0.7, 0.8],
+                    mesh,
+                },
+            ]]),
+        });
+        v.canvas.width = w; v.canvas.height = h;
+        v.canvas.clientWidth = w; v.canvas.clientHeight = h;
+        return v;
+    });
+    for (const v of tenViewers) {
+        assert.strictEqual(HExact.G.render(v, v.ctx, v.canvas.width, v.canvas.height, cols), true);
+    }
+    HExact.log.length = 0;
+    for (let f = 0; f < 3; f++) {
+        for (const v of tenViewers) {
+            assert.strictEqual(HExact.G.render(v, v.ctx, v.canvas.width, v.canvas.height, cols), true);
+        }
+    }
+    const tenCreates = HExact.log.filter((e) => e[0] === 'createFramebuffer').length;
+    assert.strictEqual(tenCreates, 0, `GL-1 exact-first: expected 0 createFramebuffer calls across 10 pane sizes after warmup, got ${tenCreates}`);
 }
 
 // 19. GL-21 + GL-17: Proportional bucketDim, maxBackingDim clamp, export restore, and 60-frame shrink hysteresis

@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.2.2 (2026-12-16)
+
+Cuts per-frame `syncCameras` peer sync and offscreen FBO allocation overhead for synchronized multi-view drags (`synced_3up_surface_drag`).
+
+### Performance & Rendering
+
+- **Exact-first adaptive scene FBO sizing and scissor-clipped depth clears (`src/cartoon/paintgl_layers.js`, `src/cartoon/paintgl_layers_surface.js`).** `_ensureSceneFbo()` now allocates exact viewport dimensions while `fboPool.size < MAX_FBO_BUCKETS` (reusing quantized buckets when present and switching to `_fboBucketDim` only once pool size reaches `MAX_FBO_BUCKETS`), avoiding excess MSAA/resolve/peel pixel fill on low viewer counts while retaining anti-thrash pooling (`tests/gpu_state.js`). Unshared `frontFbo`/`peelFbo` depth clears clip via `gl.scissor(0, 0, params.w, params.h)` when backed by a larger bucket, and MRU map/array re-links skip no-op moves when the bucket or mesh is already most recent.
+- **`syncCameras` peer validation/listener fast path and hot-path allocation cleanup (`src/parts/camera.js`, `src/parts/surface.js`, `src/cartoon/paintgl.js`).** `syncCameras()` validates each broadcast snapshot once and passes `_validatedCam` + `_syncKey` to peers so `_onCameraRendered()` skips redundant peer `getCamera()` / `_cameraKey()` round-trips while preserving user listeners (`ignoreSync`) and chained groups (`tests/camera_state.js`). Rewrote `_cameraKey()` with direct string concatenation, added reusable `_syncTupleScratch` in `_syncSurfaceForCurrentFrame()`, and cached pixel/DPR dimensions in `syncDirectGroupCss()`.
+
 ## 3.2.1 (2026-12-16)
 
 Restores cold-load shader-compile overlap in WebGL2 prewarming after `v3.2.0`.

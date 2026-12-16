@@ -249,14 +249,29 @@ function _ensureDepthFbo(gl, fbo, depthTex, dummyCol, w, h) {
 }
 
 function _ensureSceneFbo(gl, w, h, wantMsaa, B) {
-    const bw = _fboBucketDim(w, B);
-    const bh = _fboBucketDim(h, B);
-    const key = `${bw}x${bh}:${wantMsaa ? 1 : 0}`;
-    let b = fboPool.get(key);
+    const maxDim = (B && typeof B.maxBackingDim === 'function') ? B.maxBackingDim() : 4096;
+    const ew = Math.min(maxDim, Math.max(1, Math.round(w)));
+    const eh = Math.min(maxDim, Math.max(1, Math.round(h)));
+    const exactKey = `${ew}x${eh}:${wantMsaa ? 1 : 0}`;
+    let bw = ew, bh = eh, key = exactKey;
+    let b = fboPool.get(exactKey);
+    if (!b) {
+        const qw = _fboBucketDim(ew, B);
+        const qh = _fboBucketDim(eh, B);
+        const qKey = `${qw}x${qh}:${wantMsaa ? 1 : 0}`;
+        const qb = qKey !== exactKey ? fboPool.get(qKey) : null;
+        if (qb) {
+            bw = qw; bh = qh; key = qKey; b = qb;
+        } else if (fboPool.size >= MAX_FBO_BUCKETS) {
+            bw = qw; bh = qh; key = qKey;
+        }
+    }
     if (b) {
         b.lastCycle = fboCycleId;
-        fboPool.delete(key);
-        fboPool.set(key, b);
+        if (key !== lastBucketKey) {
+            fboPool.delete(key);
+            fboPool.set(key, b);
+        }
     } else {
         const aux = _aux();
         const fbo = gl.createFramebuffer();
