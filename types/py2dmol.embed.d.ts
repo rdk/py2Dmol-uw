@@ -98,7 +98,20 @@ export interface Py2DmolRenderingOptions {
   gpuMeshCacheMax?: number;
   gpuMeshCacheMaxBytes?: number;
   scratchMinH?: number;
+  ligandsFlat?: boolean;
+  ligandMinScale?: number;
   [key: string]: unknown;
+}
+
+export interface Py2DmolWheelZoomPolicy {
+  mode?: 'linear' | 'exp';
+  step?: number;
+  altStep?: number;
+  minZoom?: number;
+  maxZoom?: number;
+  settleMs?: number;
+  onZoom?: (zoom: number, event: WheelEvent) => void;
+  filter?: (event: WheelEvent) => boolean;
 }
 
 export interface Py2DmolShowOptions {
@@ -119,6 +132,7 @@ export interface Py2DmolShowOptions {
   /** Keep mounted viewer alive when temporarily detached from the DOM (default true, 20 ms grace window). */
   autoDispose?: boolean;
   autoDisposeGraceMs?: number;
+  wheelZoom?: boolean | Py2DmolWheelZoomPolicy;
   rendering?: Py2DmolRenderingOptions;
   display?: Record<string, unknown>;
   [key: string]: unknown;
@@ -357,6 +371,10 @@ export interface Py2DmolViewer {
   setAutoRotate(on: boolean): this;
   isAutoRotating(): boolean;
   onAutoRotateChange(cb: (autoRotate: boolean) => void): () => void;
+  onFrame(cb: (ev: { reason: string; durationMs: number; frameSeq: number }) => void): () => void;
+  onDispose(cb: () => void): () => void;
+  setLigandLodPolicy(policy: { flat?: boolean | null; minScale?: number | null } | null, opts?: { silent?: boolean }): this;
+  setWheelZoomPolicy(policy: boolean | Py2DmolWheelZoomPolicy | null): this;
   invalidateCaches(opts?: { geometry?: boolean; shadows?: boolean; projection?: boolean; gpuFast?: boolean }): this;
   needsAOSettle(): boolean;
   scheduleAOSettle(delayMs?: number): void;
@@ -492,6 +510,7 @@ export interface Py2DmolCartoonGPU {
   holdDirect?: () => () => void;
   syncDirect?: () => void;
   invalidate?: (renderer?: Py2DmolViewer) => void;
+  invalidateOwner?: (owner: Py2DmolViewer | null | undefined) => void;
   releaseOwner?: (owner: Py2DmolViewer) => void;
   setMeshCacheConfig?: (opts: { maxEntries?: number; maxBytes?: number }) => Record<string, unknown>;
   meshCacheStats?: () => Record<string, unknown>;

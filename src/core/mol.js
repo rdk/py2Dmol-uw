@@ -1540,6 +1540,14 @@ function normalizeConfig(rawConfig = {}) {
     if (typeof scratchMinH === 'number' && Number.isFinite(scratchMinH)) {
         normalized.rendering.scratchMinH = scratchMinH;
     }
+    const ligandsFlat = cfg.rendering?.ligandsFlat ?? cfg.ligandsFlat;
+    if (typeof ligandsFlat === 'boolean') {
+        normalized.rendering.ligandsFlat = ligandsFlat;
+    }
+    const ligandMinScale = cfg.rendering?.ligandMinScale ?? cfg.ligandMinScale;
+    if (typeof ligandMinScale === 'number' && Number.isFinite(ligandMinScale) && ligandMinScale > 0) {
+        normalized.rendering.ligandMinScale = ligandMinScale;
+    }
     if (typeof cfg.autoDispose === 'boolean') {
         normalized.autoDispose = cfg.autoDispose;
     }
@@ -1549,7 +1557,7 @@ function normalizeConfig(rawConfig = {}) {
     }
 
     // Carry over any additional top-level keys not explicitly normalized
-    const knownKeys = new Set(["viewer_id", "display", "rendering", "color", "heatmap", "pae", "plddt", "plddt_size", "scatter", "overlay", "selection", "size", "rotate", "autoplay", "controls", "box", "shadow", "outline", "ortho", "colorblind", "heatmap_size", "pae_size", "scatter_size", "cyclic", "style", "detail", "base_plates", "ss_palette", "preset", "gpu", "shade", "gpuMeshCacheMax", "gpuMeshCacheMaxBytes", "meshCacheMax", "meshCacheMaxBytes", "gpuDirect", "gpuDirectGroup", "gpuDirectMode", "scratchMinH", "autoDispose", "autoDisposeGraceMs", ...PRESET_KEYS]);
+    const knownKeys = new Set(["viewer_id", "display", "rendering", "color", "heatmap", "pae", "plddt", "plddt_size", "scatter", "overlay", "selection", "size", "rotate", "autoplay", "controls", "box", "shadow", "outline", "ortho", "colorblind", "heatmap_size", "pae_size", "scatter_size", "cyclic", "style", "detail", "base_plates", "ss_palette", "preset", "gpu", "shade", "gpuMeshCacheMax", "gpuMeshCacheMaxBytes", "meshCacheMax", "meshCacheMaxBytes", "gpuDirect", "gpuDirectGroup", "gpuDirectMode", "scratchMinH", "ligandsFlat", "ligandMinScale", "autoDispose", "autoDisposeGraceMs", ...PRESET_KEYS]);
     for (const [key, value] of Object.entries(cfg)) {
         if (!knownKeys.has(key)) {
             normalized[key] = value;
@@ -1817,6 +1825,11 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 ? config.rendering.smooth === true
                 : (_d.smooth !== undefined ? _d.smooth === true
                     : this.style !== 'cartoon');
+            this.cartoonLigandsFlat = config.rendering?.ligandsFlat === true;
+            const _lms = Number(config.rendering?.ligandMinScale);
+            this.cartoonLigandMinScale = (Number.isFinite(_lms) && _lms > 0) ? _lms : 0;
+            this._wheelZoomPolicy = this._normalizeWheelZoomPolicy(config.wheelZoom);
+            this._frameSeq = 0;
             // WHICH PAINTER, DECIDED BY WHICH PAINTER IS LOADED.
             //
             // Every build outside the website ships exactly one: the notebook
@@ -2060,6 +2073,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             this._lastCommittedClipFade = CLIP_FADE_DEFAULT;
             this._autoRotateListeners = null;
             this._externalCameraSyncListeners = null;
+            if (this._frameListeners) { this._frameListeners.clear(); this._frameListeners = null; }
             this._viewportScaleTransform = null;
             // Whether the CONTROLS are up. Separate from the slab itself,
             // which stays where it was set: switching Clip off puts the panel
@@ -2259,6 +2273,68 @@ function initializePy2DmolViewer(containerElement, viewerId) {
          * site that takes such a subscription registers its release here, in
          * one line, beside the line that takes it.
          */
+        _normalizeWheelZoomPolicy(raw) {
+            if (raw === false) return false;
+            if (!raw || raw === true || typeof raw !== 'object') return null;
+            const mode = raw.mode === 'exp' ? 'exp' : 'linear';
+            const step = (typeof raw.step === 'number' && Number.isFinite(raw.step) && raw.step > 0) ? raw.step : 0.001;
+            const altStep = (typeof raw.altStep === 'number' && Number.isFinite(raw.altStep) && raw.altStep > 0) ? raw.altStep : 0;
+            const minZoom = (typeof raw.minZoom === 'number' && Number.isFinite(raw.minZoom) && raw.minZoom > 0) ? raw.minZoom : 0.1;
+            const maxZoom = (typeof raw.maxZoom === 'number' && Number.isFinite(raw.maxZoom) && raw.maxZoom >= minZoom) ? raw.maxZoom : Math.max(5, minZoom);
+            const settleMs = (typeof raw.settleMs === 'number' && Number.isFinite(raw.settleMs) && raw.settleMs >= 0) ? raw.settleMs : 100;
+            return {
+                mode,
+                step,
+                altStep,
+                minZoom,
+                maxZoom,
+                settleMs,
+                onZoom: typeof raw.onZoom === 'function' ? raw.onZoom : null,
+                filter: typeof raw.filter === 'function' ? raw.filter : null,
+            };
+        }
+
+        setWheelZoomPolicy(policy) {
+            this._wheelZoomPolicy = this._normalizeWheelZoomPolicy(policy);
+            return this;
+        }
+
+        setLigandLodPolicy(policy, opts) {
+            const p = (policy && typeof policy === 'object') ? policy : null;
+            const nextFlat = p ? (p.flat === true) : false;
+            const rawMin = p && p.minScale !== undefined && p.minScale !== null ? Number(p.minScale) : 0;
+            const nextMinScale = (Number.isFinite(rawMin) && rawMin > 0) ? rawMin : 0;
+            const prevFlat = this.cartoonLigandsFlat === true;
+            const prevMin = (Number.isFinite(this.cartoonLigandMinScale) && this.cartoonLigandMinScale > 0)
+                ? this.cartoonLigandMinScale : 0;
+            const changed = nextFlat !== prevFlat || Math.abs(nextMinScale - prevMin) > 1e-6;
+            this.cartoonLigandsFlat = nextFlat;
+            this.cartoonLigandMinScale = nextMinScale;
+            if (changed) {
+                const G = (typeof window !== 'undefined') ? window.py2dmolCartoonGPU : null;
+                if (G && typeof G.invalidateOwner === 'function') {
+                    G.invalidateOwner(this);
+                }
+                if (!(opts && opts.silent) && !this._disposed) {
+                    this.render('ligand-lod');
+                }
+            }
+            return this;
+        }
+
+        onFrame(fn) {
+            if (typeof fn !== 'function' || this._disposed) return () => undefined;
+            const listeners = this._frameListeners || (this._frameListeners = new Set());
+            listeners.add(fn);
+            return () => {
+                if (this._frameListeners) this._frameListeners.delete(fn);
+            };
+        }
+
+        onDispose(fn) {
+            return this._onDispose(fn);
+        }
+
         _onDispose(fn) {
             if (this._disposed) { try { fn(); } catch (_) {} return () => undefined; }
             const cleanups = this._cleanups || (this._cleanups = []);
@@ -2305,6 +2381,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             }
             this._autoRotateListeners = null;
             this._externalCameraSyncListeners = null;
+            if (this._frameListeners) { this._frameListeners.clear(); this._frameListeners = null; }
             this._viewportScaleTransform = null;
             this._pendingSoon = false;
             this._cancelDragRender();
@@ -3115,13 +3192,24 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             });
 
             onCanvas('wheel', (e) => {
+                const wp = this._wheelZoomPolicy;
+                if (wp === false) return;
+                if (wp && wp.filter && !wp.filter(e)) return;
                 e.preventDefault();
                 if (typeof window !== 'undefined' && window.py2dmolOrient && window.py2dmolOrient.cancelOrient) {
                     window.py2dmolOrient.cancelOrient(this);
                 }
                 this.isZooming = true;
-                this.viewerState.zoom *= (1 - e.deltaY * 0.001);
-                this.viewerState.zoom = Math.max(0.1, Math.min(5, this.viewerState.zoom));
+                const minZoom = (wp && wp.minZoom > 0) ? wp.minZoom : 0.1;
+                const maxZoom = (wp && wp.maxZoom >= minZoom) ? wp.maxZoom : 5;
+                if (wp && wp.mode === 'exp') {
+                    const step = (e.altKey && wp.altStep > 0) ? wp.altStep : wp.step;
+                    this.viewerState.zoom *= Math.exp(-e.deltaY * step);
+                } else {
+                    const step = (wp && e.altKey && wp.altStep > 0) ? wp.altStep : (wp ? wp.step : 0.001);
+                    this.viewerState.zoom *= (1 - e.deltaY * step);
+                }
+                this.viewerState.zoom = Math.max(minZoom, Math.min(maxZoom, this.viewerState.zoom));
                 // COALESCE TO ONE RENDER PER FRAME. Wheel events are not
                 // frame-aligned: a trackpad emits several per frame plus a
                 // momentum tail, and rendering synchronously in each one
@@ -3137,12 +3225,16 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 }
                 // Clear zoom flag after a short delay to allow render to complete
                 clearTimeout(this.zoomTimeout);
+                const settleMs = (wp && wp.settleMs >= 0) ? wp.settleMs : 100;
                 this.zoomTimeout = setTimeout(() => {
                     this.isZooming = false;
                     if (this._needsAOSettle && typeof this._scheduleAOSettle === 'function') {
                         this._scheduleAOSettle(20);
                     }
-                }, 100);
+                }, settleMs);
+                if (wp && wp.onZoom) {
+                    try { wp.onZoom(this.viewerState.zoom, e); } catch (_) {}
+                }
             }, { passive: false });
 
 
@@ -14664,11 +14756,28 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
                 return;
             }
+            const hasFrameListeners = !!(this._frameListeners && this._frameListeners.size > 0);
+            const frameT0 = hasFrameListeners
+                ? ((typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now())
+                : 0;
             this._renderToContext(this.ctx, this.displayWidth, this.displayHeight);
             this._hasRenderedFirstFrame = true;
             if (this._inkSkipped) this._scheduleSettle();
             if (typeof this._onCameraRendered === 'function') {
                 this._onCameraRendered(reason);
+            }
+            if (hasFrameListeners && this._frameListeners && this._frameListeners.size > 0) {
+                const frameNow = (typeof performance !== 'undefined' && typeof performance.now === 'function')
+                    ? performance.now() : Date.now();
+                this._frameSeq = (this._frameSeq || 0) + 1;
+                const frameEv = {
+                    reason: reason ? String(reason) : '',
+                    durationMs: Math.max(0, frameNow - frameT0),
+                    frameSeq: this._frameSeq,
+                };
+                for (const cb of Array.from(this._frameListeners)) {
+                    try { cb(frameEv); } catch (_) {}
+                }
             }
         }
 

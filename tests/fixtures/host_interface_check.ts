@@ -31,7 +31,8 @@ export async function verifyHostInterface(py2dmol: Py2DmolGlobal): Promise<void>
     async: true,
     autoDispose: false,
     autoDisposeGraceMs: 0,
-    rendering: { gpuDirect: true, gpuDirectMode: 'auto' },
+    rendering: { gpuDirect: true, gpuDirectMode: 'auto', ligandsFlat: false, ligandMinScale: 4.5 },
+    wheelZoom: { mode: 'exp', step: 0.0015, altStep: 0.0005 },
   });
   void syncPromiseViewer;
   const lookedUpViewer: Py2DmolViewer | null = py2dmol.getViewer(hostEl);
@@ -74,6 +75,17 @@ export async function verifyHostInterface(py2dmol: Py2DmolGlobal): Promise<void>
     { debounceMs: 50, ignoreSync: true }
   );
   unsubCamChange();
+
+  const unsubFrame = syncViewer.onFrame(({ reason, durationMs, frameSeq }) => {
+    void [reason, durationMs, frameSeq];
+  });
+  unsubFrame();
+  const unsubDisp = syncViewer.onDispose(() => {});
+  unsubDisp();
+  syncViewer.setLigandLodPolicy({ flat: false, minScale: 4.5 }, { silent: true });
+  syncViewer.setWheelZoomPolicy({ mode: 'exp', step: 0.0015, altStep: 0.0005 });
+  syncViewer.setWheelZoomPolicy(false);
+  window.py2dmolCartoonGPU?.invalidateOwner?.(syncViewer);
 
   const cam: Py2DmolCameraState | null = syncViewer.getCamera({ includeFocalLength: false });
   if (cam) {

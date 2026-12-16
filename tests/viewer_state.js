@@ -757,6 +757,107 @@ const py2Dmol = sb.window.py2Dmol;
         assert.deepStrictEqual(sessErrors, [], `VIEW-9/OPEN_WORK #10: unexpected append errors: ${sessErrors.join('; ')}`);
         assert.strictEqual(fakeRenderer.crossContacts[0][0].object, 'S_2',
             'VIEW-9/OPEN_WORK #10: array-form cross_contacts endpoint renamed cleanly on append');
+
+        // 3d. v3.3.0 Host Seam: onFrame / onDispose order independence, native ligand LOD policy, and configurable wheelZoom
+        {
+            const elHost = sb.registerEl('host_seam_v33');
+            let customZoomCalls = 0;
+            const hostV = py2Dmol.show(elHost, mkCif(6), {
+                controls: false,
+                rotate: false,
+                rendering: { ligandMinScale: 4.5, ligandsFlat: false },
+                wheelZoom: {
+                    mode: 'exp',
+                    step: 0.002,
+                    altStep: 0.0005,
+                    minZoom: 0.25,
+                    maxZoom: 4.0,
+                    settleMs: 10,
+                    onZoom: () => { customZoomCalls++; },
+                },
+            });
+            sb.flushRaf();
+
+            // onFrame order-independent unsubscribe + metadata
+            const frameLogA = [];
+            const frameLogB = [];
+            const unsubFrameA = hostV.onFrame((ev) => frameLogA.push(ev));
+            const unsubFrameB = hostV.onFrame((ev) => frameLogB.push(ev));
+            hostV.render('host-test-1');
+            assert.strictEqual(frameLogA.length, 1);
+            assert.strictEqual(frameLogB.length, 1);
+            assert.strictEqual(frameLogA[0].reason, 'host-test-1');
+            assert(frameLogA[0].frameSeq >= 1 && Number.isFinite(frameLogA[0].durationMs));
+            unsubFrameB();
+            hostV.render('host-test-2');
+            assert.strictEqual(frameLogA.length, 2);
+            assert.strictEqual(frameLogB.length, 1, 'unsubscribed frame listener B must not fire');
+            unsubFrameA();
+            hostV.render('host-test-3');
+            assert.strictEqual(frameLogA.length, 2, 'unsubscribed frame listener A must not fire');
+
+            // Native ligand LOD policy checked via stickLodFlat without mutating _viewportScale
+            hostV.setStyle('richardson');
+            assert.strictEqual(hostV.cartoonLigandMinScale, 4.5);
+            assert.strictEqual(hostV.cartoonLigandsFlat, false);
+            assert.strictEqual(sb.window.py2dmolCartoon.stickLodFlat(hostV, 1.5), false,
+                'ligandMinScale=4.5 keeps small viewport ligands 3D');
+            hostV.setLigandLodPolicy({ flat: true, minScale: 4.5 }, { silent: true });
+            assert.strictEqual(sb.window.py2dmolCartoon.stickLodFlat(hostV, 100), true,
+                'ligandsFlat=true flattens sticks at any scale');
+            hostV.setLigandLodPolicy({ flat: false, minScale: 0 }, { silent: true });
+            assert.strictEqual(sb.window.py2dmolCartoon.stickLodFlat(hostV, 1.5), true,
+                'minScale=0 reverts small scale to default flat LOD');
+
+            // Wheel zoom policy ('exp', altStep, false) without stopImmediatePropagation
+            hostV.viewerState.zoom = 1.0;
+            let preventCalls = 0;
+            let stopImmCalls = 0;
+            hostV.canvas.dispatch('wheel', {
+                deltaY: -100,
+                altKey: false,
+                target: hostV.canvas,
+                preventDefault() { preventCalls++; },
+                stopImmediatePropagation() { stopImmCalls++; },
+            });
+            assert.strictEqual(preventCalls, 1);
+            assert.strictEqual(stopImmCalls, 0, 'native wheel listener must never call stopImmediatePropagation');
+            assert.strictEqual(customZoomCalls, 1);
+            const normalWheelZoom = hostV.viewerState.zoom;
+            assert(Math.abs(normalWheelZoom - Math.exp(0.2)) < 1e-6);
+
+            hostV.viewerState.zoom = 1.0;
+            hostV.canvas.dispatch('wheel', {
+                deltaY: -100,
+                altKey: true,
+                target: hostV.canvas,
+                preventDefault() { preventCalls++; },
+            });
+            const altWheelZoom = hostV.viewerState.zoom;
+            assert(Math.abs(altWheelZoom - Math.exp(0.05)) < 1e-6);
+
+            hostV.setWheelZoomPolicy(false);
+            hostV.viewerState.zoom = 1.25;
+            hostV.canvas.dispatch('wheel', {
+                deltaY: -100,
+                altKey: false,
+                target: hostV.canvas,
+                preventDefault() { preventCalls++; },
+            });
+            assert.strictEqual(preventCalls, 2, 'wheelZoom=false leaves preventDefault uncalled');
+            assert.strictEqual(hostV.viewerState.zoom, 1.25, 'wheelZoom=false leaves viewer zoom untouched');
+
+            // Public onDispose unsubscribe
+            let disposeFlagA = 0;
+            let disposeFlagB = 0;
+            const unsubDispA = hostV.onDispose(() => { disposeFlagA++; });
+            hostV.onDispose(() => { disposeFlagB++; });
+            unsubDispA();
+            hostV.dispose();
+            assert.strictEqual(disposeFlagA, 0);
+            assert.strictEqual(disposeFlagB, 1);
+        }
+
         console.log('viewer_state: ALL PASSED');
     }).catch((err) => {
         console.error(err);

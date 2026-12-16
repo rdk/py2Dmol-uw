@@ -1122,4 +1122,74 @@ function mkTestMesh(vertCount) {
     assert(respStats.peakFboBytes <= 384 * 1024 * 1024, `expected peakFboBytes <= 384 MiB, got ${respStats.peakFboBytes}`);
 }
 
+// 26. v3.3.0: Owner-scoped invalidateOwner() and single-pass surface layer classification
+{
+    const HOwn = loadMockGL();
+    const segA = HOwn.bbSegs(0, 6);
+    const segB = HOwn.bbSegs(0, 8);
+    const segC = HOwn.bbSegs(0, 10);
+    const colA = segA.map(() => ({ r: 100, g: 150, b: 220 }));
+    const colB = segB.map(() => ({ r: 220, g: 120, b: 100 }));
+    const colC = segC.map(() => ({ r: 120, g: 210, b: 140 }));
+    const vA = HOwn.mkRenderer(HOwn.helix(7, 0.0), segA);
+    const vB = HOwn.mkRenderer(HOwn.helix(9, 0.5), segB);
+    const vC = HOwn.mkRenderer(HOwn.helix(11, 1.0), segC);
+    assert.strictEqual(HOwn.G.render(vA, vA.ctx, 200, 200, colA), true);
+    assert.strictEqual(HOwn.G.render(vB, vB.ctx, 200, 200, colB), true);
+    assert.strictEqual(HOwn.G.render(vC, vC.ctx, 200, 200, colC), true);
+    const before = HOwn.G.meshCacheStats();
+    assert(before.entries >= 2, `expected >= 2 cached owner meshes before invalidateOwner, got ${before.entries}`);
+    HOwn.G.invalidateOwner(vB);
+    const afterB = HOwn.G.meshCacheStats();
+    assert.strictEqual(afterB.entries, before.entries - 1,
+        `invalidateOwner(vB) must evict only vB while preserving vA (before=${before.entries}, after=${afterB.entries})`);
+    HOwn.log.length = 0;
+    const beforeHitCalls = afterB.entries;
+    assert.strictEqual(HOwn.G.render(vA, vA.ctx, 200, 200, colA), true);
+    assert(HOwn.G.meshCacheStats().entries >= beforeHitCalls, 'vA mesh cache remains usable after invalidateOwner(vB)');
+
+    // Single-pass surface classification across standalone render and beginSceneTarget -> compositeDeferred
+    const HLay = loadMockGL({ layers: true });
+    const meshP = mkTestMesh(4);
+    const vPlan = HLay.mkRenderer(HLay.helix(8), [], {
+        _surfaceLayers: new Map([
+            ['s0', { id: 's0', enabled: true, opacity: 1.0, style: 'solid', colorMode: 'solid', solidColor: [0.6, 0.7, 0.8], mesh: meshP }],
+            ['s1', { id: 's1', enabled: true, opacity: 0.45, style: 'fresnel', colorMode: 'solid', solidColor: [0.8, 0.5, 0.5], mesh: meshP }],
+        ]),
+    });
+    vPlan.canvas.width = 240;
+    vPlan.canvas.height = 180;
+    const surfApi = HLay.win.py2dmolLayerSurface;
+    const origCollect = surfApi.collectSurfaces;
+    const origClassify = surfApi.classifySurface;
+    let collectCalls = 0;
+    let classifyCalls = 0;
+    surfApi.collectSurfaces = function (...a) {
+        collectCalls++;
+        return origCollect.apply(this, a);
+    };
+    surfApi.classifySurface = function (...a) {
+        classifyCalls++;
+        return origClassify.apply(this, a);
+    };
+    try {
+        assert.strictEqual(HLay.Layers.renderStandalone(vPlan, vPlan.ctx, 240, 180), true);
+        assert.strictEqual(collectCalls, 1, `standalone render must collect surfaces once per frame, got ${collectCalls}`);
+        assert.strictEqual(classifyCalls, 2, `standalone render must classify 2 surfaces once each (2 total), got ${classifyCalls}`);
+
+        collectCalls = 0;
+        classifyCalls = 0;
+        const fbo = HLay.Layers.beginSceneTarget(240, 180, vPlan, false, []);
+        assert(fbo, 'beginSceneTarget allocates scene FBO when translucent surface is present');
+        assert.strictEqual(HLay.Layers.compositeDeferred(vPlan, 240, 180, [-30, 30]), true);
+        assert.strictEqual(collectCalls, 1, `beginSceneTarget + compositeDeferred must collect surfaces once, got ${collectCalls}`);
+        assert.strictEqual(classifyCalls, 2, `beginSceneTarget + compositeDeferred must classify 2 surfaces once each (2 total), got ${classifyCalls}`);
+    } finally {
+        surfApi.collectSurfaces = origCollect;
+        surfApi.classifySurface = origClassify;
+        HLay.G.releaseOwner(vPlan);
+        HLay.Layers.releaseOwner(vPlan);
+    }
+}
+
 console.log('gpu_state: ALL PASSED');

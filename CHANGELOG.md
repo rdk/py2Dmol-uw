@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.3.0 (2026-12-16)
+
+Unifies the browser host integration seam with owner-scoped GPU cache invalidation, native ligand stick LOD policy, order-independent frame/disposal hooks, configurable canvas wheel-zoom policies, and single-pass layer classification.
+
+### Added
+
+- **Owner-scoped GPU cache invalidation (`src/cartoon/paintgl.js`, `types/py2dmol.embed.d.ts`).** Adds `window.py2dmolCartoonGPU.invalidateOwner(renderer)` to evict only `renderer`-owned `meshCache`/`tubeCache` entries and reset active owner bindings without evicting sibling viewer panes (`tests/gpu_state.js`).
+- **Native ligand LOD policy (`src/cartoon/geom.js`, `src/core/mol.js`, `types/py2dmol.embed.d.ts`).** Supports `rendering.ligandsFlat` and `rendering.ligandMinScale` config options plus `viewer.setLigandLodPolicy({ flat, minScale }, { silent })`, applying floor/flatness rules natively inside `stickLodFlat()` and `drawSticks()` without monkey-patching `_viewportScale` or `_viewHalfSpan` (`tests/viewer_state.js`, `tests/host_interface.js`).
+- **Order-independent `onFrame` and `onDispose` hooks (`src/core/mol.js`, `types/py2dmol.embed.d.ts`).** Exposes `viewer.onFrame(cb)` (receiving `{ reason, durationMs, frameSeq }`) and public `viewer.onDispose(cb)`, returning unsubscribe closures safe across interleaved multi-consumer teardown (`tests/viewer_state.js`).
+- **Configurable wheel-zoom policy (`src/core/mol.js`, `types/py2dmol.embed.d.ts`).** Supports `wheelZoom: false | Py2DmolWheelZoomPolicy` on `show()` / constructor config and `viewer.setWheelZoomPolicy(...)` (`mode: 'linear' | 'exp'`, `step`, `altStep`, `minZoom`, `maxZoom`, `settleMs`, `filter`, `onZoom`) without calling `stopImmediatePropagation()` (`tests/viewer_state.js`, `tests/host_interface.js`).
+
+### Performance
+
+- **Single-pass surface layer classification and reusable shared context (`src/cartoon/paintgl_layers.js`).** Replaces redundant `needsOffscreenTarget()` + `compositeAndPresent()` surface traversals with `_buildSurfaceLayerPlan()`, reuses a static `_sharedCtxScratch` context across layer stages, and clears temporary layer state after present and owner release (`tests/gpu_state.js`).
+
 ## 3.2.4 (2026-12-16)
 
 Resolves WebGL2 translucent surface depth-clear and FBO pool byte-budget issues, camera synchronization feedback/silent flight leaks, timer/gesture disposal bugs, surface generation/promise bookkeeping races, grid cancellation edge cases, and stale-bundle benchmarking.

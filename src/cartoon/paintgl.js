@@ -12237,6 +12237,55 @@ function releaseOwner(renderer) {
     leaveDirectGroup(renderer);
 }
 
+function invalidateOwner(renderer) {
+    if (!renderer) return;
+    if (appOwner === renderer || (activeCacheEntry && activeCacheEntry.owner === renderer)) {
+        activeCacheEntry = null;
+    }
+    if (tubeOwner === renderer || (activeTubeEntry && activeTubeEntry.owner === renderer)) {
+        activeTubeEntry = null;
+    }
+    for (const [k, e] of [...meshCache.entries()]) {
+        if (e && e.owner === renderer) {
+            meshCacheDelete(k);
+            if (spareMesh === e) spareMesh = null;
+            freeMeshGL(e);
+        }
+    }
+    if (spareMesh && spareMesh.owner === renderer) {
+        freeMeshGL(spareMesh);
+        spareMesh = null;
+        if (typeof window !== 'undefined' && window.__spareMesh) window.__spareMesh = null;
+    }
+    for (const [k, e] of [...tubeCache.entries()]) {
+        if (e && e.owner === renderer) {
+            tubeCacheDelete(k);
+            if (spareTube === e) spareTube = null;
+            freeTubeGL(e);
+        }
+    }
+    if (spareTube && spareTube.owner === renderer) {
+        freeTubeGL(spareTube);
+        spareTube = null;
+    }
+    if (appOwner === renderer) {
+        setAppState(null);
+        appColourKey = ''; appPalComplete = true; appPalSig = '';
+        lastFill = null; lastEdges = null;
+        lastFillBytes = 0; lastEdgeBytes = 0;
+        ribbonPart = null; otherPart = null;
+        clearResident();
+        appOwner = null;
+    }
+    if (tubeOwner === renderer) {
+        tubeOwner = null;
+        tubeSig = null;
+        tubeTriKey = null;
+        tubeLive = null;
+        tubeCount = 0;
+    }
+}
+
 function invalidate() {
     setAppState(null); appColourKey = ''; appPalComplete = true; appPalSig = '';
     tubeSig = null; tubeTriKey = null;
@@ -16817,7 +16866,7 @@ window.py2dmolCartoonGPU = {
     isConstrained: () => softwareGL,
     gpuInFlight: pruneGpuFences,
     markGpuFrameEnd,
-    invalidate, setMeshCacheConfig, meshCacheStats, releaseOwner, paramsFromRenderer,
+    invalidate, invalidateOwner, setMeshCacheConfig, meshCacheStats, releaseOwner, paramsFromRenderer,
     occStats: () => {
         let groupPanes = 0;
         for (const g of directGroups.values()) groupPanes += g.viewers.size;

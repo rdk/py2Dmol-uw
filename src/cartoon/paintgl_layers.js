@@ -40,6 +40,78 @@ const _transSurfs = [];
 const _surfClsPool = [];
 const _surfClsMap = new Map();
 const _surfSort = (a, b) => ((a.order || 0) - (b.order || 0)) || ((a.mesh.radius || 0) - (b.mesh.radius || 0));
+const _layerPlan = {
+    active: false,
+    renderer: null,
+    glEpoch: -1,
+    hasPlanarClip: false,
+    needFbo: false,
+    surfs: _surfsScratch,
+    opaqueSurfs: _opaqueSurfs,
+    wireSurfs: _wireSurfs,
+    transSurfs: _transSurfs,
+    clsMap: _surfClsMap,
+};
+
+function _resetLayerPlan() {
+    _layerPlan.active = false;
+    _layerPlan.renderer = null;
+    _layerPlan.glEpoch = -1;
+    _layerPlan.hasPlanarClip = false;
+    _layerPlan.needFbo = false;
+    _surfsScratch.length = 0;
+    _opaqueSurfs.length = 0;
+    _wireSurfs.length = 0;
+    _transSurfs.length = 0;
+    _surfClsMap.clear();
+    for (let i = 0; i < _surfClsPool.length; i++) {
+        const s = _surfClsPool[i];
+        s.palSync = null; s.palTex = null; s.cm = null;
+    }
+}
+
+function _buildSurfaceLayerPlan(gl, renderer, clipPlanes, aux, surf, shared) {
+    _resetLayerPlan();
+    let hasPlanarClip = false;
+    if (Array.isArray(clipPlanes)) {
+        for (let i = 0; i < clipPlanes.length; i++) {
+            if (clipPlanes[i] && clipPlanes[i].cap === 'planar') { hasPlanarClip = true; break; }
+        }
+    }
+    const surfs = surf.collectSurfaces(renderer, _surfsScratch);
+    let needFbo = false;
+    for (let i = 0; i < surfs.length; i++) {
+        const st = surfs[i];
+        let slot = _surfClsPool[i];
+        if (!slot) {
+            slot = {
+                useSurfPal: false, effectiveColorMode: 'solid', palSync: null,
+                palTex: null, usePalAlpha: false, cm: null, fillOpacity: 1, translucent: false,
+            };
+            _surfClsPool[i] = slot;
+        }
+        const cls = surf.classifySurface(gl, renderer, st, aux, shared, slot);
+        _surfClsMap.set(st, cls);
+        if (st.style === 'wireframe') {
+            _wireSurfs.push(st);
+        } else if (cls.translucent) {
+            _transSurfs.push(st);
+            needFbo = true;
+        } else {
+            _opaqueSurfs.push(st);
+            if (hasPlanarClip && st.clipCap === 'planar') needFbo = true;
+        }
+    }
+    if (_opaqueSurfs.length > 1) _opaqueSurfs.sort(_surfSort);
+    if (_wireSurfs.length > 1) _wireSurfs.sort(_surfSort);
+    if (_transSurfs.length > 1) _transSurfs.sort(_surfSort);
+    _layerPlan.active = true;
+    _layerPlan.renderer = renderer;
+    _layerPlan.glEpoch = stLastEpoch;
+    _layerPlan.hasPlanarClip = hasPlanarClip;
+    _layerPlan.needFbo = needFbo;
+    return _layerPlan;
+}
 const _layerStandaloneZ = [-30, 30];
 const _layerPassScratch = {
     fbo: null, hasSceneDepth: undefined, w: 0, h: 0, vx: 0, vy: 0,
@@ -197,6 +269,10 @@ function _deleteAllResources(glNow) {
     peakFboBytes = 0;
     cmapTexMap.clear();
     activeOwners.clear();
+    _resetLayerPlan();
+    _sharedCtxScratch.bridge = null;
+    _sharedCtxScratch.unitDummyCatTex = null;
+    _sharedCtxScratch.unitDummyDepthTex = null;
 }
 
 function _syncEpoch(B) {
@@ -381,19 +457,29 @@ function _bindDummyDepthSamplers(gl, optLocs) {
     gl.activeTexture(gl.TEXTURE0);
 }
 
+function _recordFboPeakEntry(g, b) {
+    _recordFboPeak(g, b && b.key);
+}
+
+const _sharedCtxScratch = {
+    bridge: null,
+    cmapTexMap,
+    unitDummyCatTex: null,
+    unitDummyDepthTex: null,
+    rotBuf: _rotBuf,
+    clipBuf: _clipPlanesUpload,
+    ensurePeelFbos: _ensurePeelFbos,
+    bindDummyDepthSamplers: _bindDummyDepthSamplers,
+    invalidateFbo: _invalidateFbo,
+    recordFboPeak: _recordFboPeakEntry,
+};
+
 function _sharedCtx() {
-    return {
-        bridge: _bridge(),
-        cmapTexMap,
-        unitDummyCatTex,
-        unitDummyDepthTex,
-        rotBuf: _rotBuf,
-        clipBuf: _clipPlanesUpload,
-        ensurePeelFbos: _ensurePeelFbos,
-        bindDummyDepthSamplers: _bindDummyDepthSamplers,
-        invalidateFbo: _invalidateFbo,
-        recordFboPeak: (g, b) => _recordFboPeak(g, b && b.key),
-    };
+    _sharedCtxScratch.bridge = _bridge();
+    _sharedCtxScratch.cmapTexMap = cmapTexMap;
+    _sharedCtxScratch.unitDummyCatTex = unitDummyCatTex;
+    _sharedCtxScratch.unitDummyDepthTex = unitDummyDepthTex;
+    return _sharedCtxScratch;
 }
 
 function _presentSceneToBackbuffer(gl, B, bucket, vx, vy, w, h) {
@@ -523,9 +609,12 @@ window.py2dmolLayers = {
         const gl = B.getGL();
         if (!gl || !_ensurePrograms(B, gl)) return null;
         const surf = _surf();
-        if (renderer && surf && !surf.needsOffscreenTarget(gl, renderer, clipPlanes, _aux(), _sharedCtx())) {
-            lastBeginUsedFbo = false;
-            return null;
+        if (renderer && surf) {
+            const plan = _buildSurfaceLayerPlan(gl, renderer, clipPlanes, _aux(), surf, _sharedCtx());
+            if (!plan.needFbo) {
+                lastBeginUsedFbo = false;
+                return null;
+            }
         }
         _touchFboCycle(renderer);
         const b = _ensureSceneFbo(gl, w, h, true, B);
@@ -535,15 +624,15 @@ window.py2dmolLayers = {
 
     compositeAndPresent(renderer, params) {
         const B = _bridge();
-        if (!B || !params) return false;
+        if (!B || !params) { _resetLayerPlan(); return false; }
         _syncEpoch(B);
         const gl = B.getGL();
-        if (!gl || !_ensurePrograms(B, gl)) return false;
+        if (!gl || !_ensurePrograms(B, gl)) { _resetLayerPlan(); return false; }
         if (renderer) activeOwners.add(renderer);
         let bucket = null;
         if (params.fbo) {
             bucket = fboByHandle.get(params.fbo) || _ensureSceneFbo(gl, params.w, params.h, false, B);
-            if (!bucket) return false;
+            if (!bucket) { _resetLayerPlan(); return false; }
         }
         const pts = _pts();
         try {
@@ -569,30 +658,14 @@ window.py2dmolLayers = {
             const surf = _surf();
             const shared = _sharedCtx();
 
-            const surfs = surf.collectSurfaces(renderer, _surfsScratch);
-            const opaqueSurfs = _opaqueSurfs; opaqueSurfs.length = 0;
-            const wireSurfs = _wireSurfs; wireSurfs.length = 0;
-            const transSurfs = _transSurfs; transSurfs.length = 0;
-            const clsMap = _surfClsMap; clsMap.clear();
-            for (let i = 0; i < surfs.length; i++) {
-                const st = surfs[i];
-                let slot = _surfClsPool[i];
-                if (!slot) {
-                    slot = {
-                        useSurfPal: false, effectiveColorMode: 'solid', palSync: null,
-                        palTex: null, usePalAlpha: false, cm: null, fillOpacity: 1, translucent: false,
-                    };
-                    _surfClsPool[i] = slot;
-                }
-                const cls = surf.classifySurface(gl, renderer, st, aux, shared, slot);
-                clsMap.set(st, cls);
-                if (st.style === 'wireframe') wireSurfs.push(st);
-                else if (cls.translucent) transSurfs.push(st);
-                else opaqueSurfs.push(st);
-            }
-            if (opaqueSurfs.length > 1) opaqueSurfs.sort(_surfSort);
-            if (wireSurfs.length > 1) wireSurfs.sort(_surfSort);
-            if (transSurfs.length > 1) transSurfs.sort(_surfSort);
+            const reusePlan = !!(_layerPlan.active && _layerPlan.renderer === renderer && _layerPlan.glEpoch === stLastEpoch);
+            const plan = reusePlan
+                ? _layerPlan
+                : _buildSurfaceLayerPlan(gl, renderer, params.clipPlanes, aux, surf, shared);
+            const opaqueSurfs = plan.opaqueSurfs;
+            const wireSurfs = plan.wireSurfs;
+            const transSurfs = plan.transSurfs;
+            const clsMap = plan.clsMap;
 
             const shapesApi = (renderer._shapeLayers && renderer._shapeLayers.size > 0) ? _shapes() : null;
             const rotMat3 = aux.rotMat3ColMajor(params.rot, _rotBuf);
@@ -670,15 +743,7 @@ window.py2dmolLayers = {
             return true;
         } finally {
             if (pts && typeof pts.clearPassesScratch === 'function') pts.clearPassesScratch();
-            _surfsScratch.length = 0;
-            _opaqueSurfs.length = 0;
-            _wireSurfs.length = 0;
-            _transSurfs.length = 0;
-            _surfClsMap.clear();
-            for (let i = 0; i < _surfClsPool.length; i++) {
-                const s = _surfClsPool[i];
-                s.palSync = null; s.palTex = null; s.cm = null;
-            }
+            _resetLayerPlan();
             _restoreGLState(gl);
         }
     },
@@ -718,7 +783,6 @@ window.py2dmolLayers = {
         if (!ctx || !ctx.canvas || !ctx.drawImage || ctx.getSerializedSvg) return false;
         const w = ctx.canvas.width, h = ctx.canvas.height;
         if (!(w > 0 && h > 0)) return false;
-        _syncEpoch(B);
         if (!B.ensureAppCanvasAndGL(renderer, ctx, w, h, null, 'standalone')) return false;
         let targetInfo = B.prepareRenderTarget(renderer, ctx, w, h, null);
         if (!targetInfo) return false;
@@ -747,13 +811,15 @@ window.py2dmolLayers = {
         const bgLuma = 0.2126 * bgRgba[0] + 0.7152 * bgRgba[1] + 0.0722 * bgRgba[2];
         B.setPaper([bgRgba[0], bgRgba[1], bgRgba[2]], bgLuma < 128 ? 255 : 0);
 
+        _syncEpoch(B);
         const gl = B.getGL();
         if (!gl || !_ensurePrograms(B, gl)) return false;
         const clipPlanesNow = B.getClipPlanes ? B.getClipPlanes() : [];
-        const needFbo = _surf().needsOffscreenTarget(gl, renderer, clipPlanesNow, _aux(), _sharedCtx());
+        const plan = _buildSurfaceLayerPlan(gl, renderer, clipPlanesNow, _aux(), _surf(), _sharedCtx());
+        const needFbo = plan.needFbo;
         if (needFbo) _touchFboCycle(renderer);
         const bucket = needFbo ? _ensureSceneFbo(gl, vp.w, vp.h, false, B) : null;
-        if (needFbo && !bucket) return false;
+        if (needFbo && !bucket) { _resetLayerPlan(); return false; }
         const fbo = bucket ? bucket.fbo : null;
         const extR = _layerExtentAt(renderer, fr.centre);
         const zR = Math.max(30, Math.min(5000, (Number.isFinite(extR) ? extR : 30) + 4));
@@ -850,6 +916,7 @@ window.py2dmolLayers = {
         if (pts) pts.releaseOwner(gl, canDel, renderer);
         activeOwners.delete(renderer);
         fboCycleRenderers.delete(renderer);
+        if (_layerPlan.renderer === renderer) _resetLayerPlan();
         _cleanupEmptyFboPool(gl, canDel);
     },
 

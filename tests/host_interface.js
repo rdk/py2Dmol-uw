@@ -103,11 +103,11 @@ for (const name of [
     'setFrame', 'showObjects', 'setShownObjects', 'drawnObjects', 'batch', 'render',
     'noteMotion', 'setClipSlab', 'setClipFade', 'clipSlabOn', 'clipTo',
     'validCamera', 'getCamera', 'setCamera', 'exportCameraJSON', 'importCameraJSON',
-    'onCameraChange', 'dispose',
+    'onCameraChange', 'onFrame', 'onDispose', 'setLigandLodPolicy', 'setWheelZoomPolicy', 'dispose',
 ]) {
     assert(viewerMembers.has(name) && viewerMembers.get(name).kind === 'method', `${pkg.types} Py2DmolViewer missing method ${name}`);
 }
-for (const name of ['available', 'hasGL', 'prewarmGL', 'isConstrained', 'occStats']) {
+for (const name of ['available', 'hasGL', 'prewarmGL', 'isConstrained', 'occStats', 'invalidateOwner']) {
     assert(gpuMembers.has(name) && gpuMembers.get(name).kind === 'method', `${pkg.types} Py2DmolCartoonGPU missing method ${name}`);
 }
 assert(showOptsMembers.has('signal'), `${pkg.types} Py2DmolShowOptions missing signal`);
@@ -709,6 +709,27 @@ assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(2200), 2560
         } finally {
             workers.parseTextAsync = origParseTextAsync;
         }
+    }
+
+    // v3.3.0 host seam options propagation & onFrame check
+    {
+        const vHost = sb.window.py2Dmol.show(hostElA, cifA, {
+            controls: false,
+            play: false,
+            orient: false,
+            rendering: { ligandMinScale: 4.5, ligandsFlat: false },
+            wheelZoom: { mode: 'exp', step: 0.0015 },
+        });
+        let frameEvents = 0;
+        const unsubFrame = vHost.onFrame((ev) => {
+            if (ev && ev.reason === 'host-check' && ev.frameSeq >= 1) frameEvents++;
+        });
+        assert.strictEqual(vHost.cartoonLigandMinScale, 4.5);
+        assert.strictEqual(vHost.cartoonLigandsFlat, false);
+        vHost.render('host-check');
+        assert.strictEqual(frameEvents, 1, 'onFrame fires synchronously on render with metadata');
+        unsubFrame();
+        vHost.dispose();
     }
 
     console.log('host_interface: ok');

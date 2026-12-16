@@ -8812,10 +8812,19 @@ const stickHalfThickness = (renderer) => {
 // of them degenerate, to paint one quad. FLAT draws that quad once,
 // double-sided. That was always the point of taking the thickness to zero on
 // a preset; the pixel term below reaches the same path from the other side.
+const effectiveStickScale = (renderer, scale) => {
+    const s = Math.max(1e-6, Number.isFinite(scale) ? scale : 0);
+    const minScale = (renderer && Number.isFinite(renderer.cartoonLigandMinScale) && renderer.cartoonLigandMinScale > 0)
+        ? renderer.cartoonLigandMinScale
+        : 0;
+    return minScale > s ? minScale : s;
+};
 const sectionIsFlat = (hw, ht, scale) => ht <= 0.5 * hw * 0.02
     || ht < STICK_FLAT_PX / (2 * Math.max(1e-6, scale));
-const stickLodFlat = (renderer, scale) =>
-    sectionIsFlat(STICK_HW, stickHalfThickness(renderer), scale);
+const stickLodFlat = (renderer, scale) => {
+    if (renderer && renderer.cartoonLigandsFlat === true) return true;
+    return sectionIsFlat(STICK_HW, stickHalfThickness(renderer), effectiveStickScale(renderer, scale));
+};
 
 function drawSticks(ctx) {
     let stickSegCount = 0;
@@ -9511,11 +9520,13 @@ function drawSticks(ctx) {
     // pair is destructured at the top of this function, ABOVE the generic
     // segment loop, since the side-chain cut needs the half-thickness to know
     // how far its corners will travel.
-    const stickIsFlat = sectionIsFlat(stickHW, stickHT, scale);
+    const forceFlatSticks = !!(renderer && renderer.cartoonLigandsFlat === true);
+    const stickScale = effectiveStickScale(renderer, scale);
+    const stickIsFlat = forceFlatSticks || sectionIsFlat(stickHW, stickHT, stickScale);
     // ...and the same threshold as a half-thickness, for the per-bond test
     // below: that one runs once for every bond in the structure, so it reads
     // a number rather than calling anything.
-    const flatBelowHT = STICK_FLAT_PX / (2 * Math.max(1e-6, scale));
+    const flatBelowHT = forceFlatSticks ? Infinity : STICK_FLAT_PX / (2 * Math.max(1e-6, stickScale));
     // A face is kept while it still looks at the eye, plus a margin: a
     // projected quad undercovers its own outline at grazing, so culling
     // exactly at zero leaves a hairline of paper along the silhouette.
