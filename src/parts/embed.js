@@ -65,6 +65,33 @@ function wireEmbedUI(containerElement, viewerId, Pseudo3DRenderer) {
 window.wireEmbedUI = wireEmbedUI;
 
 let seq = 0;
+const _elementViewers = new WeakMap();
+
+function _allocViewerId(el) {
+    let base = (el && el.id) ? String(el.id) : '';
+    if (!base) {
+        base = 'py2dmol_embed_' + (++seq);
+        if (el) el.id = base;
+        return base;
+    }
+    const viewers = (typeof window !== 'undefined' && window.py2dmol_viewers) ? window.py2dmol_viewers : null;
+    const existing = _getReg(viewers, base);
+    if (existing && existing.renderer && !existing.renderer._disposed
+        && existing.renderer._hostElement && existing.renderer._hostElement !== el) {
+        return base + '__' + (++seq);
+    }
+    return base;
+}
+
+function getViewer(target) {
+    if (!target) return null;
+    const el = typeof target === 'string'
+        ? (typeof document !== 'undefined' ? document.getElementById(target) : null)
+        : target;
+    if (!el) return null;
+    const r = _elementViewers.get(el) || el._py2dmolRenderer || null;
+    return (r && !r._disposed) ? r : null;
+}
 
 // THE LATEST REQUEST ON AN ELEMENT WINS. show, showAsync and mountGridAsync
 // each take the next number for their element when they start, and an
@@ -200,10 +227,8 @@ function show(target, text, options) {
     if (opts.async) return showAsync(el, text, opts);
 
     _claimMount(el);
-    const id = el.id || ('py2dmol_embed_' + (++seq));
-    el.id = id;
     const frames = framesFromText(text, opts);
-    return _mountFrames(el, id, frames, opts);
+    return _mountFrames(el, null, frames, opts);
 }
 
 async function showAsync(target, text, options) {
@@ -245,8 +270,6 @@ async function showAsync(target, text, options) {
     });
     const combinedSignal = localAc ? localAc.signal : callerSignal;
     const parseOpts = combinedSignal ? Object.assign({}, opts, { signal: combinedSignal }) : opts;
-    const id = el.id || ('py2dmol_embed_' + (++seq));
-    el.id = id;
     try {
         const frames = await _awaitWithAbort(
             framesFromTextAsync(text, parseOpts),
@@ -261,7 +284,7 @@ async function showAsync(target, text, options) {
         if (superseded || !_isMountCurrent(el, req)) {
             throw _superseded('py2Dmol.showAsync');
         }
-        return _mountFrames(el, id, frames, opts);
+        return _mountFrames(el, null, frames, opts);
     } finally {
         req.onSupersede = null;
         for (let i = 0; i < cleanups.length; i++) {
@@ -277,6 +300,26 @@ async function mountGridAsync(items, options) {
     if (globalSignal && globalSignal.aborted) {
         throw _abortedError('py2Dmol.mountGridAsync', globalSignal);
     }
+
+    const lastIdxByTarget = new Map();
+    const resolvedTargets = new Array(list.length);
+    for (let i = 0; i < list.length; i++) {
+        const item = list[i];
+        if (!item || typeof item !== 'object') {
+            throw new Error('py2Dmol.mountGridAsync: invalid item at index ' + i);
+        }
+        const payload = item.data !== undefined ? item.data : item.text;
+        if (!_isValidStructureInput(payload)) {
+            throw new Error('py2Dmol.mountGridAsync: invalid or empty structure input at index ' + i);
+        }
+        const tgt = typeof item.target === 'string' ? document.getElementById(item.target) : item.target;
+        if (!tgt) {
+            throw new Error('py2Dmol.mountGridAsync: missing target at index ' + i);
+        }
+        resolvedTargets[i] = tgt;
+        lastIdxByTarget.set(tgt, i);
+    }
+
     const sliceBudgetMs = Math.max(2, globalOpts.sliceBudgetMs || 8);
     if (list.length > 0 && typeof window !== 'undefined' && window.py2dmolWorkers && globalOpts.prewarm !== false) {
         window.py2dmolWorkers.prewarm(Math.min(list.length, 8));
@@ -307,8 +350,8 @@ async function mountGridAsync(items, options) {
     // One request record per ELEMENT, however many items name it: a grid that
     // puts two items in one element is not a newer request on itself.
     const requests = new Map();
-    for (const item of list) {
-        const t = typeof item.target === 'string' ? document.getElementById(item.target) : item.target;
+    for (let i = 0; i < resolvedTargets.length; i++) {
+        const t = resolvedTargets[i];
         if (t && !requests.has(t)) {
             requests.set(t, _claimMount(t, () => {
                 anySuperseded = true;
@@ -334,6 +377,7 @@ async function mountGridAsync(items, options) {
             const itemSignal = _linkAbortSignals([gridSignal, itemOpts.signal || null], cleanups);
             const merged = Object.assign({}, globalOpts, itemOpts);
             const parseMerged = itemSignal ? Object.assign({}, merged, { signal: itemSignal }) : merged;
+            delete merged.signal;
             const payload = item.data !== undefined ? item.data : item.text;
             return framesFromTextAsync(payload, parseMerged).then((frames) => ({ item, frames, merged }));
         });
@@ -373,9 +417,11 @@ async function mountGridAsync(items, options) {
                     ? document.getElementById(entry.item.target) : entry.item.target;
                 if (!tgt) throw new Error('py2Dmol.mountGridAsync: missing target at index ' + idx);
                 if (superseded(tgt)) throw _superseded('py2Dmol.mountGridAsync');
-                const id = tgt.id || ('py2dmol_embed_' + (++seq));
-                tgt.id = id;
-                renderers[idx] = _mountFrames(tgt, id, entry.frames, entry.merged);
+                if (lastIdxByTarget.get(resolvedTargets[idx]) === idx) {
+                    renderers[idx] = _mountFrames(tgt, null, entry.frames, entry.merged);
+                } else {
+                    renderers[idx] = null;
+                }
                 idx++;
             } while (idx < resolved.length
                 && (((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - tStart) < sliceBudgetMs);
@@ -389,11 +435,15 @@ async function mountGridAsync(items, options) {
                 );
             }
         }
+        for (let i = 0; i < resolvedTargets.length; i++) {
+            const winIdx = lastIdxByTarget.get(resolvedTargets[i]);
+            if (winIdx !== undefined && winIdx !== i) {
+                renderers[i] = renderers[winIdx];
+            }
+        }
         return renderers;
     } catch (err) {
-        if (abortedByCaller || (globalSignal && globalSignal.aborted)) {
-            cleanupMountedPartial();
-        }
+        cleanupMountedPartial();
         abortGrid('failed');
         throw err;
     } finally {
@@ -406,16 +456,22 @@ async function mountGridAsync(items, options) {
     }
 }
 
-function _mountFrames(el, id, frames, opts) {
-    const prevReg = (typeof window !== 'undefined' && window.py2dmol_viewers) ? window.py2dmol_viewers[id] : null;
-    const prevElRenderer = el ? el._py2dmolRenderer : null;
-    if (prevReg && prevReg.renderer && typeof prevReg.renderer.dispose === 'function') {
-        try { prevReg.renderer.dispose(); } catch (_) {}
-    }
-    if (prevElRenderer && prevElRenderer !== (prevReg && prevReg.renderer) && typeof prevElRenderer.dispose === 'function') {
+function _mountFrames(el, _requestedId, frames, opts) {
+    const prevElRenderer = el ? (_elementViewers.get(el) || el._py2dmolRenderer) : null;
+    if (prevElRenderer && !prevElRenderer._disposed && typeof prevElRenderer.dispose === 'function') {
         try { prevElRenderer.dispose(); } catch (_) {}
     }
     if (el && el._py2dmolRenderer === prevElRenderer) el._py2dmolRenderer = null;
+    if (el && _elementViewers.get(el) === prevElRenderer) _elementViewers.delete(el);
+
+    const id = _allocViewerId(el);
+    const scopeByAttr = !!(el && el.id && id !== el.id);
+    if (scopeByAttr && typeof el.setAttribute === 'function') {
+        el.setAttribute('data-py2dmol-vid', id);
+    }
+    const scopeSel = scopeByAttr
+        ? `[data-py2dmol-vid="${_escapeCssIdent(id)}"]`
+        : `#${_escapeCssIdent(id)}`;
 
     // ...with chrome, that means the notebook's own markup and wiring; without
     // it, a bare canvas and nothing else.
@@ -432,11 +488,11 @@ function _mountFrames(el, id, frames, opts) {
     const wantsChrome = !!(opts.controls || wantsPlay);
     let releaseEmbedCss = null;
     if (wantsChrome) {
-        releaseEmbedCss = installShell(el, id);
+        releaseEmbedCss = installShell(el, id, scopeSel);
     } else {
         el.innerHTML = '';
         const canvas = document.createElement('canvas');
-        canvas.id = 'canvas';
+        canvas.setAttribute('data-py2dmol-canvas', '1');
         canvas.style.display = 'block';
         canvas.style.touchAction = 'none';
         // `box` MEANS THE SAME THING HERE AS EVERYWHERE ELSE. It is Python's
@@ -515,6 +571,7 @@ function _mountFrames(el, id, frames, opts) {
     });
     delete config.width;
     delete config.height;
+    delete config.signal;
 
     window.py2dmol_configs = window.py2dmol_configs || Object.create(null);
     _setReg(window.py2dmol_configs, id, config);
@@ -524,11 +581,19 @@ function _mountFrames(el, id, frames, opts) {
     if (!entry) throw new Error('py2Dmol.show: the viewer did not start');
     const renderer = entry.renderer;
     renderer._registryConfig = config;
+    renderer._hostElement = el || null;
     if (el) {
+        _elementViewers.set(el, renderer);
         el._py2dmolRenderer = renderer;
         if (typeof renderer._onDispose === 'function') {
             renderer._onDispose(() => {
+                if (_elementViewers.get(el) === renderer) _elementViewers.delete(el);
                 if (el._py2dmolRenderer === renderer) el._py2dmolRenderer = null;
+                if (scopeByAttr && typeof el.getAttribute === 'function'
+                    && el.getAttribute('data-py2dmol-vid') === id) {
+                    el.removeAttribute('data-py2dmol-vid');
+                }
+                if (renderer._hostElement === el) renderer._hostElement = null;
             });
         }
     }
@@ -591,7 +656,7 @@ function _mountFrames(el, id, frames, opts) {
 
 const SHELL = (id) => `
 <div id="viewerWrapper">
-  <div id="canvasContainer"><canvas id="canvas"></canvas></div>
+  <div id="canvasContainer"><canvas data-py2dmol-canvas="1"></canvas></div>
   <div id="controlsContainer">
     <button id="playButton" class="controlButton">&#9654;</button>
     <input type="range" id="frameSlider" min="0" max="0" value="0">
@@ -648,25 +713,26 @@ function _escapeCssIdent(s) {
     return str.replace(/([^A-Za-z0-9_-])/g, '\\$1').replace(/^(\d)/, '\\3$1 ');
 }
 
-const SHELL_CSS = (rawId) => {
+const SHELL_CSS = (rawId, scope) => {
     const id = _escapeCssIdent(rawId);
+    const S = scope || `#${id}`;
     return `
 /* WRAPS WHEN THERE IS NO ROOM. The panel column is a fixed 190px and the
    canvas is whatever the caller asked for, so on a container narrower than the
    two together the panel stuck out of the side of the host page's layout.
    Wrapping puts it under the canvas instead. */
-#${id} { display: flex; flex-direction: row; align-items: flex-start;
+${S} { display: flex; flex-direction: row; align-items: flex-start;
   flex-wrap: wrap; gap: 12px;
   font: 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-#${id} * { box-sizing: border-box; }
-#${id} #viewerWrapper { display: flex; flex-direction: column; gap: 6px; flex: 0 0 auto; }
-#${id} #canvasContainer { border: 1px solid #ddd; border-radius: 10px; overflow: hidden;
+${S} * { box-sizing: border-box; }
+${S} #viewerWrapper { display: flex; flex-direction: column; gap: 6px; flex: 0 0 auto; }
+${S} #canvasContainer { border: 1px solid #ddd; border-radius: 10px; overflow: hidden;
   background: #fff; position: relative; }
-#${id} #canvas { display: block; cursor: grab; touch-action: none; }
-#${id} #canvas:active { cursor: grabbing; }
-#${id} #controlsContainer { display: flex; align-items: center; gap: 4px; padding: 0 2px; }
-#${id} #frameSlider { flex: 1 1 120px; min-width: 90px; margin: 0; }
-#${id} #frameCounter { color: #374151; min-width: 46px; }
+${S} canvas[data-py2dmol-canvas], ${S} #canvas { display: block; cursor: grab; touch-action: none; }
+${S} canvas[data-py2dmol-canvas]:active, ${S} #canvas:active { cursor: grabbing; }
+${S} #controlsContainer { display: flex; align-items: center; gap: 4px; padding: 0 2px; }
+${S} #frameSlider { flex: 1 1 120px; min-width: 90px; margin: 0; }
+${S} #frameCounter { color: #374151; min-width: 46px; }
 /* THE WIDGET STAYS INSIDE THE BOX IT WAS GIVEN. The Style panel is built
    closed and is 469px tall open - taller than most viewers - so on a container
    with a fixed height it simply hung out of the bottom and over whatever the
@@ -676,10 +742,10 @@ const SHELL_CSS = (rawId) => {
    none, and the host grows to fit as it should. */
 /* COMPACT: measured, not guessed - see viewer.html, whose numbers these
    mirror. The panel is the whole menu in an embed. */
-#${id} #rightPanelContainer { display: flex; flex-direction: column; gap: 3px;
+${S} #rightPanelContainer { display: flex; flex-direction: column; gap: 3px;
   width: 190px; border: 1px solid #e5e7eb; border-radius: 8px; padding: 4px;
   background: #f9fafb; flex: 0 0 auto; max-height: 100%; overflow-y: auto; }
-#${id} .control-group { display: flex; flex-direction: column; gap: 3px; }
+${S} .control-group { display: flex; flex-direction: column; gap: 3px; }
 /* THE HOST PAGE'S RULES REACH IN, AND THIS IS WHERE THEY STOP.
    Every selector here is scoped so the shell cannot take a host page's
    dropdowns - but the traffic goes both ways, and nothing defended the other
@@ -692,58 +758,58 @@ const SHELL_CSS = (rawId) => {
    and took 4.8px on the right and 6.4px underneath; Rotate is a label and
    took none, so the row came out unevenly spaced and the column 13px taller.
    Reset what we do not set, scoped, so an embed looks the same in any page. */
-#${id} button, #${id} select, #${id} input, #${id} label {
+${S} button, ${S} select, ${S} input, ${S} label {
   margin: 0; box-sizing: border-box; font-family: inherit; }
 /* ONE CONTROL HEIGHT, scoped to this viewer - see viewer.html. Five rules
    used to repeat the number and had drifted to three. */
-#${id} { --ctl-h: 24px; --ctl-h-sm: 22px; }
-#${id} select, #${id} .controlButton { font-size: 12px; padding: 3px 6px; height: var(--ctl-h);
+${S} { --ctl-h: 24px; --ctl-h-sm: 22px; }
+${S} select, ${S} .controlButton { font-size: 12px; padding: 3px 6px; height: var(--ctl-h);
   border: 1px solid #e5e7eb; border-radius: 6px; background: #fff; color: #374151;
   cursor: pointer; font-family: inherit; }
-#${id} .controlButton { min-width: 40px; display: inline-flex; align-items: center;
+${S} .controlButton { min-width: 40px; display: inline-flex; align-items: center;
   justify-content: center; white-space: nowrap; font-weight: 500; }
-#${id} .controlButton:hover:not(:disabled) { background: #f3f4f6; }
-#${id} #styleToggle { width: 100%; }
+${S} .controlButton:hover:not(:disabled) { background: #f3f4f6; }
+${S} #styleToggle { width: 100%; }
 /* ON IS ON, however the button spells it - Clip latches (aria-pressed), Style
    and Capture open a panel (aria-expanded). Keyed on the state, not on one
    button's id, which is what left Capture unlit with its panel open. */
-#${id} .controlButton[aria-pressed="true"],
-#${id} .controlButton[aria-expanded="true"] { background: #e5e7eb; border-color: #d1d5db; }
-#${id} .btn-row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; }
-#${id} .btn-toggle { padding: 0; border: none; background: transparent; display: block; }
-#${id} .btn-toggle input[type="checkbox"] { position: absolute; opacity: 0; width: 0; height: 0; }
+${S} .controlButton[aria-pressed="true"],
+${S} .controlButton[aria-expanded="true"] { background: #e5e7eb; border-color: #d1d5db; }
+${S} .btn-row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; }
+${S} .btn-toggle { padding: 0; border: none; background: transparent; display: block; }
+${S} .btn-toggle input[type="checkbox"] { position: absolute; opacity: 0; width: 0; height: 0; }
 /* The face is the LOOK; the SIZE belongs to the context - see viewer.html,
    whose two contexts these mirror. Declaring a height here and overriding it
    below is two rules arguing over one number. */
-#${id} .btn-toggle input[type="checkbox"] + span { display: block;
+${S} .btn-toggle input[type="checkbox"] + span { display: block;
   border: 1px solid #e5e7eb; border-radius: 6px; background: #fff; text-align: center;
   font-weight: 500; cursor: pointer; box-sizing: border-box; }
-#${id} .btn-toggle input[type="checkbox"]:checked + span { background: #e5e7eb;
+${S} .btn-toggle input[type="checkbox"]:checked + span { background: #e5e7eb;
   border-color: #d1d5db; }
-#${id} .btn-row .btn-toggle input[type="checkbox"] + span {
+${S} .btn-row .btn-toggle input[type="checkbox"] + span {
   height: var(--ctl-h); line-height: 16px; padding: 3px 6px; }
-#${id} #stylePanel .btn-toggle input[type="checkbox"] + span {
+${S} #stylePanel .btn-toggle input[type="checkbox"] + span {
   height: var(--ctl-h-sm); line-height: 16px; padding: 2px; }
 /* The mount is not a box - see viewer.html. */
-#${id} #stylePanelMount { display: contents; }
-#${id} #stylePanel { display: flex; flex-direction: column; gap: 3px; padding: 5px;
+${S} #stylePanelMount { display: contents; }
+${S} #stylePanel { display: flex; flex-direction: column; gap: 3px; padding: 5px;
   border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; }
-#${id} #stylePanel .toggle-item { display: flex; flex-wrap: wrap; align-items: center;
+${S} #stylePanel .toggle-item { display: flex; flex-wrap: wrap; align-items: center;
   gap: 5px; min-height: 16px; }
-#${id} #stylePanel .half { flex: 1 1 100%; min-width: 0; display: flex;
+${S} #stylePanel .half { flex: 1 1 100%; min-width: 0; display: flex;
   align-items: center; gap: 5px; }
-#${id} #stylePanel label:not(.btn-toggle) { width: 52px; flex-shrink: 0;
+${S} #stylePanel label:not(.btn-toggle) { width: 52px; flex-shrink: 0;
   font-weight: 500; color: #6b7280; }
-#${id} #stylePanel select { flex: 1 1 0; min-width: 0; height: var(--ctl-h); padding: 0 4px; }
-#${id} #stylePanel input[type="range"] { flex: 1 1 0; min-width: 0; margin: 0; }
-#${id} #stylePanel .btn-toggle { flex: 1 1 62px; min-width: 0; }
-#${id} #stylePanel .toggle-item select ~ .btn-toggle { flex: 1 1 100%; }
-#${id} [hidden] { display: none !important; }
-#${id} input[type="range"] { -webkit-appearance: none; appearance: none; background: transparent;
+${S} #stylePanel select { flex: 1 1 0; min-width: 0; height: var(--ctl-h); padding: 0 4px; }
+${S} #stylePanel input[type="range"] { flex: 1 1 0; min-width: 0; margin: 0; }
+${S} #stylePanel .btn-toggle { flex: 1 1 62px; min-width: 0; }
+${S} #stylePanel .toggle-item select ~ .btn-toggle { flex: 1 1 100%; }
+${S} [hidden] { display: none !important; }
+${S} input[type="range"] { -webkit-appearance: none; appearance: none; background: transparent;
   cursor: pointer; padding: 0; }
-#${id} input[type="range"]::-webkit-slider-runnable-track { height: 5px; background: #e5e7eb;
+${S} input[type="range"]::-webkit-slider-runnable-track { height: 5px; background: #e5e7eb;
   border-radius: 3px; }
-#${id} input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none;
+${S} input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none;
   width: 13px; height: 13px; border-radius: 50%; background: #3b82f6; border: 2px solid #fff;
   margin-top: -4px; }
 `;
@@ -752,12 +818,12 @@ const SHELL_CSS = (rawId) => {
 const _embedCssRefs = new Map();
 
 /** Put the shell and its stylesheet into the container, once per active owner. */
-function installShell(el, id) {
+function installShell(el, id, scope) {
     const key = 'py2dmol-embed-css-' + id;
     if (!document.getElementById(key)) {
         const style = document.createElement('style');
         style.id = key;
-        style.textContent = SHELL_CSS(id);
+        style.textContent = SHELL_CSS(id, scope);
         document.head.appendChild(style);
     }
     _embedCssRefs.set(key, (_embedCssRefs.get(key) || 0) + 1);
@@ -1696,7 +1762,7 @@ function syncCameras(viewers, opts) {
 }
 
 window.py2Dmol = {
-    show, showAsync, mountGridAsync, configure, syncCameras,
+    show, showAsync, mountGridAsync, getViewer, configure, syncCameras,
     registerColormap, getColormap, listColormaps,
     fetch: fetchStructure, fetchBinary: fetchBinaryStructure,
     frameFromText, framesFromText, framesFromTextAsync,

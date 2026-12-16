@@ -540,7 +540,9 @@ function _resolveConcreteCenter(renderer, object, frame) {
 
 function _cancelAndNotifyExternal(renderer) {
     if (!renderer) return;
-    if (typeof renderer._onExternalCameraSync === 'function') {
+    if (typeof renderer.notifyExternalCameraSync === 'function') {
+        try { renderer.notifyExternalCameraSync(); } catch (_) {}
+    } else if (typeof renderer._onExternalCameraSync === 'function') {
         try { renderer._onExternalCameraSync(); } catch (_) {}
     }
     renderer._focusAnim = null;
@@ -550,7 +552,13 @@ function _cancelAndNotifyExternal(renderer) {
 
 function cancelOrient(renderer) {
     if (!renderer) return;
-    if (renderer._orientAnim) renderer._orientAnim.active = false;
+    if (renderer._orientAnim) {
+        if (renderer._orientAnim._rafId && typeof cancelAnimationFrame === 'function') {
+            try { cancelAnimationFrame(renderer._orientAnim._rafId); } catch (_) {}
+            renderer._orientAnim._rafId = 0;
+        }
+        renderer._orientAnim.active = false;
+    }
     renderer.isOrientAnimating = false;
 }
 
@@ -589,22 +597,32 @@ function _applyFinalCameraState(renderer, A) {
             vs.focalLength = A.targetFocalLength;
         }
 
-        if (A.hasClip) {
-            renderer.clipAuto = null;
-            if (A.targetClip) {
-                const nz = Number(A.targetClip[0]), fz = Number(A.targetClip[1]);
-                if (Number.isFinite(nz) && Number.isFinite(fz)) {
-                    const MIN = 0.5;
-                    renderer.clipNear = Math.max(nz, fz + MIN);
-                    renderer.clipFar = Math.min(fz, renderer.clipNear - MIN);
-                    if (typeof A.targetClip[2] === 'number' && Number.isFinite(A.targetClip[2])) {
-                        renderer.clipFade = Math.max(0, Math.min(1, A.targetClip[2]));
+        if (A.hasClip || A.hasClipFade) {
+            if (A.hasClip) {
+                renderer.clipAuto = null;
+                if (A.targetClip) {
+                    const nz = Number(A.targetClip[0]), fz = Number(A.targetClip[1]);
+                    if (Number.isFinite(nz) && Number.isFinite(fz)) {
+                        const MIN = 0.5;
+                        renderer.clipNear = Math.max(nz, fz + MIN);
+                        renderer.clipFar = Math.min(fz, renderer.clipNear - MIN);
+                        if (typeof A.targetClip[2] === 'number' && Number.isFinite(A.targetClip[2])) {
+                            renderer.clipFade = Math.max(0, Math.min(1, A.targetClip[2]));
+                        } else if (A.hasClipFade) {
+                            renderer.clipFade = A.targetClipFade;
+                        }
                     }
+                } else {
+                    renderer.clipNear = null;
+                    renderer.clipFar = null;
+                    if (A.hasClipFade) renderer.clipFade = A.targetClipFade;
                 }
-            } else {
-                renderer.clipNear = null;
-                renderer.clipFar = null;
+            } else if (A.hasClipFade) {
+                renderer.clipFade = A.targetClipFade;
             }
+            renderer._lastCommittedClipNear = renderer.clipNear;
+            renderer._lastCommittedClipFar = renderer.clipFar;
+            renderer._lastCommittedClipFade = renderer.clipFade;
             const curObj = renderer.objectsData && renderer.objectsData[renderer.currentObjectName];
             if (curObj && curObj.viewerState) {
                 curObj.viewerState.clipNear = renderer.clipNear;
@@ -701,8 +719,10 @@ function flyToCamera(renderer, target, opts = {}) {
         || halfSpanOf(maxExt, null, renderer.viewerState.zoom || 1);
     const concreteTargetHalf = targetHalf || halfSpanOf(maxExt, null, targetZoom);
 
-    const hasClip = target && target.clip !== undefined;
+    const hasClip = !!(target && target.clip !== undefined);
     const targetClip = hasClip ? target.clip : undefined;
+    const hasClipFade = !!(target && typeof target.clipFade === 'number' && Number.isFinite(target.clipFade));
+    const targetClipFade = hasClipFade ? Math.max(0, Math.min(1, target.clipFade)) : undefined;
     const targetOrtho = (target && typeof target.ortho === 'number') ? target.ortho : undefined;
     const targetFocalLength = (target && typeof target.focalLength === 'number') ? target.focalLength : undefined;
 
@@ -710,6 +730,7 @@ function flyToCamera(renderer, target, opts = {}) {
     const defaultDur = Math.max(400, Math.min(2500, (angle * 180 / Math.PI) * 12));
     const duration = (typeof opts.durationMs === 'number') ? opts.durationMs : defaultDur;
 
+    cancelOrient(renderer);
     _cancelAndNotifyExternal(renderer);
 
     const spec = {
@@ -734,12 +755,15 @@ function flyToCamera(renderer, target, opts = {}) {
         targetFocalLength,
         hasClip,
         targetClip,
+        hasClipFade,
+        targetClipFade,
         reason: opts.reason || 'camera-fly',
         syncReason: opts.syncReason || opts.reason || 'camera-fly',
         silent: !!opts.silent,
         duration,
         startTime: performance.now(),
         active: false,
+        _rafId: 0,
     };
 
     if (!animate || !(duration > 0) || typeof requestAnimationFrame !== 'function') {
@@ -756,13 +780,14 @@ function flyToCamera(renderer, target, opts = {}) {
     if (renderer.smoothAnimationOk && !renderer.smoothAnimationOk()) {
         rotationAnimation.startTime = performance.now() - duration;
     }
-    requestAnimationFrame(() => animateRotation(rotationAnimation));
+    rotationAnimation._rafId = requestAnimationFrame(() => animateRotation(rotationAnimation));
 }
 
 function animateRotation(rotationAnimation) {
     const viewerApi = rotationAnimation.api;
-    if (!rotationAnimation.active || !viewerApi || !viewerApi.renderer) {
+    if (!rotationAnimation.active || !viewerApi || !viewerApi.renderer || viewerApi.renderer._disposed) {
         rotationAnimation.active = false;
+        rotationAnimation._rafId = 0;
         rotationAnimation.startHalf = null;
         rotationAnimation.targetHalf = null;
         if (viewerApi && viewerApi.renderer) {
@@ -839,7 +864,7 @@ function animateRotation(rotationAnimation) {
     }
 
     renderer.render(rotationAnimation.reason || 'orient-frame');
-    requestAnimationFrame(() => animateRotation(rotationAnimation));
+    rotationAnimation._rafId = requestAnimationFrame(() => animateRotation(rotationAnimation));
 }
 
 function _norm3v(v) {

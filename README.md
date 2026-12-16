@@ -382,12 +382,15 @@ No Python, no build step — one script tag and one call:
 </script>
 ```
 
-`show()` works out whether it was handed a PDB or an mmCIF by looking at it and
-returns the viewer. Beyond `setStyle` and `setFrame` you get `setColor` (a mode,
-or any colour on a chain, a list of positions or a range), `setContacts`
-(lines between residues, weighted and coloured), `showObjects` (two structures
-in one picture) and `select`. Pass `controls: true` for the same Style panel the
-notebook has, and the frame strip appears by itself for a multi-model file.
+`show()` works out whether it was handed a PDB, mmCIF, or BinaryCIF payload and
+returns the viewer (or a `Promise<Py2DmolViewer>` when passed `{ async: true }`,
+matching `showAsync()`). Beyond `setStyle` and `setFrame` you get `setColor`,
+`setContacts`, `showObjects`, `select`/`unselect`, `hide`/`show`, `clip`/`focus`/`orient`,
+`setClipSlab(null)` / `setClipFade(fade)`, camera state (`getCamera`/`setCamera`,
+`py2Dmol.syncCameras`, `{ lenient: true }` for salvaging legacy payloads with warnings),
+and `getViewer(target)`. Pass `controls: true` for the Style panel, `{ autoDispose: false }`
+if a host framework detaches and reattaches mounted containers across tasks, and note
+that `rendering.gpuDirect: false` disables direct GPU presentation page-wide.
 
 Two bundles, differing only in the painter:
 

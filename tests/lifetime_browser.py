@@ -928,11 +928,14 @@ const staticFrame = () => ({
     plddts: [90,85,88,92],
     bonds: [],
 });
-const mountNotebook = (parent, id, gpu) => {
+const mountNotebook = (parent, id, gpu, extraCfg) => {
     parent.insertAdjacentHTML('beforeend', makeNotebookShell(id));
     window.py2dmol_configs = window.py2dmol_configs || {};
     window.py2dmol_staticData = window.py2dmol_staticData || {};
-    window.py2dmol_configs[id] = { viewer_id: id, display: { size: [100, 100], controls: false }, rendering: { gpu } };
+    window.py2dmol_configs[id] = Object.assign(
+        { viewer_id: id, display: { size: [100, 100], controls: false }, rendering: { gpu } },
+        extraCfg || {}
+    );
     window.py2dmol_staticData[id] = [{ name: '0', frames: [staticFrame()] }];
     const container = document.getElementById(id);
     window.initializePy2DmolViewer(container, id);
@@ -989,8 +992,45 @@ const removedCellDisposed = !!(L.nbViewers[3] && L.nbViewers[3]._disposed);
 const removedRegGone = !window.py2dmol_viewers['nb_v_3'];
 const remainingAlive = L.nbViewers.filter((v, idx) => idx !== 3 && v && !v._disposed).length;
 
-// Remove the other 24 CPU viewers cleanly, then verify 1 GPU cell removal auto-disposes too
-L.nbCells.forEach((c, idx) => { if (idx !== 3) c.remove(); });
+// LIFE-1: detach + re-append in a later task stays alive; { autoDispose: false } survives removal
+const cReattach = L.nbCells[5];
+cReattach.remove();
+await sleep(5);
+root.appendChild(cReattach);
+await sleep(50); await raf();
+const reattachedAlive = !!(L.nbViewers[5] && !L.nbViewers[5]._disposed);
+
+const keepCell = document.createElement('div');
+root.appendChild(keepCell);
+const vKeep = mountNotebook(keepCell, 'nb_v_keep', false, { autoDispose: false });
+keepCell.remove();
+await sleep(50); await raf();
+const optOutAlive = !!(vKeep && !vKeep._disposed);
+if (vKeep && !vKeep._disposed) vKeep.dispose();
+
+// LIFE-2: throwing mailbox on one viewer must not block sibling update or removal disposal
+const errSnapLen = window.__testErrors.length;
+const throwCell = document.createElement('div');
+root.appendChild(throwCell);
+const vThrow = mountNotebook(throwCell, 'nb_v_throw', false);
+window.py2dmol_viewers['nb_v_throw'].handleIncrementalStateUpdate = () => { throw new Error('boom-mailbox'); };
+const mbThrow = document.getElementById('py2dmol_live_nb_v_throw');
+mbThrow.setAttribute('data-seq', '1');
+mbThrow.textContent = JSON.stringify({ seq: 1, frames: { '0': [staticFrame()] }, meta: {} });
+const mbSib = document.getElementById('py2dmol_live_nb_v_8');
+mbSib.setAttribute('data-seq', '1');
+mbSib.textContent = JSON.stringify({ seq: 1, frames: { '0': [staticFrame()] }, meta: {} });
+L.nbCells[9].remove();
+await sleep(50); await raf();
+const siblingUpdatedAfterThrow = !!(L.nbViewers[8] && L.nbViewers[8].objectsData['0'].frames.length === 2);
+const removedAfterThrowDisposed = !!(L.nbViewers[9] && L.nbViewers[9]._disposed);
+window.__testErrors.length = errSnapLen;
+throwCell.remove();
+await sleep(50); await raf();
+
+// Remove the other CPU viewers cleanly, then verify 1 GPU cell removal auto-disposes too
+L.nbCells.forEach((c, idx) => { if (idx !== 3 && idx !== 5 && idx !== 9) c.remove(); });
+cReattach.remove();
 moveEl.remove();
 await sleep(50); await raf();
 const allCpuDisposed = L.nbViewers.every((v) => v && v._disposed);
@@ -1009,6 +1049,10 @@ return {
     probeCallbacksAt25: probe25,
     mailboxRouted,
     movedStillAlive,
+    reattachedAlive,
+    optOutAlive,
+    siblingUpdatedAfterThrow,
+    removedAfterThrowDisposed,
     removedCellDisposed,
     removedRegGone,
     remainingAlive,
@@ -1421,6 +1465,10 @@ def check_notebook_25(res):
         f"PF17: expected 1 observer callback per DOM change with 25 notebook viewers: {p25}")
     assert res["mailboxRouted"], f"mailbox update did not route to target viewer only: {res}"
     assert res["movedStillAlive"], f"reparenting a viewer container should not auto-dispose it: {res}"
+    assert res["reattachedAlive"], f"LIFE-1: detach + re-append in later task should stay alive: {res}"
+    assert res["optOutAlive"], f"LIFE-1: autoDispose=false should stay alive after removal: {res}"
+    assert res["siblingUpdatedAfterThrow"] and res["removedAfterThrowDisposed"], (
+        f"LIFE-2: throwing mailbox blocked sibling update or removal disposal: {res}")
     assert res["removedCellDisposed"] and res["removedRegGone"] and res["remainingAlive"] == 24, (
         f"removing a cell output did not auto-dispose only that viewer: {res}")
     assert res["allCpuDisposed"] and res["gpuCellRemovedDisposed"], f"cleanup did not dispose all viewers: {res}"

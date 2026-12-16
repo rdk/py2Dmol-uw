@@ -276,7 +276,7 @@ const frame = () => new Promise((r) => {
   requestAnimationFrame(() => requestAnimationFrame(fin));
   setTimeout(fin, 250);
 });
-const canvasIn = (id) => document.getElementById(id).querySelector('#canvas');
+const canvasIn = (id) => document.getElementById(id).querySelector('[data-py2dmol-canvas], #canvas');
 // ...and wait for the ink rather than for a number of frames. The second
 // viewer measured zero on a fixed two-frame wait while the first measured
 // seventeen thousand, purely because the first had a setStyle and four more
@@ -739,7 +739,7 @@ setTimeout(finish, 80000);
     // ...and a click really does reach it, through the renderer's own handler
     ov.unselect();
     await frame();
-    const ocanvas = document.getElementById('orient').querySelector('#canvas');
+    const ocanvas = document.getElementById('orient').querySelector('[data-py2dmol-canvas], #canvas');
     const obox = ocanvas.getBoundingClientRect();
     const ox = Math.round(obox.left + obox.width / 2);
     const oy = Math.round(obox.top + obox.height / 2);

@@ -399,6 +399,7 @@ function _parseClipPoint(raw) {
             // A SLAB SET BY HAND IS AN ANSWER GIVEN, and the next frame must
             // not overwrite it: any explicit set drops the auto tracking. Auto
             // itself goes through autoClip, which puts it back afterwards.
+            if (near === null && far === undefined) far = null;
             let nextNear = null;
             let nextFar = null;
             if (near === null || far === null) {
@@ -418,11 +419,16 @@ function _parseClipPoint(raw) {
             }
             const curNear = Number.isFinite(this.clipNear) ? this.clipNear : null;
             const curFar = Number.isFinite(this.clipFar) ? this.clipFar : null;
-            const slabChanged = curNear !== nextNear || curFar !== nextFar;
+            const comNear = this._lastCommittedClipNear !== undefined ? this._lastCommittedClipNear : null;
+            const comFar = this._lastCommittedClipFar !== undefined ? this._lastCommittedClipFar : null;
+            const slabChanged = curNear !== nextNear || curFar !== nextFar
+                || comNear !== nextNear || comFar !== nextFar;
             const autoChanged = this.clipAuto != null;
             this.clipAuto = null;
             this.clipNear = nextNear;
             this.clipFar = nextFar;
+            this._lastCommittedClipNear = nextNear;
+            this._lastCommittedClipFar = nextFar;
             // written through to the object as well, so switching away and back
             // finds it where it was left
             const obj = this.objectsData && this.objectsData[this.currentObjectName];
@@ -458,10 +464,13 @@ function _parseClipPoint(raw) {
             const curFade = Number.isFinite(this.clipFade)
                 ? Math.max(0, Math.min(1, this.clipFade))
                 : null;
+            const comFade = (typeof this._lastCommittedClipFade === 'number')
+                ? this._lastCommittedClipFade : 0.1;
             this.clipFade = nextFade;
+            this._lastCommittedClipFade = nextFade;
             const obj = this.objectsData && this.objectsData[this.currentObjectName];
             if (obj && obj.viewerState) obj.viewerState.clipFade = this.clipFade;
-            if (curFade === nextFade) return;
+            if (curFade === nextFade && comFade === nextFade) return;
             this.render('clip fade');
         },
 

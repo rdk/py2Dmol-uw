@@ -235,6 +235,86 @@ function validCamera(raw) {
     return out;
 }
 
+function _sanitizeLenientCamera(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    if (raw.v !== undefined && raw.v !== 1) return null;
+    const rawRot = raw.rotation || raw.rotation_matrix;
+    const rot = (typeof orthonormalizeSO3 === 'function')
+        ? orthonormalizeSO3(rawRot, 0.05)
+        : _validateFallbackRotMat3(rawRot);
+    if (!rot) return null;
+
+    const clean = { rotation: rot };
+    if (raw.v === 1) clean.v = 1;
+    const warnings = [];
+
+    if (raw.center !== undefined) {
+        const cRes = _normCenterInput(raw.center);
+        if (cRes.ok) clean.center = raw.center;
+        else warnings.push('ignored invalid center');
+    }
+    if (raw.extent !== undefined) {
+        if (raw.extent === null) clean.extent = null;
+        else {
+            const e = Number(raw.extent);
+            if (Number.isFinite(e) && e >= 1e-3 && e <= 1e6) clean.extent = e;
+            else warnings.push('ignored invalid extent');
+        }
+    }
+    const rawAsp = raw.aspect !== undefined ? raw.aspect : (raw.extentAspect !== undefined ? raw.extentAspect : raw.extent_aspect);
+    if (rawAsp !== undefined) {
+        const aRes = _normAspectInput(rawAsp);
+        if (aRes.ok) clean.aspect = rawAsp;
+        else warnings.push('ignored invalid aspect');
+    }
+    if (raw.zoom !== undefined) {
+        if (raw.zoom === null) clean.zoom = null;
+        else {
+            const z = Number(raw.zoom);
+            if (Number.isFinite(z) && z >= 1e-4 && z <= 1e4) clean.zoom = z;
+            else warnings.push('ignored invalid zoom');
+        }
+    }
+    if (raw.ortho !== undefined) {
+        if (raw.ortho === null) clean.ortho = null;
+        else {
+            const o = Number(raw.ortho);
+            if (Number.isFinite(o) && o >= 0 && o <= 1) clean.ortho = o;
+            else warnings.push('ignored invalid ortho');
+        }
+    }
+    const rawFl = raw.focalLength !== undefined ? raw.focalLength : raw.focal_length;
+    if (rawFl !== undefined) {
+        if (rawFl === null) clean.focalLength = null;
+        else {
+            const fl = Number(rawFl);
+            if (Number.isFinite(fl) && fl >= 1.0 && fl <= 1e7) clean.focalLength = fl;
+            else warnings.push('ignored invalid focalLength');
+        }
+    }
+    if (raw.clip !== undefined) {
+        const cClip = _normClipInput({ clip: raw.clip });
+        if (cClip.ok) clean.clip = raw.clip;
+        else warnings.push('ignored invalid clip');
+    } else if (raw.clipNear !== undefined || raw.clipFar !== undefined) {
+        const nfRes = _normClipInput({ clipNear: raw.clipNear, clipFar: raw.clipFar });
+        if (nfRes.ok) {
+            if (raw.clipNear !== undefined) clean.clipNear = raw.clipNear;
+            if (raw.clipFar !== undefined) clean.clipFar = raw.clipFar;
+        } else {
+            warnings.push('ignored invalid clipNear/clipFar');
+        }
+    }
+    if (raw.clipFade !== undefined && raw.clipFade !== null) {
+        const f = _normClipFade(raw.clipFade, NaN);
+        if (Number.isFinite(f)) clean.clipFade = f;
+        else warnings.push('ignored invalid clipFade');
+    }
+
+    const cam = validCamera(clean);
+    return cam ? { cam, warnings } : null;
+}
+
 function _cameraKey(c) {
     if (!c) return '';
     const r = c.rotation;
@@ -376,6 +456,9 @@ function _syncApplyCamera(renderer, cam, opts) {
             } else if (r.partial.clipFadeExplicit) {
                 renderer.clipFade = r.clipFade;
             }
+            renderer._lastCommittedClipNear = renderer.clipNear;
+            renderer._lastCommittedClipFar = renderer.clipFar;
+            renderer._lastCommittedClipFade = renderer.clipFade;
             const curObj = renderer.objectsData && renderer.objectsData[renderer.currentObjectName];
             if (curObj && curObj.viewerState) {
                 curObj.viewerState.clipNear = renderer.clipNear;
@@ -384,7 +467,9 @@ function _syncApplyCamera(renderer, cam, opts) {
             }
             if (typeof renderer._syncClipButton === 'function') renderer._syncClipButton();
         }
-        if (typeof renderer._onExternalCameraSync === 'function') {
+        if (typeof renderer.notifyExternalCameraSync === 'function') {
+            try { renderer.notifyExternalCameraSync(); } catch (_) {}
+        } else if (typeof renderer._onExternalCameraSync === 'function') {
             try { renderer._onExternalCameraSync(); } catch (_) {}
         }
         renderer.spinVelocityX = 0;
@@ -402,16 +487,22 @@ function _syncApplyCamera(renderer, cam, opts) {
     };
 
     const renderReason = opts.silent ? 'camera-sync' : (opts.syncReason || opts.reason || 'camera-set');
-    if (typeof renderer.batch === 'function') {
-        renderer.batch(() => {
+    const prevSyncTok = renderer._activeSyncToken;
+    if (opts && opts._syncToken) renderer._activeSyncToken = opts._syncToken;
+    try {
+        if (typeof renderer.batch === 'function') {
+            renderer.batch(() => {
+                apply();
+                renderer.render(renderReason);
+            });
+        } else {
             apply();
             renderer.render(renderReason);
-        });
-    } else {
-        apply();
-        renderer.render(renderReason);
+        }
+    } finally {
+        renderer._activeSyncToken = prevSyncTok;
+        if (opts.silent) renderer._suppressCameraChange = false;
     }
-    if (opts.silent) renderer._suppressCameraChange = false;
 }
 
 function computeProjectionBasis(renderer, opts) {
@@ -457,6 +548,8 @@ function computeProjectionBasis(renderer, opts) {
  * inertia), and optional throttled status callback (`onSync`).
  * Returns an unsubscribe / cleanup function (also exposed as `.dispose`).
  */
+let _syncPushSeq = 0;
+
 function syncCameras(viewers, opts = {}) {
     const list = [];
     if (Array.isArray(viewers)) {
@@ -491,7 +584,16 @@ function syncCameras(viewers, opts = {}) {
     let lastStatusTime = 0;
     let statusTimer = null;
     let pendingStatusPayload = null;
-    const unsubs = [];
+    const seenTokens = new Set();
+    const memberCleanups = new Map();
+
+    const recordToken = (tok) => {
+        seenTokens.add(tok);
+        if (seenTokens.size > 64) {
+            const oldest = seenTokens.values().next().value;
+            seenTokens.delete(oldest);
+        }
+    };
 
     const emitSync = (payload) => {
         if (!onSync || disposed) return;
@@ -522,22 +624,28 @@ function syncCameras(viewers, opts = {}) {
         }
     };
 
-    const pushNow = (source, cam, reason) => {
+    const pushNow = (source, cam, reason, incomingToken) => {
         if (disposed || syncing) return;
         if (isEnabled && !isEnabled()) return;
+        const token = incomingToken || (++_syncPushSeq);
+        if (incomingToken && seenTokens.has(token)) return;
+        recordToken(token);
         const snapshot = cam || (typeof source.getCamera === 'function' ? source.getCamera() : null);
         if (!snapshot) return;
         syncing = true;
         try {
-            for (let i = 0; i < list.length; i++) {
-                const dst = list[i];
+            const peers = list.slice();
+            for (let i = 0; i < peers.length; i++) {
+                const dst = peers[i];
                 if (dst === source || dst._disposed) continue;
                 dst.setCamera(snapshot, {
                     animate: false,
-                    silent: true,
+                    silent: false,
                     motion: useMotion,
                     motionMs,
+                    reason: syncReason,
                     syncReason,
+                    _syncToken: token,
                 });
             }
             emitSync({ source, camera: snapshot, reason });
@@ -546,38 +654,57 @@ function syncCameras(viewers, opts = {}) {
         }
     };
 
-    const scheduleBroadcast = (source, cam, reason) => {
+    const scheduleBroadcast = (source, cam, reason, tok) => {
         if (disposed || syncing) return;
+        if (tok && seenTokens.has(tok)) return;
         if (isEnabled && !isEnabled()) return;
         if (typeof requestAnimationFrame !== 'function') {
-            pushNow(source, cam, reason);
+            pushNow(source, cam, reason, tok);
             return;
         }
         if (rafId) {
-            pendingPush = { source, cam, reason };
+            pendingPush = { source, cam, reason, token: tok || (++_syncPushSeq) };
             return;
         }
-        const flush = (s, c, rsn) => {
-            pushNow(s, c, rsn);
+        const flush = (s, c, rsn, t) => {
+            pushNow(s, c, rsn, t);
             rafId = requestAnimationFrame(() => {
                 rafId = 0;
                 if (disposed) { pendingPush = null; return; }
                 if (pendingPush) {
                     const next = pendingPush;
                     pendingPush = null;
-                    flush(next.source, next.cam, next.reason);
+                    flush(next.source, next.cam, next.reason, next.token);
                 }
             });
         };
-        flush(source, cam, reason);
+        flush(source, cam, reason, tok);
+    };
+
+    const removeMember = (member) => {
+        const fns = memberCleanups.get(member);
+        if (fns) {
+            memberCleanups.delete(member);
+            for (let k = 0; k < fns.length; k++) {
+                try { fns[k](); } catch (_) {}
+            }
+        }
+        const idx = list.indexOf(member);
+        if (idx >= 0) list.splice(idx, 1);
+        if (pendingPush && pendingPush.source === member) pendingPush = null;
     };
 
     for (let i = 0; i < list.length; i++) {
         const src = list[i];
+        const fns = [];
+        memberCleanups.set(src, fns);
+
         const unsubCam = src.onCameraChange((cam, reason) => {
-            scheduleBroadcast(src, cam, typeof reason === 'string' ? reason : (reason && reason.reason));
+            const tok = src._activeSyncToken || null;
+            if (tok && seenTokens.has(tok)) return;
+            scheduleBroadcast(src, cam, typeof reason === 'string' ? reason : (reason && reason.reason), tok);
         }, { debounceMs: 0 });
-        if (typeof unsubCam === 'function') unsubs.push(unsubCam);
+        if (typeof unsubCam === 'function') fns.push(unsubCam);
 
         if (stopPeerMomentum && src.canvas && typeof src.canvas.addEventListener === 'function') {
             const canvas = src.canvas;
@@ -594,8 +721,9 @@ function syncCameras(viewers, opts = {}) {
                     peer._focusAnim = null;
                     peer.isOrientAnimating = false;
                     if (peer._orientAnim) peer._orientAnim.active = false;
-                    if (stopAutoRotate && peer.autoRotate && typeof peer._setAutoRotate === 'function') {
-                        peer._setAutoRotate(false);
+                    if (stopAutoRotate && peer.autoRotate) {
+                        if (typeof peer.setAutoRotate === 'function') peer.setAutoRotate(false);
+                        else if (typeof peer._setAutoRotate === 'function') peer._setAutoRotate(false);
                     }
                 }
             };
@@ -603,7 +731,7 @@ function syncCameras(viewers, opts = {}) {
             for (let k = 0; k < evs.length; k++) {
                 canvas.addEventListener(evs[k], onInteract, { capture: true, passive: true });
             }
-            unsubs.push(() => {
+            fns.push(() => {
                 if (typeof canvas.removeEventListener === 'function') {
                     for (let k = 0; k < evs.length; k++) {
                         canvas.removeEventListener(evs[k], onInteract, { capture: true });
@@ -611,13 +739,17 @@ function syncCameras(viewers, opts = {}) {
                 }
             });
         }
+
+        if (typeof src._onDispose === 'function') {
+            src._onDispose(() => removeMember(src));
+        }
     }
 
     if (opts.initialSync) {
         const leader = list[0];
         if (leader && typeof leader.getCamera === 'function') {
             const cam0 = leader.getCamera();
-            if (cam0) pushNow(leader, cam0, 'initial-sync');
+            if (cam0) pushNow(leader, cam0, 'initial-sync', null);
         }
     }
 
@@ -634,10 +766,10 @@ function syncCameras(viewers, opts = {}) {
             statusTimer = null;
         }
         pendingStatusPayload = null;
-        for (let i = 0; i < unsubs.length; i++) {
-            try { unsubs[i](); } catch (_) {}
+        seenTokens.clear();
+        for (const member of Array.from(memberCleanups.keys())) {
+            removeMember(member);
         }
-        unsubs.length = 0;
     };
     dispose.dispose = dispose;
     return dispose;
@@ -730,14 +862,26 @@ window.py2dmolCamera = { validCamera, computeProjectionBasis, syncCameras };
             const parsed = (typeof state === 'string') ? (() => {
                 try { return JSON.parse(state); } catch (_) { return null; }
             })() : state;
-            const cam = validCamera(parsed);
-            if (!cam) return false;
+            let cam = validCamera(parsed);
+            if (!cam) {
+                if (!(opts && opts.lenient === true)) return false;
+                const salvaged = _sanitizeLenientCamera(parsed);
+                if (!salvaged) return false;
+                cam = salvaged.cam;
+                if (salvaged.warnings.length > 0) {
+                    if (typeof opts.onWarning === 'function') {
+                        try { opts.onWarning(salvaged.warnings.slice()); } catch (_) {}
+                    } else if (typeof console !== 'undefined' && console.warn) {
+                        console.warn('py2Dmol.setCamera:', salvaged.warnings.join('; '));
+                    }
+                }
+            }
             const wantAnimate = !!(opts && opts.animate) && !(typeof opts.durationMs === 'number' && opts.durationMs <= 0);
             if (wantAnimate && window.py2dmolOrient && typeof window.py2dmolOrient.flyToCamera === 'function') {
                 const r = _resolveCameraInputs(this, cam, opts || {});
                 this.spinVelocityX = 0;
                 this.spinVelocityY = 0;
-                window.py2dmolOrient.flyToCamera(this, {
+                const flyTarget = {
                     rotation: cam.rotation,
                     center: r.center,
                     extent: r.extent,
@@ -745,9 +889,11 @@ window.py2dmolCamera = { validCamera, computeProjectionBasis, syncCameras };
                     zoom: r.zoom,
                     ortho: r.ortho,
                     focalLength: r.focalLength,
-                    clip: r.clip,
                     wholeScene: r.wholeScene,
-                }, {
+                };
+                if (r.partial.clipExplicit) flyTarget.clip = r.clip;
+                if (r.partial.clipFadeExplicit) flyTarget.clipFade = r.clipFade;
+                window.py2dmolOrient.flyToCamera(this, flyTarget, {
                     animate: true,
                     durationMs: opts.durationMs,
                     keepSpin: false,
@@ -776,7 +922,13 @@ window.py2dmolCamera = { validCamera, computeProjectionBasis, syncCameras };
         onCameraChange(cb, opts = {}) {
             if (typeof cb !== 'function') return () => undefined;
             const debounceMs = (opts && typeof opts.debounceMs === 'number') ? opts.debounceMs : 300;
-            const entry = { cb, debounceMs, lastKey: _cameraKey(this.getCamera()), timer: null };
+            const entry = {
+                cb,
+                debounceMs,
+                ignoreSync: Boolean(opts && opts.ignoreSync),
+                lastKey: _cameraKey(this.getCamera()),
+                timer: null,
+            };
             if (!this._cameraListeners) this._cameraListeners = new Set();
             this._cameraListeners.add(entry);
             return () => {
@@ -793,15 +945,21 @@ window.py2dmolCamera = { validCamera, computeProjectionBasis, syncCameras };
 
         _onCameraRendered(reason) {
             if (!this._cameraListeners || this._cameraListeners.size === 0) return;
-            if (this._suppressCameraChange || reason === 'camera-sync') {
+            if (this._suppressCameraChange) {
                 _syncListenerKeys(this);
                 return;
             }
             const snap = this.getCamera();
             if (!snap) return;
             const key = _cameraKey(snap);
+            const isSync = reason === 'camera-sync';
             for (const entry of Array.from(this._cameraListeners)) {
                 if (entry.lastKey === key) continue;
+                if (isSync && entry.ignoreSync) {
+                    entry.lastKey = key;
+                    if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
+                    continue;
+                }
                 const delay = entry.debounceMs;
                 if (!(delay > 0)) {
                     entry.lastKey = key;

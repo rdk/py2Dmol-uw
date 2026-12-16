@@ -373,6 +373,10 @@
             this._focusPrev = null;
             this._focusBusy = false;
             this._focusByObject = null;      // the mode's memory, not the object's
+            if (this._focusAnim && this._focusAnim._rafId && typeof cancelAnimationFrame === 'function') {
+                try { cancelAnimationFrame(this._focusAnim._rafId); } catch (_) {}
+                this._focusAnim._rafId = 0;
+            }
             this._focusAnim = null;          // cancels whatever was flying
             if (this.selectionMark === 'outline') {
                 this.selectionMark = (snap && snap.selectionMark) || 'highlight';
@@ -655,6 +659,10 @@
                     ? st.extent : this._currentExtent(),
                 extentAspect: st.extentAspect,
             };
+            if (this._focusAnim && this._focusAnim._rafId && typeof cancelAnimationFrame === 'function') {
+                try { cancelAnimationFrame(this._focusAnim._rafId); } catch (_) {}
+                this._focusAnim._rafId = 0;
+            }
             this._focusAnim = null;                 // cancel whatever was running
             // ...the view span through the one writer, so a focus stores it in
             // the same convention orient does. See setViewSpan in core/mol.js.
@@ -669,7 +677,7 @@
                 return;
             }
             const DURATION_MS = 320;
-            const anim = { t0: null };
+            const anim = { t0: null, _rafId: 0 };
             this._focusAnim = anim;
             const lerp = (a, b, t) => a + (b - a) * t;
             // ...absent means isotropic, which is what {1, 1} is - so a null
@@ -680,7 +688,7 @@
                 return { x: lerp(from2.x, to2.x, t), y: lerp(from2.y, to2.y, t) };
             };
             const step = (now) => {
-                if (this._focusAnim !== anim) return;   // superseded
+                if (this._disposed || this._focusAnim !== anim) return;   // superseded
                 if (anim.t0 === null) anim.t0 = now;
                 const t = Math.min(1, (now - anim.t0) / DURATION_MS);
                 // ...eased, so it leaves and arrives gently rather than
@@ -708,10 +716,14 @@
                     // absent.
                     lerpAspect(from.extentAspect, target.extentAspect, e));
                 this.render('focusMove');
-                if (t < 1) requestAnimationFrame(step);
-                else if (this._focusAnim === anim) this._focusAnim = null;
+                if (t < 1 && !this._disposed && this._focusAnim === anim) {
+                    anim._rafId = requestAnimationFrame(step);
+                } else {
+                    anim._rafId = 0;
+                    if (this._focusAnim === anim) this._focusAnim = null;
+                }
             };
-            requestAnimationFrame(step);
+            anim._rafId = requestAnimationFrame(step);
         },
 
         /** What the camera is framing now, when nothing has set an extent. */

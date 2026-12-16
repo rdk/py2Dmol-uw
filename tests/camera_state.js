@@ -755,6 +755,117 @@ function makeMockRenderer() {
         assert.strictEqual(rc.clipFar, null);
         assert.strictEqual(rc.clipFade, 0.35);
         assert.strictEqual(rc.getCamera().clip, null);
+
+        // HOST-1: setClipSlab(null) clears slab; lenient setCamera salvages valid parts with warnings
+        rc.setClipSlab(10, -10);
+        assert.strictEqual(rc.clipSlabOn(), true);
+        rc.setClipSlab(null);
+        assert.strictEqual(rc.clipSlabOn(), false);
+
+        // HOST-2: direct clipNear / clipFade writes do not suppress subsequent setClipSlab / setClipFade draws
+        rc.renders.length = 0;
+        rc.setClipSlab(10, -10);
+        rc.clipNear = 20;
+        rc.setClipSlab(20, -10);
+        assert.strictEqual(rc.renders.length, 2, 'HOST-2: setClipSlab draws after direct clipNear write');
+        rc.clipFade = 0.3;
+        rc.setClipFade(0.3);
+        assert.strictEqual(rc.renders.length, 3, 'HOST-2: setClipFade draws after direct clipFade write');
+
+        // HOST-1: lenient setCamera preserves valid fields and reports invalid ones
+        const lenientWarns = [];
+        const strictBad = rc.setCamera({
+            v: 1,
+            rotation: [[0, -1, 0], [1, 0, 0], [0, 0, 1]],
+            zoom: 2.2,
+            clip: [1, 2, 3, 4],
+            clipFade: 'abc',
+        });
+        assert.strictEqual(strictBad, false, 'strict setCamera still rejects 4-element clip and bad fade');
+        const lenientOk = rc.setCamera({
+            v: 1,
+            rotation: [[0, -1, 0], [1, 0, 0], [0, 0, 1]],
+            zoom: 2.2,
+            clip: [1, 2, 3, 4],
+            clipFade: 'abc',
+        }, { lenient: true, onWarning: (w) => lenientWarns.push(...w) });
+        assert.strictEqual(lenientOk, true, 'HOST-1: lenient setCamera applies valid rotation and zoom');
+        assert.strictEqual(rc.viewerState.zoom, 2.2);
+        assert(lenientWarns.length >= 2, `HOST-1: expected warnings for invalid clip & clipFade, got ${lenientWarns}`);
+
+        // HOST-2: animated setCamera preserves clipFade and keeps clipAuto when no clip fields are supplied
+        rafQueue.length = 0;
+        nowMs = 2000;
+        rc.clipAuto = { kind: 'selection' };
+        rc.setCamera({ rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], zoom: 1.5 }, { animate: true, durationMs: 200 });
+        nowMs = 2300;
+        while (rafQueue.length) rafQueue.shift()();
+        assert.deepStrictEqual(rc.clipAuto, { kind: 'selection' }, 'HOST-2: animated setCamera without clip preserves clipAuto');
+
+        for (const [payload, expectedFade, msg] of [
+            [{ rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], clip: [null, null, 0.3] }, 0.3, '[null, null, 0.3]'],
+            [{ rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], clipFade: 0.6 }, 0.6, '{ clipFade: 0.6 }'],
+            [{ rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], clipNear: null, clipFar: null, clipFade: 0.4 }, 0.4, '{ clipNear: null, clipFar: null, clipFade: 0.4 }'],
+        ]) {
+            rc.clipFade = 0.1;
+            rafQueue.length = 0;
+            nowMs = 3000;
+            rc.setCamera(payload, { animate: true, durationMs: 100 });
+            nowMs = 3200;
+            while (rafQueue.length) rafQueue.shift()();
+            assert.strictEqual(rc.clipFade, expectedFade, `HOST-2 animated fade preserved for ${msg}`);
+        }
+    }
+
+    // HOST-6 & LIFE-6: syncCameras chaining, peer listener forwarding, ignoreSync, auto-evict, and orient RAF cancel
+    {
+        const s1 = makeMockRenderer();
+        const s2 = makeMockRenderer();
+        const s3 = makeMockRenderer();
+        let cleanupsCalled = 0;
+        for (const r of [s1, s2, s3]) {
+            r._cleanups = [];
+            r._onDispose = (fn) => r._cleanups.push(fn);
+        }
+        const peerEvents = [];
+        const ignoredEvents = [];
+        s2.onCameraChange((c, reason) => peerEvents.push({ z: c.zoom, reason }), { debounceMs: 0 });
+        s2.onCameraChange((c, reason) => ignoredEvents.push({ z: c.zoom, reason }), { debounceMs: 0, ignoreSync: true });
+        s3.enableCameraPersistence('chained-cam-persist');
+
+        rafQueue.length = 0;
+        const stop12 = sandbox.window.py2Dmol.syncCameras([s1, s2], { motion: false, statusThrottleMs: 0 });
+        const stop23 = sandbox.window.py2Dmol.syncCameras([s2, s3], { motion: false, statusThrottleMs: 0 });
+        const stop31 = sandbox.window.py2Dmol.syncCameras([s3, s1], { motion: false, statusThrottleMs: 0 });
+
+        s1.setCamera({ v: 1, rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], zoom: 2.75 }, { animate: false });
+        assert(Math.abs(s2.getCamera().zoom - 2.75) < 1e-6);
+        assert(Math.abs(s3.getCamera().zoom - 2.75) < 1e-6, 'HOST-6: chained sync [s1,s2]+[s2,s3] updates s3');
+        assert.strictEqual(peerEvents.length, 1);
+        assert.strictEqual(peerEvents[0].reason, 'camera-sync', 'HOST-6: listener on synced peer sees camera-sync reason');
+        assert.strictEqual(ignoredEvents.length, 0, 'HOST-6: ignoreSync option filters camera-sync notifications');
+        await new Promise((res) => setTimeout(res, 350));
+        assert(storageMap.has('chained-cam-persist'), 'HOST-6: cameraStorageKey persistence records synced moves');
+
+        // Auto-evict disposed member via _onDispose
+        s2._disposed = true;
+        for (const fn of s2._cleanups) { fn(); cleanupsCalled++; }
+        assert(cleanupsCalled >= 1);
+        const beforeDeadPush = peerEvents.length;
+        s1.setCamera({ v: 1, rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], zoom: 3.1 }, { animate: false });
+        assert.strictEqual(peerEvents.length, beforeDeadPush, 'HOST-6: disposed member evicted cleanly');
+        stop12.dispose();
+        stop23.dispose();
+        stop31.dispose();
+
+        // LIFE-6: cancelOrient cancels pending RAF flight and _disposed halts flight step
+        rafQueue.length = 0;
+        nowMs = 4000;
+        s1.setCamera({ v: 1, rotation: [[0, -1, 0], [1, 0, 0], [0, 0, 1]], zoom: 2.0 }, { animate: true, durationMs: 500 });
+        assert(s1._orientAnim && s1._orientAnim.active && rafQueue.length > 0);
+        sandbox.window.py2dmolOrient.cancelOrient(s1);
+        assert.strictEqual(s1._orientAnim.active, false);
+        assert.strictEqual(rafQueue.length, 0, 'LIFE-6: cancelOrient cancels queued flight RAF');
     }
 
     console.log('PASS onCameraChange silent suppression, M6/H5/L6 checks, worldToScreen & opt-in persistence');

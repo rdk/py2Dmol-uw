@@ -1,5 +1,31 @@
 # Changelog
 
+## 3.2.0 (2026-12-16)
+
+Systemic backlog remediation and architectural hardening across GL/DirectGroup ownership, surface/worker lifecycles, viewer/object/frame state, parsing parity, Python/notebook publishing, and the typed host embedding contract (Waves 0-5).
+
+### Breaking
+
+- **Strict canonical clip/camera validation (`HOST-1`, `HOST-3`).** `setCamera()`, `importCameraJSON()`, and `validCamera()` validate clip tuples strictly (`[near, far, fade]` or `[null, null, fade]`, rejecting 4-element arrays, `{near, far, fade}` objects, booleans, and non-numeric fade strings) by default; hosts loading legacy saved camera states can opt into `{ lenient: true, onWarning }` to apply valid fields while reporting dropped invalid ones.
+- **Notebook and embed mailbox/container hardening (`LIFE-1`, `LIFE-5`, `LIFE-6`).** Embed containers no longer stamp fixed `id="canvas"` (query `[data-py2dmol-canvas]` instead) and isolate duplicate DOM element IDs automatically; `mountGridAsync` validates all targets and inputs up front and cleans up partial mounts on any failure; notebook hub auto-disposal waits a 20 ms grace window unless opted out via `{ autoDispose: false }`.
+
+### New
+
+- **Expanded typed host API in `types/py2dmol.embed.d.ts` (`HOST-1`, `HOST-3`, `HOST-4`, `HOST-5`).** Declared missing `Py2DmolGlobal`, `Py2DmolViewer`, and `Py2DmolCartoonGPU` members (`getViewer`, `configure`, `fetch`, `fetchBinary`, `frameFromText`, `framesFromText`, `framesFromTextAsync`, `superpose*`, `transformFrame`, `paeFromJSON`, `load`, `setColor`, `setContacts`, `setStyle`, `select`/`unselect`/`hide`/`show`, `clip`/`focus`/`orient`, `worldToScreen`, `saveImage`, `toImage`), typed `{ async: true }` overloads on `show()`, made `clipNear`/`clipFar`/`clipFade` read-only, and added public methods replacing direct private accesses (`getViewMetrics`, `setViewSpanState`, `getViewportScale`, `setViewportScaleTransform`, `getPickProjection`, `isProbeMode`/`setProbeMode`, `onExternalCameraSync`, `setAutoRotate`/`isAutoRotating`/`onAutoRotateChange`, `invalidateCaches`, `needsAOSettle`/`scheduleAOSettle`, `isBatching`, `isRenderPending`, `setGpuDirectMode`/`getGpuDirectMode`, `setCartoonDetail`, and `replaceFrame(..., { resetObject })`).
+
+### Improved
+
+- **Type-checked host contract and Node mock-GL test harness (Wave 0, `TEST-1..5`).** Enabled strict TypeScript verification (`tsc@7.0.2`) over `types/py2dmol.embed.d.ts` and expanded Node mock-GL, worker pool, parser parity, and viewer/camera/host state unit test coverage.
+- **GL/DirectGroup ownership and FBO/canvas lifecycle (Waves 1-2, `GL-1..21`).** Isolated shared GL context owners and multi-host `DirectGroup` state, hardened WebGL context loss/restore and layer compositing, bucketed/clamped FBO and canvas sizing, and restored transient GPU export scaling cleanly.
+- **Surface meshing and worker pool cancellation (Wave 2, `SURF-1..16`, `WORKER-1..9`).** Added generation-based worker task cancellation and sharding, deterministic surface mesh cache invalidation and memory/VRAM reclamation on dispose or clear, and non-blocking surface failure recovery.
+
+### Fixed
+
+- **Viewer, object, and in-place frame state integrity (Wave 3, `VIEW-1..11`, `UFP-1..4`, `OPEN_WORK #10`).** Hardened object creation/switching, camera/extent framing, `updateFrameInPlace` topology/coordsVersion guards, and full camera state reset when `loadViewerState` replaces an active session sequentially.
+- **Parser parity, Python/notebook publisher, and UI receiver reliability (Waves 4A-4B, `PARSE-1..12`, `PY-1..23`).** Aligned PDB/CIF/BinaryCIF parsing and worker frame conversion parity, implemented real `gemmi` assembly subchain filtering in `add_pdb`, and hardened notebook BroadcastChannel/postMessage sequence replay and incremental state updates.
+- **`setClipSlab(null)`, direct field writes, animated `setCamera` fade/clipAuto, and `syncCameras` chaining (`HOST-1`, `HOST-2`, `HOST-6`).** `setClipSlab(null)` clears the slab cleanly, `setClipSlab`/`setClipFade` compare against last-committed values so direct `clipNear`/`clipFade` writes do not drop needed draws, animated `setCamera` preserves explicit `clipFade` and only clears `clipAuto` when clip fields are present, and `syncCameras` forwards token-guarded `'camera-sync'` updates to chained groups and listeners (opt-out via `ignoreSync: true`) while auto-evicting disposed members.
+- **`addObject` existing-object switch and lifetime cleanups (`HOST-3`, `LIFE-1..6`).** `addObject(existingName)` switches active object when inactive, `LIFE-1`/`LIFE-2` guard hub mailbox processing and defer re-attach disposal, `LIFE-3` removes blank sequence strip flashes on object switches, `LIFE-4` strips `signal` from retained viewer configs, and `LIFE-6` detaches canvas listeners and cancels pending orient/focus animation frames on `dispose()`.
+
 ## 3.1.4 (2026-12-15)
 
 Adds in-place frame mutation support (`updateFrameInPlace`) for single-object coordinate interpolation and camera-locked structure replacement without object switching or camera resets.
@@ -170,8 +196,8 @@ Fast mmCIF, PDB, and BinaryCIF tokenisers now feed one shared post-tokeniser con
 **Unified `SurfaceMeshCache` with complete mesher-input identity, leases, and R7 memoization (`A3`).**
 Pending and finished Gaussian/isosurface builds share one cache (`window.py2dmolSurfaceCache`) with per-`(viewer, slot)` leases, pending publication before worker dispatch, typed-array byte-capped LRU eviction (`64 MiB` / `64 entries` default), and 128-bit digest + exact input equality (`extractGaussianInput` / `extractIsosurfaceInput`). Isosurface grid/point transforms support arbitrary rigid/reflected matrices with outward CCW winding, normalized Gaussian `maxPoints` is forwarded cleanly, dead per-renderer caches are removed, and `_syncSurfaceForCurrentFrame` skips unchanged renders before copying aligned or merged frames (`R7`).
 
-**`setClipSlab(near, far)` and `setClipFade(fade)` skip unchanged renders and validate canonical clip tuples (`A4`, PF14).**
-Both clip setters in `src/parts/clip.js` normalize their inputs (and current values) before checking for changes and return early without calling `render()` when the effective clip state did not change, reducing repeated clip sync broadcasts inside `batch()` from 3 WebGL draws per apply to 1. `_normClipInput`, `_resolveCameraInputs`, `_syncApplyCamera`, and `getCamera` reject malformed clip forms and preserve `[null, null, fade]` instead of coercing `null` slab endpoints to `0`.
+**`setClipSlab(near, far)` and `setClipFade(fade)` skip unchanged renders (`A4`, PF14).**
+Both clip setters in `src/parts/clip.js` normalize their inputs (and current values) before checking for changes and return early without calling `render()` when the effective clip state did not change, reducing repeated clip sync broadcasts inside `batch()` from 3 WebGL draws per apply to 1 (strict clip tuple / camera rejection changes are noted under Breaking above/below).
 
 **Split Python frame normalization, scene snapshots, and notebook publishing into internal owners (A6).**
 Extracted `py2Dmol/_frame_codec.py` (`FRAME_FIELD_TABLE` with wire spelling, scope, clear/inherit rules, and precision; single-pass input normalization; separate saved/wire decode entry point; and sparse `frame_colors_patch` delta generation), `py2Dmol/_scene_snapshot.py` (snapshot projection for `save_state` and static HTML bootstrap plus validated temporary-scene decode preserving destination `viewer_id` and notebook handles), and `py2Dmol/_notebook_publisher.py` (`NotebookPublisher` explicit operations `append`, `replace-last`, `replace-all`, and `metadata-patch`, post-emission cursor advance, idempotent retries, Q4 replace-last in both persistence modes, and flat U6 coloured stream byte/time scaling). `py2Dmol/viewer.py` delegates these responsibilities to the three owner modules without altering public signatures or notebook BroadcastChannel wire messages.

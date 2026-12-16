@@ -127,12 +127,16 @@ function createSandbox() {
             },
             appendChild(c) { this.children.push(c); if (c) c.parentElement = this; return c; },
             removeChild(c) { const idx = this.children.indexOf(c); if (idx >= 0) this.children.splice(idx, 1); },
-            setAttribute() {},
-            hasAttribute() { return false; },
+            attrs: Object.create(null),
+            setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'id') this.id = String(v); },
+            getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+            removeAttribute(k) { delete this.attrs[k]; },
+            hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); },
             addEventListener(ev, fn) { addListenerTo(ls, ev, fn); },
             removeEventListener(ev, fn) { removeListenerFrom(ls, ev, fn); },
             dispatch(ev, payload) { emitTo(ls, ev, payload); },
             querySelector(sel) {
+                if (sel === '[data-py2dmol-canvas]') return this.children.find((c) => c && c.hasAttribute && c.hasAttribute('data-py2dmol-canvas')) || null;
                 if (sel === '#canvas') return this.children.find((c) => c && c.id === 'canvas') || null;
                 return null;
             },

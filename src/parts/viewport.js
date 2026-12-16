@@ -19,7 +19,8 @@
  * the sized canvas: the two cannot be set up in one step.
  */
 function setupViewport(containerElement, config) {
-    const canvas = containerElement.querySelector('#canvas');
+    const canvas = containerElement.querySelector('[data-py2dmol-canvas]')
+        || containerElement.querySelector('#canvas');
     if (!canvas) {
         console.error('py2dmol: Could not find #canvas element in container.');
         return null;

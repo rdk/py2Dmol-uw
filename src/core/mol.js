@@ -1540,9 +1540,16 @@ function normalizeConfig(rawConfig = {}) {
     if (typeof scratchMinH === 'number' && Number.isFinite(scratchMinH)) {
         normalized.rendering.scratchMinH = scratchMinH;
     }
+    if (typeof cfg.autoDispose === 'boolean') {
+        normalized.autoDispose = cfg.autoDispose;
+    }
+    if (typeof cfg.autoDisposeGraceMs === 'number'
+        && Number.isFinite(cfg.autoDisposeGraceMs) && cfg.autoDisposeGraceMs >= 0) {
+        normalized.autoDisposeGraceMs = cfg.autoDisposeGraceMs;
+    }
 
     // Carry over any additional top-level keys not explicitly normalized
-    const knownKeys = new Set(["viewer_id", "display", "rendering", "color", "heatmap", "pae", "plddt", "plddt_size", "scatter", "overlay", "selection", "size", "rotate", "autoplay", "controls", "box", "shadow", "outline", "ortho", "colorblind", "heatmap_size", "pae_size", "scatter_size", "cyclic", "style", "detail", "base_plates", "ss_palette", "preset", "gpu", "shade", "gpuMeshCacheMax", "gpuMeshCacheMaxBytes", "meshCacheMax", "meshCacheMaxBytes", "gpuDirectGroup", "gpuDirectMode", "scratchMinH", ...PRESET_KEYS]);
+    const knownKeys = new Set(["viewer_id", "display", "rendering", "color", "heatmap", "pae", "plddt", "plddt_size", "scatter", "overlay", "selection", "size", "rotate", "autoplay", "controls", "box", "shadow", "outline", "ortho", "colorblind", "heatmap_size", "pae_size", "scatter_size", "cyclic", "style", "detail", "base_plates", "ss_palette", "preset", "gpu", "shade", "gpuMeshCacheMax", "gpuMeshCacheMaxBytes", "meshCacheMax", "meshCacheMaxBytes", "gpuDirect", "gpuDirectGroup", "gpuDirectMode", "scratchMinH", "autoDispose", "autoDisposeGraceMs", ...PRESET_KEYS]);
     for (const [key, value] of Object.entries(cfg)) {
         if (!knownKeys.has(key)) {
             normalized[key] = value;
@@ -2047,14 +2054,13 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             // cuts the DRAWING, not the visibility - see the note on setClipSlab.
             this.clipNear = null;
             this.clipFar = null;
-            // ...and how soft its edges are: a FRACTION of the slab's own
-            // thickness over which the drawing fades out instead of stopping.
-            // 0 is the knife. A fraction rather than Angstrom because the
-            // useful softness scales with what is being looked at - the same
-            // 0.2 reads the same on a peptide and on a ribosome. The control
-            // shows it as a percentage, and a tenth is the default: enough to
-            // read as a soft edge, little enough to keep the cut a cut.
             this.clipFade = CLIP_FADE_DEFAULT;
+            this._lastCommittedClipNear = null;
+            this._lastCommittedClipFar = null;
+            this._lastCommittedClipFade = CLIP_FADE_DEFAULT;
+            this._autoRotateListeners = null;
+            this._externalCameraSyncListeners = null;
+            this._viewportScaleTransform = null;
             // Whether the CONTROLS are up. Separate from the slab itself,
             // which stays where it was set: switching Clip off puts the panel
             // away, it does not undo the cut. Reset is what uncuts.
@@ -2192,6 +2198,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             else if (this._needsAOSettle && typeof this._scheduleAOSettle === 'function') {
                 this._scheduleAOSettle(20);
             }
+            this._notifyAutoRotateChange();
         }
 
         _cancelDragRender() {
@@ -2259,6 +2266,24 @@ function initializePy2DmolViewer(containerElement, viewerId) {
 
         dispose() {
             this._disposed = true;
+            if (typeof window !== 'undefined' && window.py2dmolOrient && typeof window.py2dmolOrient.cancelOrient === 'function') {
+                try { window.py2dmolOrient.cancelOrient(this); } catch (_) {}
+            }
+            if (this._orientAnim) {
+                if (this._orientAnim._rafId && typeof cancelAnimationFrame === 'function') {
+                    try { cancelAnimationFrame(this._orientAnim._rafId); } catch (_) {}
+                    this._orientAnim._rafId = 0;
+                }
+                this._orientAnim.active = false;
+            }
+            this.isOrientAnimating = false;
+            if (this._focusAnim) {
+                if (this._focusAnim._rafId && typeof cancelAnimationFrame === 'function') {
+                    try { cancelAnimationFrame(this._focusAnim._rafId); } catch (_) {}
+                    this._focusAnim._rafId = 0;
+                }
+                this._focusAnim = null;
+            }
             if (this._activeDragCleanup) {
                 try { this._activeDragCleanup(); } catch (_) {}
                 this._activeDragCleanup = null;
@@ -2266,6 +2291,9 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             if (this._cleanups) {
                 for (const fn of this._cleanups.splice(0)) { try { fn(); } catch (_) {} }
             }
+            this._autoRotateListeners = null;
+            this._externalCameraSyncListeners = null;
+            this._viewportScaleTransform = null;
             this._pendingSoon = false;
             this._cancelDragRender();
             this.stopAnimation();
@@ -2783,7 +2811,20 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             // sequence view uses (see setHoveredResidue in panels/seq.js) rather
             // than growing a second tooltip beside it. Skipped while a gesture
             // is running: the pick is a per-move cost nobody is reading mid-drag.
-            this.canvas.addEventListener('mousemove', (e) => {
+            const onCanvas = (type, fn, opts) => {
+                if (!this.canvas || typeof this.canvas.addEventListener !== 'function') return;
+                const wrapped = (e) => {
+                    if (this._disposed) return;
+                    return fn(e);
+                };
+                this.canvas.addEventListener(type, wrapped, opts);
+                this._onDispose(() => {
+                    if (this.canvas && typeof this.canvas.removeEventListener === 'function') {
+                        try { this.canvas.removeEventListener(type, wrapped, opts); } catch (_) {}
+                    }
+                });
+            };
+            onCanvas('mousemove', (e) => {
                 if (this.isDragging || this.isZooming) return;
                 if (!(window.SEQ && window.SEQ.setHoveredResidue)) return;
                 const i = this.pickResidueAt(e.clientX, e.clientY);
@@ -2802,14 +2843,14 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                     resSeq: (num === undefined || num === null) ? i : num,
                 });
             });
-            this.canvas.addEventListener('mouseleave', () => {
+            onCanvas('mouseleave', () => {
                 this._hoverIdx = -1;
                 if (window.SEQ && window.SEQ.setHoveredResidue) {
                     window.SEQ.setHoveredResidue(null);
                 }
             });
 
-            this.canvas.addEventListener('mousedown', (e) => {
+            onCanvas('mousedown', (e) => {
                 if (e.target !== this.canvas) return;
 
                 // PAN instead of rotate on the middle button, or Cmd/Ctrl with
@@ -2965,7 +3006,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             // SHIFT adds the chain to what is already selected, matching the way
             // shift extends a single-residue click - otherwise picking a second
             // chain would throw away the first.
-            this.canvas.addEventListener('dblclick', (e) => {
+            onCanvas('dblclick', (e) => {
                 if (!this.selectionEnabled) return;
                 if (e.target !== this.canvas) return;
                 const i = this.pickResidueAt(e.clientX, e.clientY);
@@ -2985,7 +3026,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 this.setResidueSelection(next);
             });
 
-            this.canvas.addEventListener('mouseup', (e) => {
+            onCanvas('mouseup', (e) => {
                 if (!this.isDragging) return;
                 this.isDragging = false;
 
@@ -3055,7 +3096,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 // Else, the velocity from the last mousemove is used by the animate loop
             });
 
-            this.canvas.addEventListener('wheel', (e) => {
+            onCanvas('wheel', (e) => {
                 e.preventDefault();
                 if (typeof window !== 'undefined' && window.py2dmolOrient && window.py2dmolOrient.cancelOrient) {
                     window.py2dmolOrient.cancelOrient(this);
@@ -3089,7 +3130,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
 
             // Touch Listeners
 
-            this.canvas.addEventListener('touchstart', (e) => {
+            onCanvas('touchstart', (e) => {
                 e.preventDefault(); // Prevent page scroll
                 if (typeof window !== 'undefined' && window.py2dmolOrient && window.py2dmolOrient.cancelOrient) {
                     window.py2dmolOrient.cancelOrient(this);
@@ -3120,7 +3161,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 }
             }, { passive: false });
 
-            this.canvas.addEventListener('touchmove', (e) => {
+            onCanvas('touchmove', (e) => {
                 e.preventDefault(); // Prevent page scroll
 
                 if (e.touches.length === 1 && this.isDragging) {
@@ -3181,7 +3222,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 }
             }, { passive: false });
 
-            this.canvas.addEventListener('touchend', (e) => {
+            onCanvas('touchend', (e) => {
                 // Handle inertia for drag
                 if (e.touches.length === 0 && this.isDragging) {
                     this._flushDragRender();
@@ -3247,7 +3288,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 }
             });
 
-            this.canvas.addEventListener('touchcancel', (e) => {
+            onCanvas('touchcancel', (e) => {
                 // Handle touch cancellation (e.g., system gesture interference)
                 if (this.isDragging) {
                     this.isDragging = false;
@@ -4598,12 +4639,8 @@ function initializePy2DmolViewer(containerElement, viewerId) {
 
             // Rebuild sequence viewer for the new object to prevent stale data
             if (typeof window !== 'undefined' && window.SEQ && window.SEQ.buildView) {
-                // Clear sequence viewer cache to force rebuild
-                if (window.SEQ.clear) {
-                    window.SEQ.clear();
-                }
-                // Rebuild sequence view for the new object - after the paint,
-                // since nothing the structure canvas draws depends on it
+                // Rebuild sequence view for the new object without tearing down the strip first,
+                // avoiding a blank painted frame and skipping untouched merged strips.
                 (window.SEQ.buildViewDeferred || window.SEQ.buildView)();
             }
 
@@ -4668,7 +4705,13 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 const hasFrames = this.objectsData[name].frames && this.objectsData[name].frames.length > 0;
 
                 if (hasFrames) {
-                    // Object already has frames (from data load), don't clear it
+                    // Object already has frames (from data load), switch to it if inactive and keep frames intact
+                    if (this.currentObjectName !== name) {
+                        this._switchToObject(name);
+                        if (this.objectSelect) {
+                            this.objectSelect.value = name;
+                        }
+                    }
                     return;
                 } else {
                     // Object exists but is empty, preserve scatter config if it exists
@@ -4754,7 +4797,6 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             if (this._disposed) return;
             let targetObjectName = objectName;
             if (!targetObjectName) {
-                console.warn("addFrame called without objectName, using current view.");
                 targetObjectName = this.currentObjectName;
             }
 
@@ -5119,7 +5161,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             this._segmentColourKeyValue = null;
         }
 
-        replaceFrame(frame, objectName) {
+        replaceFrame(frame, objectName, opts = {}) {
             if (this._disposed) return this;
             const name = objectName || this.currentObjectName
                 || Object.keys(this.objectsData)[0];
@@ -5135,6 +5177,32 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 throw new Error('replaceFrame: frame must be an object with non-empty coords');
             }
             const object = this.objectsData[name];
+            const resetObj = !!(opts && opts.resetObject);
+            if (resetObj) {
+                object.center = null;
+                object.maxExtent = 0;
+                object.stdDev = 0;
+                object.totalPositions = 0;
+                object._statsAcc = null;
+                object._extentSum = null;
+                object._lastPlddtFrame = -1;
+                object._lastPaeFrame = -1;
+                object.alignTransform = null;
+                object.contacts = null;
+                object.bonds = null;
+                object.disulfideResidues = null;
+                object.covalentLinks = null;
+                delete object.sse;
+                delete object.pairs;
+                delete object.sidechains;
+                delete object.bases;
+                delete object.elements;
+                delete object.hiddenBackbone;
+                delete object.sidechainColor;
+                delete object.opacity;
+                delete object.color;
+                if (this._gcObj === object) this._gcObj = null;
+            }
             // 🔴 AN ANIMATION STEP DOES NOT RE-MEASURE THE OBJECT. addFrame
             // recomputes centre, extent and spread from the frames it holds, and
             // after the pop that is the replacement alone - so every step of a
@@ -5164,7 +5232,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             const prevLen = last ? (last.coordsFlat && last.coordsFlat.length >= 3
                 ? ((last.coordsFlat.length / 3) | 0)
                 : (last.coords ? last.coords.length : 0)) : 0;
-            if (last && prevLen === nextLen && object.maxExtent > 0 && object.center) {
+            if (!resetObj && last && prevLen === nextLen && object.maxExtent > 0 && object.center) {
                 held = { object, center: object.center.slice(), maxExtent: object.maxExtent };
             }
             const prevPlddtFrame = object._lastPlddtFrame;
@@ -5195,6 +5263,12 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 throw err;
             } finally {
                 this._heldStats = null;
+            }
+            if (resetObj) {
+                if (opts.setFrame !== false && typeof this.setFrame === 'function') {
+                    this.setFrame(0);
+                }
+                this.invalidateCaches({ geometry: true, shadows: true, gpuFast: true });
             }
             return this;
         }
@@ -6965,7 +7039,6 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             this.clearResidueSelection();
             this.updateUIControls();
             if (typeof window !== 'undefined' && window.SEQ && window.SEQ.buildView) {
-                if (window.SEQ.clear) window.SEQ.clear();
                 window.SEQ.buildView();
             }
         }
@@ -8748,6 +8821,214 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             if (c) return { x: c.x, y: c.y, z: c.z };
             const active = this.hasObject(this.currentObjectName) ? this.objectsData[this.currentObjectName] : null;
             return this._readObjectCentroid(active);
+        }
+
+        /** Return current framing scale, center, and view-span metrics for host overlays and camera tools. */
+        getViewMetrics() {
+            const vs = this.viewerState;
+            const c = (vs && vs.center) || this._viewCenter || null;
+            const dw = this.displayWidth || this.width || 0;
+            const dh = this.displayHeight || this.height || 0;
+            return {
+                scale: (typeof this._viewScale === 'number' && Number.isFinite(this._viewScale)) ? this._viewScale : null,
+                center: c ? { x: c.x, y: c.y, z: c.z } : null,
+                wholeSceneSpan: Boolean(vs && vs._wholeSceneSpan),
+                baseHalf: (vs && vs._baseHalf) ? { x: vs._baseHalf.x, y: vs._baseHalf.y } : null,
+                viewportScale: (dw > 0 && dh > 0 && typeof this._viewportScale === 'function')
+                    ? this._viewportScale(dw, dh) : null,
+            };
+        }
+
+        /** Update framing view-span flags (`wholeSceneSpan`, `baseHalf`, optional `center`/`extent`/`extentAspect`). */
+        setViewSpanState(opts) {
+            const vs = this.viewerState;
+            if (!vs) return false;
+            if (opts && typeof opts === 'object') {
+                if (opts.center !== undefined) {
+                    vs.center = opts.center ? { x: Number(opts.center.x), y: Number(opts.center.y), z: Number(opts.center.z) } : null;
+                }
+                if (opts.extent !== undefined) vs.extent = opts.extent;
+                if (opts.extentAspect !== undefined) {
+                    vs.extentAspect = opts.extentAspect ? { x: Number(opts.extentAspect.x), y: Number(opts.extentAspect.y) } : null;
+                }
+                if (opts.wholeSceneSpan !== undefined) vs._wholeSceneSpan = Boolean(opts.wholeSceneSpan);
+                if (opts.baseHalf !== undefined) {
+                    vs._baseHalf = opts.baseHalf ? { x: Number(opts.baseHalf.x), y: Number(opts.baseHalf.y) } : null;
+                }
+                if (opts.invalidateProjection && typeof this._invalidateScreenProjection === 'function') {
+                    this._invalidateScreenProjection();
+                }
+            }
+            return true;
+        }
+
+        /** Compute the current viewport scale in pixels per Angstrom for a given viewport size and object. */
+        getViewportScale(width, height, objectName) {
+            const w = (typeof width === 'number' && width > 0) ? width : (this.displayWidth || this.width || 0);
+            const h = (typeof height === 'number' && height > 0) ? height : (this.displayHeight || this.height || 0);
+            const obj = (objectName !== undefined && objectName !== null && this.hasObject(objectName))
+                ? this.objectsData[objectName] : undefined;
+            return this._viewportScale(w, h, obj);
+        }
+
+        /** Install or clear a host transform `(baseScale, width, height, object) => scale` on viewport scaling. */
+        setViewportScaleTransform(fn) {
+            this._viewportScaleTransform = typeof fn === 'function' ? fn : null;
+            return this;
+        }
+
+        /** Return cached projection basis `{ rot, viewShift, sc, persp, fl, dw, dh, appPos }` from the last draw. */
+        getPickProjection() {
+            return this._appPickPending || null;
+        }
+
+        /** Return whether this viewer is running in probe/compact mode. */
+        isProbeMode() {
+            return Boolean(this._probeOnly);
+        }
+
+        /** Toggle probe/compact mode on this viewer. */
+        setProbeMode(enabled) {
+            this._probeOnly = Boolean(enabled);
+            return this;
+        }
+
+        /** Subscribe to external camera sync/fly cancellations (e.g. to stop host drag momentum). */
+        onExternalCameraSync(cb) {
+            if (typeof cb !== 'function') return () => undefined;
+            if (!this._externalCameraSyncListeners) this._externalCameraSyncListeners = new Set();
+            this._externalCameraSyncListeners.add(cb);
+            return () => {
+                if (this._externalCameraSyncListeners) {
+                    this._externalCameraSyncListeners.delete(cb);
+                    if (this._externalCameraSyncListeners.size === 0) this._externalCameraSyncListeners = null;
+                }
+            };
+        }
+
+        /** Notify subscribed external camera sync listeners and any legacy `_onExternalCameraSync` hook. */
+        notifyExternalCameraSync() {
+            if (typeof this._onExternalCameraSync === 'function') {
+                try { this._onExternalCameraSync(); } catch (_) {}
+            }
+            if (!this._externalCameraSyncListeners || this._externalCameraSyncListeners.size === 0) return;
+            for (const cb of Array.from(this._externalCameraSyncListeners)) {
+                try { cb(); } catch (_) {}
+            }
+        }
+
+        _notifyAutoRotateChange() {
+            if (!this._autoRotateListeners || this._autoRotateListeners.size === 0) return;
+            const on = !!this.autoRotate;
+            for (const cb of Array.from(this._autoRotateListeners)) {
+                try { cb(on); } catch (_) {}
+            }
+        }
+
+        /** Enable or disable auto-rotation imperatively and keep UI controls and listeners synchronized. */
+        setAutoRotate(on) {
+            if (this._disposed) return this;
+            if (typeof this._setAutoRotate === 'function') {
+                this._setAutoRotate(on);
+            } else {
+                this.autoRotate = !!on;
+                if (this.rotationCheckbox) this.rotationCheckbox.checked = this.autoRotate;
+            }
+            return this;
+        }
+
+        /** Return true while auto-rotation is enabled. */
+        isAutoRotating() {
+            return Boolean(this.autoRotate);
+        }
+
+        /** Subscribe to auto-rotation state changes. Returns an unsubscribe function. */
+        onAutoRotateChange(cb) {
+            if (typeof cb !== 'function') return () => undefined;
+            if (!this._autoRotateListeners) this._autoRotateListeners = new Set();
+            this._autoRotateListeners.add(cb);
+            return () => {
+                if (this._autoRotateListeners) {
+                    this._autoRotateListeners.delete(cb);
+                    if (this._autoRotateListeners.size === 0) this._autoRotateListeners = null;
+                }
+            };
+        }
+
+        /** Invalidate cached geometry, shadow, projection, or fast-snap state after host updates. */
+        invalidateCaches(opts = {}) {
+            if (this._disposed) return this;
+            const geometry = opts.geometry !== false;
+            const shadows = opts.shadows !== false;
+            if (geometry && typeof this._invalidateSegmentCache === 'function') {
+                this._invalidateSegmentCache();
+            }
+            if (shadows && typeof this._invalidateShadowCache === 'function') {
+                this._invalidateShadowCache();
+            }
+            if (opts.projection && typeof this._invalidateScreenProjection === 'function') {
+                this._invalidateScreenProjection();
+            }
+            if (opts.gpuFast) {
+                this._gpuFastSnap = null;
+                this._gpuFastSpan = null;
+                this._sourceGroupsCache = null;
+                this._mergedSetCache = null;
+                this._mergedLigCache = null;
+                this._styleMaskCache = null;
+                this._dataCacheObject = null;
+                this._chainTablesObject = null;
+                this._chainTablesNames = null;
+            }
+            return this;
+        }
+
+        /** Return true if a high-quality ambient-occlusion settle pass is pending. */
+        needsAOSettle() {
+            return Boolean(this._needsAOSettle);
+        }
+
+        /** Schedule a deferred AO settle render pass after `delayMs`. */
+        scheduleAOSettle(delayMs = 140) {
+            if (this._disposed) return;
+            if (typeof this._scheduleAOSettle === 'function') this._scheduleAOSettle(delayMs);
+        }
+
+        /** Return true while executing inside a `batch()` callback. */
+        isBatching() {
+            return (this._batchDepth || 0) > 0;
+        }
+
+        /** Return true if a batched or scheduled render is pending. */
+        isRenderPending() {
+            return Boolean(this._renderOwed || this._pendingSoon);
+        }
+
+        /** Set this viewer's GPU direct presentation mode (`'auto' | 'direct' | 'blit' | 'scratch' | 'off'`). */
+        setGpuDirectMode(mode) {
+            const m = String(mode || 'auto');
+            if (m !== 'auto' && m !== 'direct' && m !== 'blit' && m !== 'scratch' && m !== 'off') {
+                throw new Error(`setGpuDirectMode: invalid mode ${JSON.stringify(mode)}`);
+            }
+            this._gpuDirectMode = m;
+            return this;
+        }
+
+        /** Return this viewer's GPU direct presentation mode. */
+        getGpuDirectMode() {
+            return this._gpuDirectMode || 'auto';
+        }
+
+        /** Set or reset cartoon spline detail and its explicit-override flag, invalidating geometry caches. */
+        setCartoonDetail(detail, opts = {}) {
+            if (detail === null || detail === undefined) {
+                this._cartoonDetailExplicit = Boolean(opts && opts.explicit);
+            } else if (typeof detail === 'number' && Number.isFinite(detail)) {
+                this.cartoonDetail = Math.max(1, Math.round(detail));
+                this._cartoonDetailExplicit = (opts && opts.explicit !== undefined) ? Boolean(opts.explicit) : true;
+            }
+            if (typeof this._invalidateSegmentCache === 'function') this._invalidateSegmentCache();
+            return this;
         }
 
         /** Clear an object's intrinsic `rotation_matrix` (without touching frames). */
@@ -14163,8 +14444,13 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             // at 1.099 of the wanted scale.
             const padding = 0.85;
             const half = this._viewHalfSpan(object);
-            return Math.min((displayWidth * padding) / (half.x * 2),
-                            (displayHeight * padding) / (half.y * 2));
+            const base = Math.min((displayWidth * padding) / (half.x * 2),
+                                  (displayHeight * padding) / (half.y * 2));
+            if (typeof this._viewportScaleTransform === 'function') {
+                const adj = this._viewportScaleTransform(base, displayWidth, displayHeight, object);
+                if (typeof adj === 'number' && Number.isFinite(adj) && adj > 0) return adj;
+            }
+            return base;
         }
 
         _gpuWillDraw(ctx) {

@@ -109,9 +109,41 @@ function _getPageHub(doc) {
             }
         }
 
+        const scheduleAutoDispose = (entry) => {
+            if (!entry || entry.autoDispose === false) return;
+            if (entry.disposeTimer) return;
+            const delay = (typeof entry.autoDisposeGraceMs === 'number'
+                && Number.isFinite(entry.autoDisposeGraceMs)
+                && entry.autoDisposeGraceMs >= 0) ? entry.autoDisposeGraceMs : 20;
+            const finish = () => {
+                entry.disposeTimer = null;
+                if (!entries.has(entry)) return;
+                if (!entry.renderer || entry.renderer._disposed) {
+                    hub.unregister(entry);
+                    return;
+                }
+                const curEl = entry.container;
+                if (curEl && curEl.isConnected) {
+                    entry.wasConnected = true;
+                    return;
+                }
+                hub.unregister(entry);
+                try { entry.renderer.dispose(); } catch (_) {}
+            };
+            if (delay <= 0 || typeof setTimeout !== 'function') {
+                finish();
+                return;
+            }
+            entry.disposeTimer = setTimeout(finish, delay);
+        };
+
         for (const entry of mailboxTargets) {
             if (!entry.renderer || entry.renderer._disposed) continue;
-            entry.processMailbox();
+            try {
+                entry.processMailbox();
+            } catch (e) {
+                console.error('py2Dmol mailbox processing error', e);
+            }
         }
 
         for (const entry of Array.from(entries)) {
@@ -123,9 +155,12 @@ function _getPageHub(doc) {
             if (!el) continue;
             if (el.isConnected) {
                 entry.wasConnected = true;
+                if (entry.disposeTimer) {
+                    clearTimeout(entry.disposeTimer);
+                    entry.disposeTimer = null;
+                }
             } else if (anyRemoved && entry.wasConnected) {
-                hub.unregister(entry);
-                try { entry.renderer.dispose(); } catch (_) {}
+                scheduleAutoDispose(entry);
             }
         }
         disconnectIfEmpty();
@@ -153,11 +188,19 @@ function _getPageHub(doc) {
                 entry.wasConnected = true;
             }
             ensureObserver();
-            entry.processMailbox();
+            try {
+                entry.processMailbox();
+            } catch (e) {
+                console.error('py2Dmol mailbox processing error', e);
+            }
         },
         unregister(entry) {
+            if (entry && entry.disposeTimer) {
+                clearTimeout(entry.disposeTimer);
+                entry.disposeTimer = null;
+            }
             entries.delete(entry);
-            if (entry.mailboxId && byMailboxId.get(entry.mailboxId) === entry) {
+            if (entry && entry.mailboxId && byMailboxId.get(entry.mailboxId) === entry) {
                 byMailboxId.delete(entry.mailboxId);
             }
             disconnectIfEmpty();
@@ -2432,6 +2475,11 @@ const mailboxEntry = {
     container: containerElement,
     renderer,
     wasConnected: !!(containerElement && containerElement.isConnected),
+    autoDispose: config.autoDispose !== false,
+    autoDisposeGraceMs: (typeof config.autoDisposeGraceMs === 'number'
+        && Number.isFinite(config.autoDisposeGraceMs)
+        && config.autoDisposeGraceMs >= 0) ? config.autoDisposeGraceMs : 20,
+    disposeTimer: null,
     processMailbox,
 };
 const pageHub = _getPageHub(containerElement ? containerElement.ownerDocument : document);

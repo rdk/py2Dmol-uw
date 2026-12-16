@@ -230,6 +230,10 @@ it with one page load per view, which is also what a reader opening a file sees;
 anything that restores several sessions into one live viewer (LocalFold's run
 history is the obvious candidate) should check it before trusting a restore.
 
+**Status (v3.2.0):** Fixed in Wave 3 (`071903c`). `loadViewerState` now resets
+camera framing and extent state cleanly across sequential session loads
+(verified by `tests/viewer_state.js` and `tests/state_roundtrip.py`).
+
 ---
 
 ## 11. Two junction gates still decide a ligand's face count from the frame

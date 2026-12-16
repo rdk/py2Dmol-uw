@@ -26,6 +26,17 @@ export async function verifyHostInterface(py2dmol: Py2DmolGlobal): Promise<void>
   };
 
   const syncViewer: Py2DmolViewer = py2dmol.show(hostEl, cifText, showOpts);
+  const syncPromiseViewer: Py2DmolViewer = await py2dmol.show(hostEl, cifText, {
+    ...showOpts,
+    async: true,
+    autoDispose: false,
+    autoDisposeGraceMs: 0,
+    rendering: { gpuDirect: true, gpuDirectMode: 'auto' },
+  });
+  void syncPromiseViewer;
+  const lookedUpViewer: Py2DmolViewer | null = py2dmol.getViewer(hostEl);
+  void lookedUpViewer;
+
   const asyncViewer: Py2DmolViewer = await py2dmol.showAsync(hostEl2, cifText, {
     biounit: true,
     signal: controller.signal,
@@ -52,10 +63,17 @@ export async function verifyHostInterface(py2dmol: Py2DmolGlobal): Promise<void>
 
   syncViewer.batch((v) => {
     v.setClipSlab(12, -12);
+    v.setClipSlab(null);
     v.setClipSlab(null, null);
-    v.setClipFade(0.25);
+    v.setClipFade('0.4');
     v.render('camera-sync');
   });
+
+  const unsubCamChange = syncViewer.onCameraChange(
+    (_cam, _reason) => {},
+    { debounceMs: 50, ignoreSync: true }
+  );
+  unsubCamChange();
 
   const cam: Py2DmolCameraState | null = syncViewer.getCamera({ includeFocalLength: false });
   if (cam) {
@@ -64,6 +82,65 @@ export async function verifyHostInterface(py2dmol: Py2DmolGlobal): Promise<void>
     const applied: boolean = asyncViewer.setCamera(cam, { animate: false, silent: true });
     void applied;
   }
+
+  const patchApplied: boolean = asyncViewer.setCamera(
+    {
+      rotation_matrix: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+      clip: [12, -12],
+    },
+    { lenient: true, onWarning: (_warnings: string[]) => {} }
+  );
+  void patchApplied;
+
+  const metrics = syncViewer.getViewMetrics();
+  const spanApplied: boolean = syncViewer.setViewSpanState({
+    wholeSceneSpan: false,
+    baseHalf: { x: 10, y: 10 },
+    invalidateProjection: true,
+  });
+  const vpScale: number = syncViewer.getViewportScale(300, 300, 'structure');
+  syncViewer.setViewportScaleTransform((base) => base * 0.9);
+  const pickProj = syncViewer.getPickProjection();
+  const wasProbe: boolean = syncViewer.isProbeMode();
+  syncViewer.setProbeMode(!wasProbe);
+  const unsubExtSync = syncViewer.onExternalCameraSync(() => {});
+  syncViewer.notifyExternalCameraSync();
+  unsubExtSync();
+  const unsubAutoRot = syncViewer.onAutoRotateChange(() => {});
+  syncViewer.setAutoRotate(true);
+  const rotating: boolean = syncViewer.isAutoRotating();
+  unsubAutoRot();
+  syncViewer.invalidateCaches({ geometry: true, shadows: true, projection: true, gpuFast: true });
+  const aoNeeded: boolean = syncViewer.needsAOSettle();
+  syncViewer.scheduleAOSettle(40);
+  const batching: boolean = syncViewer.isBatching();
+  const renderPending: boolean = syncViewer.isRenderPending();
+  syncViewer.setGpuDirectMode('scratch');
+  const directMode = syncViewer.getGpuDirectMode();
+  syncViewer.setCartoonDetail(3, { explicit: true });
+  syncViewer.replaceFrame(
+    { coords: [[0, 0, 0], [3.8, 0, 0], [7.6, 1, 0]] },
+    'structure',
+    { resetObject: true, setFrame: false }
+  );
+  syncViewer.load(cifText, 'reloaded', true);
+  syncViewer.setStyle('cartoon');
+  syncViewer.setColor('red', { chain: 'A' });
+  syncViewer.setContacts([[0, 1, 1.0]]);
+  syncViewer.select('A').unselect().hide({ type: 'L' }).show({ type: 'L' });
+  syncViewer.showElements().hideElements().showSidechains().hideSidechains();
+  syncViewer.clip().focus().orient();
+  const screenPt = syncViewer.worldToScreen([0, 0, 0]);
+  void [
+    metrics, spanApplied, vpScale, pickProj, rotating, aoNeeded, batching,
+    renderPending, directMode, screenPt, py2dmol.hydrophobicityBands,
+  ];
+  const parsedOne = py2dmol.frameFromText(cifText);
+  const superposed = py2dmol.superposeFrame(parsedOne, parsedOne);
+  void py2dmol.transformFrame(superposed, { t: [1, 0, 0] });
+  void py2dmol.paeFromJSON(null);
+  void py2dmol.workerStats();
+  void py2dmol.configure({ gpuDirect: true });
 
   const nullSlabApplied: boolean = asyncViewer.setCamera(
     {
@@ -142,11 +219,23 @@ export function checkGlobalWindowTyping(): Py2DmolGlobal | undefined {
     const _voPanes: number = stats.voPanes;
     void [_frames, _panes, _voPanes];
   }
-  void prewarmed;
+  const _directPresent = window.py2dmolCartoonGPU?.directPresent?.();
+  const _cacheStats = window.py2dmolCartoonGPU?.meshCacheStats?.();
+  void [prewarmed, _directPresent, _cacheStats];
   return window.py2Dmol ?? window.py2DmolUW;
 }
 
-// Negative compile-time checks: object-form clip & invalid tuple lengths must fail strict tsc.
+// Negative compile-time checks: object-form clip, invalid tuple lengths, readonly clip fields,
+// and partial camera patches claiming `v: 1` must fail strict tsc.
+export function rejectHostMisuses(v: Py2DmolViewer): void {
+  const objName: string | null = v.currentObjectName;
+  void objName;
+  // @ts-expect-error clipFade is read-only; use setClipFade()
+  v.clipFade = 0.5;
+  // @ts-expect-error partial patch with v: 1 must not be accepted without full Py2DmolCameraState fields
+  v.setCamera({ v: 1, rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]] });
+}
+
 const badObjectClip: Py2DmolCameraState = {
   v: 1,
   rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
