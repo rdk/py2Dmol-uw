@@ -105,9 +105,9 @@ const EXPECTED = {
     '1BBH': { '*': { positions: 348, copyNames: [], links: 4, drawn: 100, disulfides: 0 } },
     '4HHB': { '*': { positions: 748, copyNames: [], links: 0, drawn: 200, disulfides: 0 } },
     '4INS': {
-        // The assembly keeps one of the two dimers, so some disulfide records
-        // lose their partner and the converter drops the whole declaration.
-        default: { positions: 52, copyNames: [], links: 0, drawn: 0, disulfides: 0 },
+        // The assembly keeps dimer A/B while omitting C/D, so the 3 valid A-B
+        // disulfides are preserved and omitted C-D records are skipped.
+        default: { positions: 52, copyNames: [], links: 0, drawn: 0, disulfides: 3 },
         asym: { positions: 104, copyNames: [], links: 0, drawn: 0, disulfides: 6 },
     },
     '1A09': { '*': { positions: 290, copyNames: [], links: 2, drawn: 82, disulfides: 0 } },
@@ -784,7 +784,7 @@ async function runA1Checks(bundlePath, useSources) {
     await runParity(
         'L8 rows_a',
         withRows([['1', 'A,B,C,D,E,F,G,H,I'], ['2', 'B,C']]),
-        { positions: 402, copyNames: ['B|2', 'C|2'], links: 0, drawn: 27, disulfides: 0 },
+        { positions: 402, copyNames: ['B|2', 'C|2'], links: 0, drawn: 27, disulfides: 1 },
         (fm, fw) => {
             const want = 'A B C D E F G H B|2 C|2';
             const gm = uniqueCopies(fm).join(' ');
@@ -798,7 +798,7 @@ async function runA1Checks(bundlePath, useSources) {
     await runParity(
         'L8 rows_b',
         withRows([['1', 'A'], ['1,2', 'B,C,D,E,F,G,H,I']]),
-        { positions: 433, copyNames: ['B|2', 'C|2', 'D|2', 'E|2', 'F|2', 'G|2', 'H|2'], links: 0, drawn: 54, disulfides: 0 },
+        { positions: 433, copyNames: ['B|2', 'C|2', 'D|2', 'E|2', 'F|2', 'G|2', 'H|2'], links: 0, drawn: 54, disulfides: 1 },
         (fm, fw) => {
             const want = 'A B C D E F G H B|2 C|2 D|2 E|2 F|2 G|2 H|2';
             const gm = uniqueCopies(fm).join(' ');
@@ -821,7 +821,7 @@ async function runA1Checks(bundlePath, useSources) {
     await runParity(
         'L9 product (2)(3)',
         withProduct('(2)(3)'),
-        { positions: 367, copyNames: ['A|2*3'], links: 0, drawn: 0, disulfides: 0 },
+        { positions: 367, copyNames: ['A|2*3'], links: 0, drawn: 0, disulfides: 1 },
         (fm, fw) => {
             const cm = uniqueCopies(fm).join(' ');
             const cw = uniqueCopies(fw).join(' ');
@@ -839,7 +839,7 @@ async function runA1Checks(bundlePath, useSources) {
     await runParity(
         'L9 unknown op 2,99',
         withRows([['2,99', 'A,B,C,D,E,F,G,H,I']]),
-        { positions: 400, copyNames: ['A|2'], links: 0, drawn: 27, disulfides: 0 },
+        { positions: 400, copyNames: ['A|2'], links: 0, drawn: 27, disulfides: 1 },
         (fm, fw) => {
             const want = 'A|2 B|2 C|2 D|2 E|2 F|2 G|2 H|2';
             const cm = uniqueCopies(fm).join(' ');

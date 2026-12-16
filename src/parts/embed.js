@@ -1284,7 +1284,9 @@ function loadFrames(renderer, frames, name, orient) {
  * not something an embed should have to know.
  */
 function framesFromText(text, opts) {
-    const wantBio = !opts || opts.biounit !== false;
+    const wantBio = !opts || (opts.biounit !== false && opts.assembly !== false);
+    const assemblyId = (opts && typeof opts.assembly === 'string' && opts.assembly.trim())
+        ? opts.assembly.trim() : null;
     if (typeof isBinaryCifInput === 'function' && isBinaryCifInput(text)) {
         if (typeof isGzipBinaryInput === 'function' && isGzipBinaryInput(text)) {
             throw new Error('py2Dmol: gzipped BinaryCIF input requires async parsing (showAsync / framesFromTextAsync)');
@@ -1305,7 +1307,7 @@ function framesFromText(text, opts) {
         }
         let models = p.models;
         if (wantBio && p.loops && p.loops.length) {
-            const ops = extractBiounitOperations('', true, p.loops);
+            const ops = extractBiounitOperations('', true, p.loops, assemblyId);
             if (ops && ops.length) {
                 models = models.map((m) => applyBiounitOperationsToAtoms(m, ops));
             }
@@ -1348,7 +1350,7 @@ function framesFromText(text, opts) {
         const hints = isCIF
             ? (hasBiounitLoop || (text.indexOf('_pdbx_struct_') >= 0 && /_pdbx_struct_(assembly_gen|oper_list)\./.test(text)))
             : (text.indexOf('REMARK 350') >= 0);
-        const ops = hints ? extractBiounitOperations(text, isCIF, isCIF ? p.loops : null) : null;
+        const ops = hints ? extractBiounitOperations(text, isCIF, isCIF ? p.loops : null, assemblyId) : null;
         if (ops && ops.length) {
             models = models.map((m) => applyBiounitOperationsToAtoms(m, ops));
         }

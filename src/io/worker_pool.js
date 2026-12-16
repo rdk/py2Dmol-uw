@@ -17,7 +17,22 @@ function _py2dmolWorkerMain() {
         'LEU', 'LYS', 'MET', 'PHE', 'PRO', 'SER', 'THR', 'TRP', 'TYR', 'VAL',
     ].map((s) => (s.charCodeAt(0) << 16) | (s.charCodeAt(1) << 8) | s.charCodeAt(2)));
     const CODE_PRO = (80 << 16) | (82 << 8) | 79;
-    const CODE_HOH = (72 << 16) | (79 << 8) | 72;
+    const WATER_RESNAMES = new Set([
+        'HOH', 'DOD', 'WAT', 'SOL', 'TIP', 'TIP3', 'TIP4', 'T3P', 'T4P', 'SPC', 'SPCE', 'H2O', 'OH2', 'D2O',
+    ]);
+    const WATER_3CODE = new Set(
+        ['HOH', 'DOD', 'WAT', 'SOL', 'TIP', 'T3P', 'T4P', 'SPC', 'H2O', 'OH2', 'D2O']
+            .map((s) => (s.charCodeAt(0) << 16) | (s.charCodeAt(1) << 8) | s.charCodeAt(2))
+    );
+    function isWaterCode4(s, a) {
+        const c0 = s.charCodeAt(a), c1 = s.charCodeAt(a + 1), c2 = s.charCodeAt(a + 2), c3 = s.charCodeAt(a + 3);
+        if (c0 === 84 && c1 === 73 && c2 === 80 && (c3 === 51 || c3 === 52)) return true;
+        if (c0 === 83 && c1 === 80 && c2 === 67 && c3 === 69) return true;
+        return false;
+    }
+    function isWaterResName(rn) {
+        return !!rn && WATER_RESNAMES.has(rn);
+    }
 
     const _bondsApi = (typeof _py2dmolInitBonds === 'function') ? _py2dmolInitBonds() : null;
     const _sidechainsApi = (typeof _py2dmolInitSidechains === 'function') ? _py2dmolInitSidechains() : null;
@@ -112,7 +127,7 @@ function _py2dmolWorkerMain() {
             }
         };
         const shouldDrop = () => {
-            if (resCode3 === CODE_HOH) return true;
+            if (resCode3 !== 0 && WATER_3CODE.has(resCode3)) return true;
             if (dropMask !== 0 && resCode3 !== 0 && STD_AA_3CODE.has(resCode3)) {
                 if (!(dropMask === 1 && resCode3 === CODE_PRO)) {
                     if (idxEntity < 0) return true;
@@ -140,8 +155,14 @@ function _py2dmolWorkerMain() {
                         const al = j - i;
                         if (al === 1) { const ac = s.charCodeAt(i); if (ac === 78) dropMask = 1; else if (ac === 67 || ac === 79) dropMask = 2; }
                         else if (al === 3 && s.charCodeAt(i) === 79 && s.charCodeAt(i + 1) === 88 && s.charCodeAt(i + 2) === 84) dropMask = 2;
-                    } else if (col === idxResName && j - i === 3) {
-                        resCode3 = (s.charCodeAt(i) << 16) | (s.charCodeAt(i + 1) << 8) | s.charCodeAt(i + 2);
+                    } else if (col === idxResName) {
+                        const rl = j - i;
+                        if (rl === 3) {
+                            resCode3 = (s.charCodeAt(i) << 16) | (s.charCodeAt(i + 1) << 8) | s.charCodeAt(i + 2);
+                            if (WATER_3CODE.has(resCode3)) return -1;
+                        } else if (rl === 4 && isWaterCode4(s, i)) {
+                            return -1;
+                        }
                     }
                     PRE_S[col] = i; PRE_E[col] = -j - 1;
                 } else {
@@ -158,8 +179,14 @@ function _py2dmolWorkerMain() {
                         const al = j - i;
                         if (al === 1) { const ac = s.charCodeAt(i); if (ac === 78) dropMask = 1; else if (ac === 67 || ac === 79) dropMask = 2; }
                         else if (al === 3 && s.charCodeAt(i) === 79 && s.charCodeAt(i + 1) === 88 && s.charCodeAt(i + 2) === 84) dropMask = 2;
-                    } else if (col === idxResName && j - i === 3) {
-                        resCode3 = (s.charCodeAt(i) << 16) | (s.charCodeAt(i + 1) << 8) | s.charCodeAt(i + 2);
+                    } else if (col === idxResName) {
+                        const rl = j - i;
+                        if (rl === 3) {
+                            resCode3 = (s.charCodeAt(i) << 16) | (s.charCodeAt(i + 1) << 8) | s.charCodeAt(i + 2);
+                            if (WATER_3CODE.has(resCode3)) return -1;
+                        } else if (rl === 4 && isWaterCode4(s, i)) {
+                            return -1;
+                        }
                     }
                     PRE_S[col] = i; PRE_E[col] = j;
                 } else {
@@ -201,6 +228,84 @@ function _py2dmolWorkerMain() {
         return toks;
     }
 
+    function readItemBlock(text, hit, seenHdrs) {
+        const n = text.length;
+        let e0 = text.indexOf('\n', hit); if (e0 < 0) e0 = n;
+        if (e0 > hit && text.charCodeAt(e0 - 1) === 13) e0--;
+        let hf = hit;
+        while (hf < e0 && (text.charCodeAt(hf) === 32 || text.charCodeAt(hf) === 9)) hf++;
+        if (hf >= e0 || text.charCodeAt(hf) !== 95) return null;
+        const dotPos = text.indexOf('.', hf);
+        if (dotPos <= hf) return null;
+        const catPfx = text.slice(hf, dotPos + 1);
+        let catStart = hit;
+        while (catStart > 0) {
+            const prevEol = text.lastIndexOf('\n', catStart - 2);
+            const above = prevEol < 0 ? 0 : prevEol + 1;
+            let ae = text.indexOf('\n', above); if (ae < 0) ae = n;
+            if (ae > above && text.charCodeAt(ae - 1) === 13) ae--;
+            let q = above;
+            while (q < ae && (text.charCodeAt(q) === 32 || text.charCodeAt(q) === 9)) q++;
+            if (q >= ae || !text.startsWith(catPfx, q)) break;
+            catStart = above;
+        }
+        if (seenHdrs.has(catStart)) return null;
+        seenHdrs.add(catStart);
+        const cols = [], row = [];
+        let cur = catStart;
+        while (cur < n) {
+            let eol = text.indexOf('\n', cur); if (eol < 0) eol = n;
+            const end = (eol > cur && text.charCodeAt(eol - 1) === 13) ? eol - 1 : eol;
+            let q = cur;
+            while (q < end && (text.charCodeAt(q) === 32 || text.charCodeAt(q) === 9)) q++;
+            if (q === end) { cur = eol + 1; continue; }
+            if (!text.startsWith(catPfx, q)) break;
+            seenHdrs.add(cur);
+            let te = q;
+            while (te < end && text.charCodeAt(te) > 32) te++;
+            const tag = text.slice(q, te);
+            cur = eol + 1;
+            let val = '';
+            let rq = te;
+            while (rq < end && (text.charCodeAt(rq) === 32 || text.charCodeAt(rq) === 9)) rq++;
+            if (rq < end) {
+                const toks = tokenizeRange(text, rq, end);
+                if (toks.length) val = toks[0];
+            } else {
+                while (cur < n) {
+                    let e2 = text.indexOf('\n', cur); if (e2 < 0) e2 = n;
+                    const end2 = (e2 > cur && text.charCodeAt(e2 - 1) === 13) ? e2 - 1 : e2;
+                    if (cur < end2 && text.charCodeAt(cur) === 59) {
+                        const parts = [text.slice(cur + 1, end2)];
+                        cur = e2 + 1;
+                        while (cur < n) {
+                            const l3 = cur;
+                            let e3 = text.indexOf('\n', cur); if (e3 < 0) e3 = n;
+                            const end3 = (e3 > l3 && text.charCodeAt(e3 - 1) === 13) ? e3 - 1 : e3;
+                            cur = e3 + 1;
+                            if (l3 < end3 && text.charCodeAt(l3) === 59) break;
+                            parts.push(text.slice(l3, end3));
+                        }
+                        val = parts.join('\n').trim();
+                        break;
+                    }
+                    let vq = cur;
+                    while (vq < end2 && (text.charCodeAt(vq) === 32 || text.charCodeAt(vq) === 9)) vq++;
+                    if (vq === end2) { cur = e2 + 1; continue; }
+                    const vc = text.charCodeAt(vq);
+                    if (vc === 35 || vc === 95 || text.startsWith('loop_', vq) || text.startsWith('data_', vq)) break;
+                    const toks = tokenizeRange(text, vq, end2);
+                    if (toks.length) val = toks[0];
+                    cur = e2 + 1;
+                    break;
+                }
+            }
+            cols.push(tag);
+            row.push(val);
+        }
+        return cols.length ? { loop: [cols, [row]], nextPos: cur } : null;
+    }
+
     function parseLoopsLight(text, prefixes, maxScanPos) {
         const n = text.length;
         const limit = (maxScanPos !== undefined && maxScanPos < n) ? maxScanPos : n;
@@ -212,9 +317,24 @@ function _py2dmolWorkerMain() {
                 let hit = text.indexOf(pref, p);
                 if (hit < 0 || hit >= limit) break;
                 if (hit > 0 && text.charCodeAt(hit - 1) !== 10) {
-                    hit = text.indexOf('\n' + pref, p);
-                    if (hit < 0 || hit + 1 >= limit) break;
-                    hit++;
+                    let k = hit - 1, ls = 0;
+                    while (k >= 0) {
+                        const c = text.charCodeAt(k);
+                        if (c === 10) { ls = k + 1; break; }
+                        if (c !== 32 && c !== 9) { ls = -1; break; }
+                        k--;
+                    }
+                    if (ls < 0) {
+                        const nl = text.indexOf('\n', hit);
+                        p = nl < 0 ? limit : nl + 1;
+                        continue;
+                    }
+                    hit = ls;
+                }
+                if (seenHdrs.has(hit)) {
+                    const nl = text.indexOf('\n', hit);
+                    p = nl < 0 ? limit : nl + 1;
+                    continue;
                 }
                 let blkStart = hit;
                 while (blkStart > 0) {
@@ -227,11 +347,21 @@ function _py2dmolWorkerMain() {
                     if (q < end && text.charCodeAt(q) === 95) { blkStart = ls; continue; }
                     break;
                 }
-                const prevEol = text.lastIndexOf('\n', blkStart - 2);
-                const loopLs = prevEol < 0 ? 0 : prevEol + 1;
-                if (!text.startsWith('loop_', loopLs) && !/^\s*loop_\s*$/.test(text.slice(loopLs, blkStart))) {
-                    const nl = text.indexOf('\n', hit);
-                    p = nl < 0 ? limit : nl + 1;
+                let isLoop = false;
+                if (blkStart > 0) {
+                    const prevEol = text.lastIndexOf('\n', blkStart - 2);
+                    const loopLs = prevEol < 0 ? 0 : prevEol + 1;
+                    if (text.startsWith('loop_', loopLs) || /^\s*loop_\s*$/i.test(text.slice(loopLs, blkStart))) isLoop = true;
+                }
+                if (!isLoop) {
+                    const itemRes = readItemBlock(text, hit, seenHdrs);
+                    if (itemRes) {
+                        if (prefixes.some((px) => itemRes.loop[0][0].startsWith(px))) loops.push(itemRes.loop);
+                        p = itemRes.nextPos;
+                    } else {
+                        const nl = text.indexOf('\n', hit);
+                        p = nl < 0 ? limit : nl + 1;
+                    }
                     continue;
                 }
                 if (seenHdrs.has(blkStart)) {
@@ -313,6 +443,8 @@ function _py2dmolWorkerMain() {
             addT(pf.elemIdx);
             addT(pf.bondsFlat);
             addT(pf.disulfideFlat);
+            addT(pf.authChainIdx);
+            addT(pf.authResNums);
             if (pf.sidechains) {
                 const s = pf.sidechains;
                 addT(s.pos); addT(s.frameOf); addT(s.coef);
@@ -437,11 +569,13 @@ function _py2dmolWorkerMain() {
         extractMeta(loops);
 
         const wantHeavy = !!(opts && (opts.keepHeavyAtoms || opts.keepBackbone));
+        const wantAuthorIds = !!(opts && opts.keepAuthorIds);
         const idxRecord = headerMap['_atom_site.group_PDB'] >= 0 ? headerMap['_atom_site.group_PDB'] : -1;
         const idxAtomName = headerMap['_atom_site.label_atom_id'] >= 0 ? headerMap['_atom_site.label_atom_id'] : -1;
         const idxResName = headerMap['_atom_site.label_comp_id'] >= 0 ? headerMap['_atom_site.label_comp_id'] : -1;
         const idxChain = headerMap['_atom_site.label_asym_id'] >= 0 ? headerMap['_atom_site.label_asym_id']
             : (headerMap['_atom_site.auth_asym_id'] >= 0 ? headerMap['_atom_site.auth_asym_id'] : -1);
+        const idxAuthChain = (wantAuthorIds && headerMap['_atom_site.auth_asym_id'] >= 0) ? headerMap['_atom_site.auth_asym_id'] : -1;
         const idxResSeq = headerMap['_atom_site.label_seq_id'] >= 0 ? headerMap['_atom_site.label_seq_id']
             : (headerMap['_atom_site.auth_seq_id'] >= 0 ? headerMap['_atom_site.auth_seq_id'] : -1);
         const idxAuthSeq = headerMap['_atom_site.auth_seq_id'] >= 0 ? headerMap['_atom_site.auth_seq_id'] : -1;
@@ -450,14 +584,14 @@ function _py2dmolWorkerMain() {
         const idxZ = headerMap['_atom_site.Cartn_z'] >= 0 ? headerMap['_atom_site.Cartn_z'] : -1;
         const idxB = headerMap['_atom_site.B_iso_or_equiv'] >= 0 ? headerMap['_atom_site.B_iso_or_equiv'] : -1;
         const idxElement = headerMap['_atom_site.type_symbol'] >= 0 ? headerMap['_atom_site.type_symbol'] : -1;
-        const idxAltId = (wantHeavy && headerMap['_atom_site.label_alt_id'] >= 0) ? headerMap['_atom_site.label_alt_id'] : -1;
+        const idxAltId = headerMap['_atom_site.label_alt_id'] >= 0 ? headerMap['_atom_site.label_alt_id'] : -1;
         const idxModelID = modelIDKey && headerMap[modelIDKey] >= 0 ? headerMap[modelIDKey] : -1;
         const idxEntity = smallEntities.size && headerMap['_atom_site.label_entity_id'] >= 0 ? headerMap['_atom_site.label_entity_id'] : -1;
 
         const minReqLen = Math.max(idxX, idxY, idxZ, idxChain, idxResSeq, idxResName, idxAtomName) + 1;
-        const strIdx = idxAltId >= 0
-            ? [idxRecord, idxAtomName, idxResName, idxChain, idxElement, idxEntity, idxAltId]
-            : [idxRecord, idxAtomName, idxResName, idxChain, idxElement, idxEntity];
+        const strIdx = [idxRecord, idxAtomName, idxResName, idxChain, idxElement, idxEntity];
+        if (idxAltId >= 0) strIdx.push(idxAltId);
+        if (idxAuthChain >= 0 && idxAuthChain !== idxChain) strIdx.push(idxAuthChain);
         const numIdx = [idxResSeq, idxAuthSeq, idxX, idxY, idxZ, idxB, idxModelID];
         let maxWanted = -1;
         for (const w of strIdx) if (w >= 0 && w > maxWanted) maxWanted = w;
@@ -481,11 +615,28 @@ function _py2dmolWorkerMain() {
             const lineLen = end - pos, lineStart = pos; pos = eol + 1;
             if (lineLen >= 11 && text.charCodeAt(lineStart) === 95 && text.startsWith('_atom_site.', lineStart)) { atomSiteLoop = true; continue; }
             if (!atomSiteLoop) continue;
-            if (lineLen > 0 && text.charCodeAt(lineStart) === 35) {
+            let endKind = 0;
+            const lcFast = text.charCodeAt(lineStart);
+            if (lcFast !== 65 && lcFast !== 72 && lcFast !== 59) {
+                let rq = lineStart;
+                while (rq < end && (text.charCodeAt(rq) === 32 || text.charCodeAt(rq) === 9)) rq++;
+                if (rq < end) {
+                    const rc = text.charCodeAt(rq);
+                    const rlc = rc | 32;
+                    if (rc === 35) endKind = 1;
+                    else if ((rc === 95 && !text.startsWith('_atom_site.', rq))
+                        || (rlc === 108 && /^loop_(?:\s|$)/i.test(text.slice(rq, end)))
+                        || (rlc === 100 && /^data_/i.test(text.slice(rq, end)))) {
+                        endKind = 2;
+                    }
+                }
+            }
+            if (endKind > 0) {
                 atomSiteLoop = false;
-                if (!checkedTail && textLen - pos > 16 && text.indexOf('\n_atom_site.', pos) < 0) {
+                const tailStart = endKind === 1 ? pos : lineStart;
+                if (!checkedTail && textLen - tailStart > 16 && text.indexOf('\n_atom_site.', pos) < 0) {
                     checkedTail = true;
-                    const tailLoops = parseLoopsLight(text.slice(pos), LOOPS_READ);
+                    const tailLoops = parseLoopsLight(text.slice(tailStart), LOOPS_READ);
                     if (tailLoops.length) { for (const lp of tailLoops) loops.push(lp); extractMeta(tailLoops); }
                     break;
                 }
@@ -495,7 +646,7 @@ function _py2dmolWorkerMain() {
             const nCols = readCIFAtomFast(text, lineStart, end, wantMask, values, numValues, dropAfter, idxRecord, idxAtomName, idxResName, idxEntity, smallEntities);
             if (nCols === -1 || nCols < minReqLen) continue;
             const rn = (idxResName >= 0 && idxResName < nCols) ? values[idxResName] : '';
-            if (rn === 'HOH') continue;
+            if (isWaterResName(rn)) continue;
             if (idxModelID >= 0 && idxModelID < nCols) {
                 const mv = numValues[idxModelID];
                 const nm = (mv === mv && mv) ? mv : modelID;
@@ -548,6 +699,12 @@ function _py2dmolWorkerMain() {
                         caAtom: null,
                         c4Atom: null,
                     };
+                    if (wantAuthorIds) {
+                        residue.authChain = (idxAuthChain >= 0 && idxAuthChain < nCols && values[idxAuthChain])
+                            ? values[idxAuthChain] : chVal;
+                        const av = (idxAuthSeq >= 0 && idxAuthSeq < nCols) ? numValues[idxAuthSeq] : NaN;
+                        residue.authSeq = !Number.isNaN(av) ? (av || 0) : rs;
+                    }
                     curResidueMap.set(resKey, residue);
                     curResidues.push(residue);
                 }
@@ -565,6 +722,12 @@ function _py2dmolWorkerMain() {
                 b: (idxB >= 0 && idxB < nCols) ? (numValues[idxB] || 0) : 0,
                 element: (idxElement >= 0 && idxElement < nCols) ? values[idxElement] : '',
             };
+            if (wantAuthorIds) {
+                atom.authChain = (idxAuthChain >= 0 && idxAuthChain < nCols && values[idxAuthChain])
+                    ? values[idxAuthChain] : chVal;
+                const av = (idxAuthSeq >= 0 && idxAuthSeq < nCols) ? numValues[idxAuthSeq] : NaN;
+                atom.authSeq = !Number.isNaN(av) ? (av || 0) : rs;
+            }
             if (idxAltId >= 0 && idxAltId < nCols) {
                 const av = values[idxAltId];
                 if (av && av !== '.' && av !== '?') atom.altLoc = av;
@@ -574,8 +737,9 @@ function _py2dmolWorkerMain() {
             else if (!residue.c4Atom && (atomNameVal === "C4'" || atomNameVal === 'C4*')) residue.c4Atom = atom;
         }
         if (modelResMap.size === 0) return { error: 'py2Dmol: that mmCIF has no atom records (empty)' };
-        const wantBio = !opts || opts.biounit !== false;
-        const ops = wantBio && _biounitApi ? _biounitApi.extractCIFBiounitOperations(text, loops) : null;
+        const wantBio = !opts || (opts.biounit !== false && opts.assembly !== false);
+        const assemblyId = (opts && typeof opts.assembly === 'string' && opts.assembly.trim()) ? opts.assembly.trim() : null;
+        const ops = wantBio && _biounitApi ? _biounitApi.extractCIFBiounitOperations(text, loops, assemblyId) : null;
         const modelIds = Array.from(modelResMap.keys()).sort((a, b) => a - b);
         const packedFrames = new Array(modelIds.length);
         for (let mi = 0; mi < modelIds.length; mi++) {
@@ -596,9 +760,8 @@ function _py2dmolWorkerMain() {
         if (!_bcifReaderApi || !_stagesApi) {
             return { needMainThread: true, reason: 'no-bcif-lite' };
         }
-        const wantBio = !opts || opts.biounit !== false;
-        const callOpts = Object.assign({}, opts || {}, { packed: true });
-        const frames = _bcifReaderApi.parseBcifFramesDirect(bytes, wantBio, callOpts);
+        const wantBio = !opts || (opts.biounit !== false && opts.assembly !== false);
+        const frames = _bcifReaderApi.parseBcifFramesDirect(bytes, wantBio, opts || null, true);
         if (!frames) return { needMainThread: true, reason: 'bcif-fallback' };
         if (!frames.length) return { error: 'py2Dmol: that mmCIF has no atom records (empty)' };
         return { frames, transfers: collectPackedTransfers(frames) };
@@ -1275,6 +1438,17 @@ function _createPy2dmolWorkerPool() {
         }
         if (heavyAtoms) frame.heavyAtoms = heavyAtoms;
         if (wf.covalentLinks) frame.covalentLinks = wf.covalentLinks;
+        if (wf.authChainIdx && wf.authChainDict && wf.authResNums) {
+            const ach = new Array(n);
+            const arn = new Array(n);
+            const aci = wf.authChainIdx, acd = wf.authChainDict, ar = wf.authResNums;
+            for (let i = 0; i < n; i++) {
+                ach[i] = acd[aci[i]];
+                arn[i] = ar[i];
+            }
+            frame.auth_chains = ach;
+            frame.auth_residue_numbers = arn;
+        }
         // Materialize legacy nested [x, y, z] array lazily only when a consumer accesses .coords.
         Object.defineProperty(frame, 'coords', {
             enumerable: true,
@@ -1304,8 +1478,10 @@ function _createPy2dmolWorkerPool() {
         const isCIFText = !isBin && typeof text === 'string' && /^\s*(#[^\n]*\n)*\s*data_/i.test(text.slice(0, 4096));
         const useWorker = !(opts && opts.noWorker) && (isBin || isCIFText) && updateSupported();
         const workerOpts = opts ? {
-            biounit: opts.biounit !== false,
+            biounit: opts.biounit !== false && opts.assembly !== false,
+            assembly: opts.assembly,
             keepHeavyAtoms: !!(opts.keepHeavyAtoms || opts.keepBackbone),
+            keepAuthorIds: !!opts.keepAuthorIds,
         } : {};
         const timeoutMs = (opts && opts.workerTimeoutMs !== undefined) ? opts.workerTimeoutMs : 60000;
         const taskOpts = signal ? { signal } : undefined;

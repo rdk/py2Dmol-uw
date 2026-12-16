@@ -57,6 +57,7 @@ em_targets = [
     root / "tests/host_interface.js",
     root / "tests/lib/mock_gl.js",
     root / "tests/python_core.py",
+    root / "tests/parsing_parity.js",
     root / "tests/showcase_sync_browser.py",
 ]
 bad = []
@@ -141,6 +142,7 @@ node tests/viewer_state.js
 node tests/gpu_state.js
 node tests/smoke.js
 node tests/bcif.js
+node tests/parsing_parity.js
 if [ "$FAST" -eq 1 ]; then node tests/loaders.js --fast; else node tests/loaders.js; fi
 
 if [ "$FAST" -eq 0 ]; then

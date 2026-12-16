@@ -393,8 +393,8 @@ Two bundles, differing only in the painter:
 
 | file | size | |
 | --- | --- | --- |
-| `py2Dmol.embed.min.js` | 1163 KB | WebGL2. Fast on large structures. |
-| `py2Dmol.embed.cpu.min.js` | 781 KB | 2D canvas. No WebGL2 needed, and it can export SVG. |
+| `py2Dmol.embed.min.js` | 1272 KB | WebGL2. Fast on large structures. |
+| `py2Dmol.embed.cpu.min.js` | 827 KB | 2D canvas. No WebGL2 needed, and it can export SVG. |
 
 Both carry the control panel, the save UI and the heatmap panel — a
 residue×residue plot (a PAE, a contact map, a distogram) that draws nothing
@@ -598,7 +598,7 @@ Control output cell behavior with the `persistence` parameter:
 **Styles**: `tube` (default), `richardson`, `ribbon`, `3d`  
 **SSE palettes**: `pymol` (default), `jmol`  
 **Outline modes**: `none`, `partial`, `full` (default)  
-**Formats**: PDB (.pdb), mmCIF (.cif), BinaryCIF (.bcif); multi-model files load as frames.
+**Formats**: PDB (.pdb), mmCIF (.cif), BinaryCIF (.bcif); multi-model files load as frames. mmCIF/BinaryCIF populate `chains` and `residue_numbers` with label IDs (`label_asym_id` / `label_seq_id`), while PDB uses author IDs; embed callers may pass `{ assembly }` to select/disable a biological assembly and `{ keepAuthorIds: true }` to attach `auth_chains` / `auth_residue_numbers` consistently.
 
 ### Browser Examples & Interactive Showcase
 - [examples/p2rank-visualization-examples.html](examples/p2rank-visualization-examples.html) - full P2Rank `1FBL` visualization explorer (7 pocket recipes, 19,959-point SAS glyph modes, modular on-the-fly `.csv.gz` feature layer loading & IDW surface projection, 3-up synced camera comparison, explicit SAS/grid cavity molds, 1,271 volumetric `pocket_grid` voxels across 17 VolSite/electrostatics channels, and `pocket_descriptors` shape/electrostatics atlas).

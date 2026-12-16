@@ -25,6 +25,9 @@ const BCIF_CATS_BIO = [
     'pdbx_struct_oper_list',
 ];
 
+const _BCIF_WATER_NAMES = new Set([
+    'HOH', 'DOD', 'WAT', 'SOL', 'TIP', 'TIP3', 'TIP4', 'T3P', 'T4P', 'SPC', 'SPCE', 'H2O', 'OH2', 'D2O',
+]);
 const _BCIF_STD_AA = new Set([
     'ALA', 'ARG', 'ASN', 'ASP', 'CYS', 'GLU', 'GLN', 'GLY', 'HIS', 'ILE',
     'LEU', 'LYS', 'MET', 'PHE', 'PRO', 'SER', 'THR', 'TRP', 'TYR', 'VAL',
@@ -54,46 +57,6 @@ function isGzipBinaryInput(input) {
     if (!isBinaryCifInput(input)) return false;
     const b = _toBcifUint8(input);
     return b.byteLength >= 2 && b[0] === 0x1f && b[1] === 0x8b;
-}
-
-async function decompressGzipBinaryAsync(input, opts = null) {
-    const bytes = _toBcifUint8(input);
-    if (!isGzipBinaryInput(bytes)) return bytes;
-    if (typeof DecompressionStream !== 'function') {
-        throw new Error('py2Dmol: gzip DecompressionStream is unavailable in this environment');
-    }
-    const maxBytes = (opts && Number.isFinite(opts.maxGzipBytes) && opts.maxGzipBytes > 0)
-        ? opts.maxGzipBytes
-        : (256 * 1024 * 1024);
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
-    const stream = new Blob([copy]).stream().pipeThrough(new DecompressionStream('gzip'));
-    const reader = stream.getReader();
-    const chunks = [];
-    let total = 0;
-    try {
-        while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (value && value.byteLength) {
-                total += value.byteLength;
-                if (total > maxBytes) {
-                    try { await reader.cancel(); } catch (_) {}
-                    throw new Error(`py2Dmol: decompressed BinaryCIF exceeds ${maxBytes} bytes`);
-                }
-                chunks.push(value);
-            }
-        }
-    } finally {
-        try { reader.releaseLock(); } catch (_) {}
-    }
-    const out = new Uint8Array(total);
-    let off = 0;
-    for (let i = 0; i < chunks.length; i++) {
-        out.set(chunks[i], off);
-        off += chunks[i].byteLength;
-    }
-    return out;
 }
 
 function _selectBcifBlock(file) {
@@ -290,12 +253,13 @@ function _extractBcifMeta(block, wantBio) {
     return { structConn, chemCompBondMap, chemCompMap, smallEntities, bioLoops };
 }
 
-function _prepareAtomSiteAccess(atomSite, smallEntities, wantHeavy = false) {
+function _prepareAtomSiteAccess(atomSite, smallEntities, wantHeavy = false, wantAuthorIds = false) {
     const rowCount = atomSite.rowCount | 0;
     const cRec = atomSite.getColumn('group_PDB');
     const cAtom = atomSite.getColumn('label_atom_id');
     const cRes = atomSite.getColumn('label_comp_id');
     const cChain = atomSite.getColumn('label_asym_id') || atomSite.getColumn('auth_asym_id');
+    const cAuthChain = wantAuthorIds ? atomSite.getColumn('auth_asym_id') : null;
     const cSeq = atomSite.getColumn('label_seq_id') || atomSite.getColumn('auth_seq_id');
     const cAuthSeq = atomSite.getColumn('auth_seq_id');
     const cX = atomSite.getColumn('Cartn_x');
@@ -305,12 +269,13 @@ function _prepareAtomSiteAccess(atomSite, smallEntities, wantHeavy = false) {
     const cEl = atomSite.getColumn('type_symbol');
     const cModel = atomSite.getColumn('pdbx_PDB_model_num') || atomSite.getColumn('model_no');
     const cEntity = smallEntities.size > 0 ? atomSite.getColumn('label_entity_id') : null;
-    const cAlt = wantHeavy ? atomSite.getColumn('label_alt_id') : null;
+    const cAlt = atomSite.getColumn('label_alt_id');
 
     const rRec = _bcifColReader(cRec);
     const rAtom = _bcifColReader(cAtom);
     const rRes = _bcifColReader(cRes);
     const rChain = _bcifColReader(cChain);
+    const rAuthChain = wantAuthorIds ? _bcifColReader(cAuthChain) : null;
     const rEl = _bcifColReader(cEl);
     const rEntity = _bcifColReader(cEntity);
     const rAlt = _bcifColReader(cAlt);
@@ -334,7 +299,7 @@ function _prepareAtomSiteAccess(atomSite, smallEntities, wantHeavy = false) {
         resTags = new Uint8Array(vals.length);
         for (let i = 0; i < vals.length; i++) {
             const v = vals[i];
-            if (v === 'HOH') resTags[i] = 1;
+            if (_BCIF_WATER_NAMES.has(v)) resTags[i] = 1;
             else if (v === 'PRO') resTags[i] = 2;
             else if (_BCIF_STD_AA.has(v)) resTags[i] = 3;
         }
@@ -357,7 +322,7 @@ function _prepareAtomSiteAccess(atomSite, smallEntities, wantHeavy = false) {
     const zArr = cZ.toFloat32Array(true);
     const bArr = cB ? cB.toFloat32Array(true) : null;
     const seqArr = cSeq ? cSeq.toInt32Array() : null;
-    const authSeqArr = (cAuthSeq && cAuthSeq !== cSeq) ? cAuthSeq.toInt32Array() : null;
+    const authSeqArr = cAuthSeq ? ((wantAuthorIds || cAuthSeq !== cSeq) ? cAuthSeq.toInt32Array() : seqArr) : null;
     const modelArr = cModel ? cModel.toInt32Array() : null;
     const reqCols = [
         ['Cartn_x', xArr], ['Cartn_y', yArr], ['Cartn_z', zArr],
@@ -383,10 +348,10 @@ function _prepareAtomSiteAccess(atomSite, smallEntities, wantHeavy = false) {
         seqArr,
         seqMask: (cSeq && cSeq.hasMask) ? cSeq.mask() : null,
         authSeqArr,
-        authSeqMask: (cAuthSeq && cAuthSeq !== cSeq && cAuthSeq.hasMask) ? cAuthSeq.mask() : null,
+        authSeqMask: cAuthSeq ? ((wantAuthorIds || cAuthSeq !== cSeq) ? (cAuthSeq.hasMask ? cAuthSeq.mask() : null) : (cSeq && cSeq.hasMask ? cSeq.mask() : null)) : null,
         modelArr,
         modelMask: (cModel && cModel.hasMask) ? cModel.mask() : null,
-        rRec, rAtom, rRes, rChain, rEl, rEntity, rAlt,
+        rRec, rAtom, rRes, rChain, rAuthChain, rEl, rEntity, rAlt,
         atomTags, resTags, smallEntTags,
     };
 }
@@ -399,7 +364,7 @@ function _bcifShouldDropRow(a, row, smallEntities, wantHeavy = false) {
         if (rTag === 1) return true;
     } else if (a.rRes) {
         resName = a.rRes.get(row);
-        if (resName === 'HOH') return true;
+        if (_BCIF_WATER_NAMES.has(resName)) return true;
         if (wantHeavy) return false;
         if (resName === 'PRO') rTag = 2;
         else if (_BCIF_STD_AA.has(resName)) rTag = 3;
@@ -446,93 +411,15 @@ function _getBcifDecoder() {
 }
 
 /**
- * Parse a BinaryCIF buffer into `{ models, loops, modresMap, chemCompMap, conectMap, structConn, chemCompBondMap }`,
- * matching `parseCIF()` output for general / multi-op biounit callers.
- */
-function parseBcif(input, wantBio = true, opts = null) {
-    const bcif = _getBcifDecoder();
-    const wantHeavy = !!(opts && (opts.keepHeavyAtoms || opts.keepBackbone));
-    const bytes = _toBcifUint8(input);
-    const file = bcif.parseBcif(bytes, {
-        categories: wantBio ? BCIF_CATS_BIO : BCIF_CATS_NO_BIO,
-    });
-    const block = _selectBcifBlock(file);
-    const meta = _extractBcifMeta(block, wantBio);
-    const modelMap = new Map();
-    const atomSite = block ? block.getCategory('atom_site') : null;
-
-    if (atomSite && atomSite.rowCount > 0) {
-        const a = _prepareAtomSiteAccess(atomSite, meta.smallEntities, wantHeavy);
-        const {
-            rowCount, xArr, yArr, zArr, xMask, yMask, zMask, bArr, bMask,
-            modelArr, modelMask, rRec, rAtom, rRes, rChain, rEl, rAlt,
-        } = a;
-        let modelID = 1;
-        let curArr = [];
-        modelMap.set(1, curArr);
-
-        for (let i = 0; i < rowCount; i++) {
-            if ((xMask && xMask[i] !== 0) || (yMask && yMask[i] !== 0) || (zMask && zMask[i] !== 0)) continue;
-            const xv = xArr ? xArr[i] : 0;
-            const yv = yArr ? yArr[i] : 0;
-            const zv = zArr ? zArr[i] : 0;
-            if (!Number.isFinite(xv) || !Number.isFinite(yv) || !Number.isFinite(zv)) continue;
-            if (_bcifShouldDropRow(a, i, meta.smallEntities, wantHeavy)) continue;
-            if (modelArr && (!modelMask || modelMask[i] === 0)) {
-                const mv = modelArr[i] | 0;
-                if (mv !== 0 && mv !== modelID) {
-                    modelID = mv;
-                    curArr = modelMap.get(modelID);
-                    if (!curArr) { curArr = []; modelMap.set(modelID, curArr); }
-                }
-            }
-            const resNameVal = rRes ? rRes.get(i) : '';
-            const resSeqVal = _bcifReadSeq(a, i);
-            const bVal = bArr ? ((!bMask || bMask[i] === 0) ? (Number.isFinite(bArr[i]) ? bArr[i] : 0) : 0) : 0;
-            const atomObj = {
-                record: rRec ? (rRec.get(i) || 'ATOM') : 'ATOM',
-                atomName: rAtom ? rAtom.get(i) : '',
-                resName: resNameVal,
-                chain: rChain ? rChain.get(i) : '',
-                resSeq: resSeqVal,
-                x: xv,
-                y: yv,
-                z: zv,
-                b: bVal,
-                element: rEl ? rEl.get(i) : '',
-                res_name: resNameVal,
-                res_seq: resSeqVal,
-            };
-            if (rAlt) {
-                const alt = rAlt.get(i);
-                if (alt && alt !== '.' && alt !== '?') atomObj.altLoc = alt;
-            }
-            curArr.push(atomObj);
-        }
-    }
-
-    const models = Array.from(modelMap.keys())
-        .sort((x, y) => x - y)
-        .map((id) => modelMap.get(id))
-        .filter((m) => m && m.length > 0);
-
-    return {
-        models,
-        loops: meta.bioLoops || [],
-        modresMap: new Map(),
-        chemCompMap: meta.chemCompMap,
-        conectMap: new Map(),
-        structConn: meta.structConn,
-        chemCompBondMap: meta.chemCompBondMap,
-    };
-}
-
-/**
  * Fused BinaryCIF parse + residue grouping + shared converter -> FrameData[] (or packed worker frames).
  */
-function parseBcifFramesDirect(input, wantBio = true, opts = null) {
+function parseBcifFramesDirect(input, wantBio = true, opts = null, packed = false) {
+    if (opts && opts.assembly === false) wantBio = false;
+    const assemblyId = (opts && typeof opts.assembly === 'string' && opts.assembly.trim())
+        ? opts.assembly.trim() : null;
     const bcif = _getBcifDecoder();
     const wantHeavy = !!(opts && (opts.keepHeavyAtoms || opts.keepBackbone));
+    const wantAuthorIds = !!(opts && opts.keepAuthorIds);
     const bytes = _toBcifUint8(input);
     const file = bcif.parseBcif(bytes, {
         categories: wantBio ? BCIF_CATS_BIO : BCIF_CATS_NO_BIO,
@@ -544,7 +431,7 @@ function parseBcifFramesDirect(input, wantBio = true, opts = null) {
     let ops = null;
     let allowedChains = null;
     if (wantBio && meta.bioLoops && meta.bioLoops.length > 0 && biounitApi && typeof biounitApi.extractCIFBiounitOperations === 'function') {
-        ops = biounitApi.extractCIFBiounitOperations('', meta.bioLoops);
+        ops = biounitApi.extractCIFBiounitOperations('', meta.bioLoops, assemblyId);
         if (ops && ops.length === 1) {
             const op0 = ops[0], R0 = op0.R, t0v = op0.t;
             if (op0.id === '1'
@@ -562,10 +449,11 @@ function parseBcifFramesDirect(input, wantBio = true, opts = null) {
     const atomSite = block.getCategory('atom_site');
     if (!atomSite || !atomSite.rowCount) return [];
 
-    const a = _prepareAtomSiteAccess(atomSite, meta.smallEntities, wantHeavy);
+    const a = _prepareAtomSiteAccess(atomSite, meta.smallEntities, wantHeavy, wantAuthorIds);
     const {
         rowCount, xArr, yArr, zArr, xMask, yMask, zMask, bArr, bMask,
-        modelArr, modelMask, rRec, rAtom, rRes, rChain, rEl, rAlt,
+        authSeqArr, authSeqMask,
+        modelArr, modelMask, rRec, rAtom, rRes, rChain, rAuthChain, rEl, rAlt,
     } = a;
 
     let chainAllowedTags = null;
@@ -626,7 +514,7 @@ function parseBcifFramesDirect(input, wantBio = true, opts = null) {
         }
 
         const resNameVal = rRes ? rRes.get(i) : '';
-        if (resNameVal === 'HOH') continue;
+        if (_BCIF_WATER_NAMES.has(resNameVal)) continue;
 
         if (modelArr && (!modelMask || modelMask[i] === 0)) {
             const mv = modelArr[i] | 0;
@@ -676,6 +564,11 @@ function parseBcifFramesDirect(input, wantBio = true, opts = null) {
                     caAtom: null,
                     c4Atom: null,
                 };
+                if (wantAuthorIds) {
+                    residue.authChain = (rAuthChain ? rAuthChain.get(i) : '') || chainVal;
+                    residue.authSeq = (authSeqArr && (!authSeqMask || authSeqMask[i] === 0))
+                        ? (authSeqArr[i] | 0) : resSeqVal;
+                }
                 curResidueMap.set(resKey, residue);
                 curResidues.push(residue);
             }
@@ -695,6 +588,11 @@ function parseBcifFramesDirect(input, wantBio = true, opts = null) {
             b: bVal,
             element: rEl ? rEl.get(i) : '',
         };
+        if (wantAuthorIds) {
+            atom.authChain = (rAuthChain ? rAuthChain.get(i) : '') || chainVal;
+            atom.authSeq = (authSeqArr && (!authSeqMask || authSeqMask[i] === 0))
+                ? (authSeqArr[i] | 0) : resSeqVal;
+        }
         if (rAlt) {
             const alt = rAlt.get(i);
             if (alt && alt !== '.' && alt !== '?') atom.altLoc = alt;
@@ -709,7 +607,6 @@ function parseBcifFramesDirect(input, wantBio = true, opts = null) {
     if (atomCount === 0 || modelResMap.size === 0) return [];
 
     const { chemCompMap, structConn, chemCompBondMap } = meta;
-    const packed = !!(opts && opts.packed);
     const modelIds = Array.from(modelResMap.keys()).sort((p, q) => p - q);
     const frames = new Array(modelIds.length);
     for (let mi = 0; mi < modelIds.length; mi++) {
@@ -720,7 +617,7 @@ function parseBcifFramesDirect(input, wantBio = true, opts = null) {
             chemCompBondMap,
             ops: wantBio ? ops : null,
             opts,
-            packed,
+            packed: !!packed,
         });
     }
     return frames;
@@ -732,8 +629,12 @@ return {
     _toBcifUint8,
     isBinaryCifInput,
     isGzipBinaryInput,
-    decompressGzipBinaryAsync,
-    parseBcif,
+    _getBcifDecoder,
+    _selectBcifBlock,
+    _extractBcifMeta,
+    _prepareAtomSiteAccess,
+    _bcifShouldDropRow,
+    _bcifReadSeq,
     parseBcifFramesDirect,
 };
 }
@@ -758,6 +659,134 @@ const {
 function _toBcifUint8(input) { return _py2dmolBcifReaderApi._toBcifUint8(input); }
 function isBinaryCifInput(input) { return _py2dmolBcifReaderApi.isBinaryCifInput(input); }
 function isGzipBinaryInput(input) { return _py2dmolBcifReaderApi.isGzipBinaryInput(input); }
-function decompressGzipBinaryAsync(input, opts) { return _py2dmolBcifReaderApi.decompressGzipBinaryAsync(input, opts); }
-function parseBcif(input, wantBio = true, opts = null) { return _py2dmolBcifReaderApi.parseBcif(input, wantBio, opts); }
-function parseBcifFramesDirect(input, wantBio = true, opts = null) { return _py2dmolBcifReaderApi.parseBcifFramesDirect(input, wantBio, opts); }
+
+async function decompressGzipBinaryAsync(input, opts = null) {
+    const bytes = _toBcifUint8(input);
+    if (!isGzipBinaryInput(bytes)) return bytes;
+    if (typeof DecompressionStream !== 'function') {
+        throw new Error('py2Dmol: gzip DecompressionStream is unavailable in this environment');
+    }
+    const maxBytes = (opts && Number.isFinite(opts.maxGzipBytes) && opts.maxGzipBytes > 0)
+        ? opts.maxGzipBytes
+        : (256 * 1024 * 1024);
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const stream = new Blob([copy]).stream().pipeThrough(new DecompressionStream('gzip'));
+    const reader = stream.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.byteLength) {
+                total += value.byteLength;
+                if (total > maxBytes) {
+                    try { await reader.cancel(); } catch (_) {}
+                    throw new Error(`py2Dmol: decompressed BinaryCIF exceeds ${maxBytes} bytes`);
+                }
+                chunks.push(value);
+            }
+        }
+    } finally {
+        try { reader.releaseLock(); } catch (_) {}
+    }
+    const out = new Uint8Array(total);
+    let off = 0;
+    for (let i = 0; i < chunks.length; i++) {
+        out.set(chunks[i], off);
+        off += chunks[i].byteLength;
+    }
+    return out;
+}
+
+function parseBcif(input, wantBio = true, opts = null) {
+    const api = _py2dmolBcifReaderApi;
+    const bcif = api._getBcifDecoder();
+    const wantHeavy = !!(opts && (opts.keepHeavyAtoms || opts.keepBackbone));
+    const wantAuthorIds = !!(opts && opts.keepAuthorIds);
+    const bytes = api._toBcifUint8(input);
+    const file = bcif.parseBcif(bytes, {
+        categories: wantBio ? BCIF_CATS_BIO : BCIF_CATS_NO_BIO,
+    });
+    const block = api._selectBcifBlock(file);
+    const meta = api._extractBcifMeta(block, wantBio);
+    const modelMap = new Map();
+    const atomSite = block ? block.getCategory('atom_site') : null;
+
+    if (atomSite && atomSite.rowCount > 0) {
+        const a = api._prepareAtomSiteAccess(atomSite, meta.smallEntities, wantHeavy, wantAuthorIds);
+        const {
+            rowCount, xArr, yArr, zArr, xMask, yMask, zMask, bArr, bMask,
+            authSeqArr, authSeqMask,
+            modelArr, modelMask, rRec, rAtom, rRes, rChain, rAuthChain, rEl, rAlt,
+        } = a;
+        let modelID = 1;
+        let curArr = [];
+        modelMap.set(1, curArr);
+
+        for (let i = 0; i < rowCount; i++) {
+            if ((xMask && xMask[i] !== 0) || (yMask && yMask[i] !== 0) || (zMask && zMask[i] !== 0)) continue;
+            const xv = xArr ? xArr[i] : 0;
+            const yv = yArr ? yArr[i] : 0;
+            const zv = zArr ? zArr[i] : 0;
+            if (!Number.isFinite(xv) || !Number.isFinite(yv) || !Number.isFinite(zv)) continue;
+            if (api._bcifShouldDropRow(a, i, meta.smallEntities, wantHeavy)) continue;
+            if (modelArr && (!modelMask || modelMask[i] === 0)) {
+                const mv = modelArr[i] | 0;
+                if (mv !== 0 && mv !== modelID) {
+                    modelID = mv;
+                    curArr = modelMap.get(modelID);
+                    if (!curArr) { curArr = []; modelMap.set(modelID, curArr); }
+                }
+            }
+            const resNameVal = rRes ? rRes.get(i) : '';
+            const chainVal = rChain ? rChain.get(i) : '';
+            const resSeqVal = api._bcifReadSeq(a, i);
+            const bVal = bArr ? ((!bMask || bMask[i] === 0) ? (Number.isFinite(bArr[i]) ? bArr[i] : 0) : 0) : 0;
+            const atomObj = {
+                record: rRec ? (rRec.get(i) || 'ATOM') : 'ATOM',
+                atomName: rAtom ? rAtom.get(i) : '',
+                resName: resNameVal,
+                chain: chainVal,
+                resSeq: resSeqVal,
+                x: xv,
+                y: yv,
+                z: zv,
+                b: bVal,
+                element: rEl ? rEl.get(i) : '',
+                res_name: resNameVal,
+                res_seq: resSeqVal,
+            };
+            if (wantAuthorIds) {
+                atomObj.authChain = (rAuthChain ? rAuthChain.get(i) : '') || chainVal;
+                atomObj.authSeq = (authSeqArr && (!authSeqMask || authSeqMask[i] === 0))
+                    ? (authSeqArr[i] | 0) : resSeqVal;
+            }
+            if (rAlt) {
+                const alt = rAlt.get(i);
+                if (alt && alt !== '.' && alt !== '?') atomObj.altLoc = alt;
+            }
+            curArr.push(atomObj);
+        }
+    }
+
+    const models = Array.from(modelMap.keys())
+        .sort((x, y) => x - y)
+        .map((id) => modelMap.get(id))
+        .filter((m) => m && m.length > 0);
+
+    return {
+        models,
+        loops: meta.bioLoops || [],
+        modresMap: new Map(),
+        chemCompMap: meta.chemCompMap,
+        conectMap: new Map(),
+        structConn: meta.structConn,
+        chemCompBondMap: meta.chemCompBondMap,
+    };
+}
+
+function parseBcifFramesDirect(input, wantBio = true, opts = null, packed = false) {
+    return _py2dmolBcifReaderApi.parseBcifFramesDirect(input, wantBio, opts, packed);
+}

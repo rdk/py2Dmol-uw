@@ -40,8 +40,34 @@ function linkAtomIsMetal(field) {
  * @param {string} text - PDB file content
  * @returns {object} - {models: Array<Array<object>>, modresMap: Map<string, string>}
  */
+// Decode PDB fixed-width decimal or hybrid-36 residue/atom identifiers.
+function _parseHybrid36(raw, width) {
+    if (!raw) return NaN;
+    const s = String(raw).trim();
+    if (!s) return NaN;
+    if (/^[+-]?\d+$/.test(s)) return parseInt(s, 10);
+    if (s.length !== width) return NaN;
+    const c0 = s.charCodeAt(0);
+    const isUpper = c0 >= 65 && c0 <= 90;
+    const isLower = c0 >= 97 && c0 <= 122;
+    if (!isUpper && !isLower) return NaN;
+    const base10 = width === 5 ? 100000 : 10000;
+    const pow36 = width === 5 ? 1679616 : 46656; // 36^(width-1)
+    let v = 0;
+    for (let i = 0; i < s.length; i++) {
+        const ch = s.charCodeAt(i);
+        let d = -1;
+        if (ch >= 48 && ch <= 57) d = ch - 48;
+        else if (isUpper && ch >= 65 && ch <= 90) d = 10 + (ch - 65);
+        else if (isLower && ch >= 97 && ch <= 122) d = 10 + (ch - 97);
+        if (d < 0) return NaN;
+        v = v * 36 + d;
+    }
+    const base = isUpper ? base10 : (base10 + 26 * pow36);
+    return (v - 10 * pow36) + base;
+}
+
 function parsePDB(text, opts = null) {
-    const wantHeavy = !!(opts && (opts.keepHeavyAtoms || opts.keepBackbone));
     const models = [];
     let currentModelAtoms = [];
     const lines = text.split('\n');
@@ -71,6 +97,20 @@ function parsePDB(text, opts = null) {
 
     let atomCount = 0;
     let modresCount = 0;
+    let pdbSeg = 0;
+    let lastChain = null;
+    let lastResSeq = null;
+    let sawTer = false;
+    let seqFallbackMap = new Map();
+    let nextFallbackSeq = 1;
+    const resetModelTracking = () => {
+        pdbSeg = 0;
+        lastChain = null;
+        lastResSeq = null;
+        sawTer = false;
+        seqFallbackMap = new Map();
+        nextFallbackSeq = 1;
+    };
 
     for (const line of lines) {
         if (line.startsWith('MODRES')) {
@@ -86,9 +126,9 @@ function parsePDB(text, opts = null) {
 
         if (line.startsWith('SSBOND')) {
             const chain1 = line.substring(15, 16).trim();
-            const seq1 = parseInt(line.substring(17, 21).trim(), 10);
+            const seq1 = _parseHybrid36(line.substring(17, 21), 4);
             const chain2 = line.substring(29, 30).trim();
-            const seq2 = parseInt(line.substring(31, 35).trim(), 10);
+            const seq2 = _parseHybrid36(line.substring(31, 35), 4);
             if (chain1 && chain2 && Number.isFinite(seq1) && Number.isFinite(seq2)) {
                 structConn.push({
                     chain1, seq1, atom1: 'SG',
@@ -115,10 +155,10 @@ function parsePDB(text, opts = null) {
             && !linkAtomIsMetal(line.substring(42, 46))) {
             const atom1 = line.substring(12, 16).trim();
             const chain1 = line.substring(21, 22).trim();
-            const seq1 = parseInt(line.substring(22, 26).trim(), 10);
+            const seq1 = _parseHybrid36(line.substring(22, 26), 4);
             const atom2 = line.substring(42, 46).trim();
             const chain2 = line.substring(51, 52).trim();
-            const seq2 = parseInt(line.substring(52, 56).trim(), 10);
+            const seq2 = _parseHybrid36(line.substring(52, 56), 4);
             if (atom1 && atom2 && chain1 && chain2
                 && Number.isFinite(seq1) && Number.isFinite(seq2)) {
                 structConn.push({ chain1, seq1, atom1, chain2, seq2, atom2, type: 'covale' });
@@ -142,21 +182,29 @@ function parsePDB(text, opts = null) {
             // usually not there (dropped in silence) and occasionally is
             // (drawn between the wrong two atoms). Every structure past 9,999
             // atoms, which is most of the ones that carry CONECT at all.
-            const serial = parseInt(line.substring(6, 11).trim());
-            const bonded = [];
-            for (let i = 0; i < 4; i++) {
-                const startCol = 11 + (i * 5);
-                const bondedSerial = parseInt(line.substring(startCol, startCol + 5).trim());
-                if (!isNaN(bondedSerial)) {
-                    bonded.push(bondedSerial);
+            const serial = _parseHybrid36(line.substring(6, 11), 5);
+            if (!isNaN(serial)) {
+                const bonded = [];
+                for (let i = 0; i < 4; i++) {
+                    const startCol = 11 + (i * 5);
+                    const bondedSerial = _parseHybrid36(line.substring(startCol, startCol + 5), 5);
+                    if (!isNaN(bondedSerial)) {
+                        bonded.push(bondedSerial);
+                    }
+                }
+                if (bonded.length > 0) {
+                    if (!conectMap.has(serial)) {
+                        conectMap.set(serial, []);
+                    }
+                    conectMap.get(serial).push(...bonded);
                 }
             }
-            if (bonded.length > 0) {
-                if (!conectMap.has(serial)) {
-                    conectMap.set(serial, []);
-                }
-                conectMap.get(serial).push(...bonded);
-            }
+        }
+
+        if (line.startsWith('TER')) {
+            pdbSeg++;
+            sawTer = true;
+            lastResSeq = null;
         }
 
         if (line.startsWith('MODEL')) {
@@ -164,26 +212,53 @@ function parsePDB(text, opts = null) {
                 models.push(currentModelAtoms);
             }
             currentModelAtoms = [];
+            resetModelTracking();
         }
 
         if (line.startsWith('ATOM') || line.startsWith('HETATM')) {
-            const serial = parseInt(line.substring(6, 11).trim());
+            const serial = _parseHybrid36(line.substring(6, 11), 5);
+            const chain = line.substring(21, 22).trim();
+            const rawSeqStr = line.substring(22, 26);
+            const insCode = line.length > 26 ? line.substring(26, 27).trim() : '';
+            const parsedSeq = _parseHybrid36(rawSeqStr, 4);
+            const rawValid = Number.isFinite(parsedSeq);
+            if (!sawTer && lastChain !== null && chain === lastChain && rawValid && lastResSeq !== null && parsedSeq < lastResSeq) {
+                pdbSeg++;
+            }
+            sawTer = false;
+            lastChain = chain;
+            if (rawValid) lastResSeq = parsedSeq;
+            let resSeq = parsedSeq;
+            if (!rawValid) {
+                const fKey = `${chain}\u0000${pdbSeg}\u0000${rawSeqStr.trim()}\u0000${insCode}`;
+                if (seqFallbackMap.has(fKey)) {
+                    resSeq = seqFallbackMap.get(fKey);
+                } else {
+                    resSeq = nextFallbackSeq++;
+                    seqFallbackMap.set(fKey, resSeq);
+                }
+            }
+            const resName = line.substring(17, 20).trim();
             const atomObj = {
                 record: line.substring(0, 6).trim(),
                 serial: serial,
                 atomName: line.substring(12, 16).trim(),
-                resName: line.substring(17, 20).trim(),
-                chain: line.substring(21, 22).trim(),
-                resSeq: parseInt(line.substring(22, 26)),
+                resName: resName,
+                chain: chain,
+                resSeq: resSeq,
+                seg: pdbSeg,
                 x: parseFloat(line.substring(30, 38)),
                 y: parseFloat(line.substring(38, 46)),
                 z: parseFloat(line.substring(46, 54)),
                 b: parseFloat(line.substring(60, 66)),
                 element: line.substring(76, 78).trim(),
-                res_name: line.substring(17, 20).trim(),
-                res_seq: parseInt(line.substring(22, 26))
+                res_name: resName,
+                res_seq: resSeq,
+                authChain: chain,
+                authSeq: resSeq,
             };
-            if (wantHeavy && line.length > 16) {
+            if (insCode) atomObj.insCode = insCode;
+            if (line.length > 16) {
                 const alt = line[16];
                 if (alt && alt !== ' ') atomObj.altLoc = alt;
             }
@@ -196,6 +271,7 @@ function parsePDB(text, opts = null) {
                 models.push(currentModelAtoms);
                 currentModelAtoms = [];
             }
+            resetModelTracking();
         }
     }
 
@@ -259,6 +335,18 @@ const PARSE_SLICE_BYTES = 12 << 20;
 
 const _CODE_PRO = (80 << 16) | (82 << 8) | 79;
 const _CODE_HOH = (72 << 16) | (79 << 8) | 72;
+const _WATER_3CODE = new Set(
+    ['HOH', 'DOD', 'WAT', 'SOL', 'TIP', 'T3P', 'T4P', 'SPC', 'H2O', 'OH2', 'D2O']
+        .map((s) => (s.charCodeAt(0) << 16) | (s.charCodeAt(1) << 8) | s.charCodeAt(2))
+);
+function _isWaterCode4(s, a) {
+    const c0 = s.charCodeAt(a), c1 = s.charCodeAt(a + 1), c2 = s.charCodeAt(a + 2), c3 = s.charCodeAt(a + 3);
+    // TIP3 / TIP4
+    if (c0 === 84 && c1 === 73 && c2 === 80 && (c3 === 51 || c3 === 52)) return true;
+    // SPCE
+    if (c0 === 83 && c1 === 80 && c2 === 67 && c3 === 69) return true;
+    return false;
+}
 const _STD_AA_3CODE = new Set([
     'ALA', 'ARG', 'ASN', 'ASP', 'CYS', 'GLU', 'GLN', 'GLY', 'HIS', 'ILE',
     'LEU', 'LYS', 'MET', 'PHE', 'PRO', 'SER', 'THR', 'TRP', 'TYR', 'VAL'
@@ -386,9 +474,14 @@ function _readCIFAtomFast(
             } else if (al === 3 && s.charCodeAt(tokS) === 79 && s.charCodeAt(tokS + 1) === 88 && s.charCodeAt(tokS + 2) === 84) {
                 dropMask = 2;
             }
-        } else if (col === idxResName && i - tokS === 3) {
-            resCode3 = (s.charCodeAt(tokS) << 16) | (s.charCodeAt(tokS + 1) << 8) | s.charCodeAt(tokS + 2);
-            if (resCode3 === _CODE_HOH) return -1;
+        } else if (col === idxResName) {
+            const rl = i - tokS;
+            if (rl === 3) {
+                resCode3 = (s.charCodeAt(tokS) << 16) | (s.charCodeAt(tokS + 1) << 8) | s.charCodeAt(tokS + 2);
+                if (_WATER_3CODE.has(resCode3)) return -1;
+            } else if (rl === 4 && _isWaterCode4(s, tokS)) {
+                return -1;
+            }
         }
         _PRE_S[col] = tokS;
         _PRE_E[col] = tokE;
@@ -398,7 +491,7 @@ function _readCIFAtomFast(
 
     if (dropLimit > 0) {
         if (col === dropAfter) {
-            if (resCode3 === _CODE_HOH) return -1;
+            if (resCode3 !== 0 && _WATER_3CODE.has(resCode3)) return -1;
             if (dropMask !== 0 && resCode3 !== 0 && _STD_AA_3CODE.has(resCode3) && !(dropMask === 1 && resCode3 === _CODE_PRO)) {
                 if (idxEntity < 0 || !hasSmall) return -1;
                 const eb = _PRE_E[idxEntity];
@@ -713,6 +806,126 @@ function _startsWordCIS(text, p, le, word) {
     return true;
 }
 
+// Fast non-ATOM loop termination check: 0 = continue, 1 = '#' line, 2 = new loop_/data_/non-_atom_site tag.
+function _isAtomLoopEnd(text, lineStart, end) {
+    if (lineStart >= end) return 0;
+    const c0 = text.charCodeAt(lineStart);
+    // Reject standard ATOM/HETATM/comments quickly before scanning indentation.
+    if (c0 === 65 || c0 === 72 || c0 === 59) return 0;
+    const r = _scanLineFirstCh(text, lineStart, end);
+    if (r < 0) return 0;
+    const ch = text.charCodeAt(r), lch = ch | 32;
+    if (ch === CC_HASH) return 1;
+    if ((ch === CC_UNDERSCORE && !text.startsWith('_atom_site.', r))
+        || (lch === 108 && _startsWordCIS(text, r, end, 'loop_'))
+        || (lch === 100 && _startsWordCIS(text, r, end, 'data_'))) {
+        return 2;
+    }
+    return 0;
+}
+
+// Read a CIF key-value item category around `hit` into a 1-row [cols, [row]] entry.
+function _readCifItemBlock(text, hit, minPos, doneSet) {
+    const n = text.length;
+    const hf = _scanLineFirstCh(text, hit, (() => {
+        const e = text.indexOf('\n', hit);
+        return e < 0 ? n : e;
+    })());
+    if (hf < 0 || text.charCodeAt(hf) !== CC_UNDERSCORE) return null;
+    const dotPos = text.indexOf('.', hf);
+    if (dotPos <= hf) return null;
+    const catPfx = text.slice(hf, dotPos + 1);
+    const sameCat = (ls, le) => {
+        const f = _scanLineFirstCh(text, ls, le);
+        return f >= 0 && text.startsWith(catPfx, f) ? f : -1;
+    };
+
+    // Walk up across contiguous items of the same category to find the block start.
+    let catStart = hit;
+    for (;;) {
+        if (catStart <= minPos) break;
+        const nl = text.lastIndexOf('\n', catStart - 2);
+        const above = nl < 0 ? 0 : nl + 1;
+        if (above < minPos) break;
+        let ae = text.indexOf('\n', above);
+        if (ae < 0) ae = n;
+        if (ae > above && text.charCodeAt(ae - 1) === CC_CR) ae--;
+        if (sameCat(above, ae) < 0) break;
+        catStart = above;
+    }
+    if (doneSet && doneSet.has(catStart)) return null;
+    if (doneSet) doneSet.add(catStart);
+
+    const cols = [];
+    const row = [];
+    let i = catStart;
+    while (i < n) {
+        const ls = i;
+        let le = text.indexOf('\n', i);
+        if (le < 0) le = n;
+        const next = le + 1;
+        if (le > ls && text.charCodeAt(le - 1) === CC_CR) le--;
+        const f = _scanLineFirstCh(text, ls, le);
+        if (f < 0) { i = next; continue; }
+        if (!text.startsWith(catPfx, f)) break;
+        if (doneSet) doneSet.add(ls);
+
+        // Read tag name token.
+        let te = f;
+        while (te < le && text.charCodeAt(te) > 32) te++;
+        const tag = text.slice(f, te);
+        i = next;
+
+        // Read single value from remainder of tag line, or from the following line(s).
+        let val = '';
+        let remF = _scanLineFirstCh(text, te, le);
+        if (remF >= 0) {
+            const toks = _tokenizeCIFRange(text, remF, le);
+            val = toks.length > 0 ? toks[0] : '';
+        } else if (i < n) {
+            while (i < n) {
+                const vLs = i;
+                let vLe = text.indexOf('\n', i);
+                if (vLe < 0) vLe = n;
+                const vNext = vLe + 1;
+                if (vLe > vLs && text.charCodeAt(vLe - 1) === CC_CR) vLe--;
+                if (vLe > vLs && text.charCodeAt(vLs) === CC_SEMI) {
+                    const parts = [text.slice(vLs + 1, vLe)];
+                    i = vNext;
+                    while (i < n) {
+                        const mLs = i;
+                        let mLe = text.indexOf('\n', i);
+                        if (mLe < 0) mLe = n;
+                        const mNext = mLe + 1;
+                        if (mLe > mLs && text.charCodeAt(mLe - 1) === CC_CR) mLe--;
+                        i = mNext;
+                        if (mLe > mLs && text.charCodeAt(mLs) === CC_SEMI) break;
+                        parts.push(text.slice(mLs, mLe));
+                    }
+                    val = parts.join('\n').trim();
+                    break;
+                }
+                const vf = _scanLineFirstCh(text, vLs, vLe);
+                if (vf < 0) { i = vNext; continue; }
+                const vc = text.charCodeAt(vf);
+                const vlc = vc | 32;
+                if (vc === CC_HASH || vc === CC_UNDERSCORE
+                    || (vlc === 108 && _startsWordCIS(text, vf, vLe, 'loop_'))
+                    || (vlc === 100 && _startsWordCIS(text, vf, vLe, 'data_'))) {
+                    break;
+                }
+                const toks = _tokenizeCIFRange(text, vf, vLe);
+                val = toks.length > 0 ? toks[0] : '';
+                i = vNext;
+                break;
+            }
+        }
+        cols.push(tag);
+        row.push(val);
+    }
+    return cols.length ? [cols, [row]] : null;
+}
+
 function _readMetaMultiRow(text, n, nCols, i, ls, le, next) {
     const readChunk = () => {
         if (le > ls && text.charCodeAt(ls) === CC_SEMI) {
@@ -792,21 +1005,45 @@ function _scanCifMetaRange(text, startPos, endPos, prefixes, metaOut) {
     }
     hits.sort((a, b) => a - b);
 
+    const applySingleCategory = (cols, rowList) => {
+        if (!cols || !cols.length || !rowList || !rowList.length) return;
+        const c0tag = cols[0];
+        if (!prefixes.some((p) => c0tag && c0tag.startsWith(p))) return;
+        if (checkBio && (c0tag.startsWith('_pdbx_struct_assembly_gen.') || c0tag.startsWith('_pdbx_struct_oper_list.'))) {
+            metaOut.sawBioTag = true;
+            if (bioLoops) bioLoops.push([cols, rowList]);
+            return;
+        }
+        const fakeLoop = [[cols, rowList]];
+        if (c0tag.startsWith('_entity_poly_seq.')) metaOut.hasEntityPolySeq = true;
+        _extractCifLoopMetadata(fakeLoop, structConn, chemCompBondMap, chemCompMap, smallEntities);
+    };
+
     const done = new Set();
     for (let hi = 0; hi < hits.length; hi++) {
-        const bs = _scanMetaHeader(text, hits[hi], startPos);
+        const hitLine = hits[hi];
+        if (done.has(hitLine)) continue;
+        const bs = _scanMetaHeader(text, hitLine, startPos);
         if (done.has(bs)) continue;
-        done.add(bs);
 
-        if (bs <= startPos) continue;
-        const lnl = text.lastIndexOf('\n', bs - 2);
-        const lp = lnl < 0 ? 0 : lnl + 1;
-        if (lp < startPos) continue;
-        let lpe = text.indexOf('\n', lp);
-        if (lpe < 0) lpe = n;
-        if (lpe > lp && text.charCodeAt(lpe - 1) === CC_CR) lpe--;
-        const lf = _scanLineFirstCh(text, lp, lpe);
-        if (lf < 0 || !_startsWordCIS(text, lf, lpe, 'loop_')) continue;
+        let isLoop = false;
+        if (bs > startPos) {
+            const lnl = text.lastIndexOf('\n', bs - 2);
+            const lp = lnl < 0 ? 0 : lnl + 1;
+            if (lp >= startPos) {
+                let lpe = text.indexOf('\n', lp);
+                if (lpe < 0) lpe = n;
+                if (lpe > lp && text.charCodeAt(lpe - 1) === CC_CR) lpe--;
+                const lf = _scanLineFirstCh(text, lp, lpe);
+                if (lf >= 0 && _startsWordCIS(text, lf, lpe, 'loop_')) isLoop = true;
+            }
+        }
+        if (!isLoop) {
+            const itemBlk = _readCifItemBlock(text, hitLine, startPos, done);
+            if (itemBlk) applySingleCategory(itemBlk[0], itemBlk[1]);
+            continue;
+        }
+        done.add(bs);
 
         let i = bs;
         const cols = [];
@@ -1032,6 +1269,9 @@ function _scanCifMetaRange(text, startPos, endPos, prefixes, metaOut) {
 
 function _setupCIFAtomState(text, wantRawLoops, wantBio, opts = null) {
     const wantHeavy = !!(opts && (opts.keepHeavyAtoms || opts.keepBackbone));
+    const assemblyId = (opts && typeof opts.assembly === 'string' && opts.assembly.trim())
+        ? opts.assembly.trim() : null;
+    if (opts && opts.assembly === false) wantBio = false;
     const textLen = text.length;
     const headers = [];
     const headerMap = {};
@@ -1112,9 +1352,10 @@ function _setupCIFAtomState(text, wantRawLoops, wantBio, opts = null) {
         }
         sawBioTag = metaOut.sawBioTag;
         if (wantBio && (bioLoops.length > 0 || sawBioTag)) {
-            const hasOperPre = !partialLoopScan || bioLoops.some(([cols]) => cols.includes('_pdbx_struct_oper_list.id'));
-            if (hasOperPre) {
-                const ops = extractCIFBiounitOperations(text, bioLoops);
+            const hasOperPre = !partialLoopScan || bioLoops.some(([cols]) => cols[0] && cols[0].startsWith('_pdbx_struct_oper_list.'));
+            const hasAsmPre = !partialLoopScan || bioLoops.some(([cols]) => cols[0] && cols[0].startsWith('_pdbx_struct_assembly_gen.'));
+            if (hasOperPre && hasAsmPre) {
+                const ops = extractCIFBiounitOperations(text, bioLoops, assemblyId);
                 if (ops && ops.length > 0) {
                     biounitOps = ops;
                     if (ops.length === 1) {
@@ -1134,12 +1375,15 @@ function _setupCIFAtomState(text, wantRawLoops, wantBio, opts = null) {
         }
     }
 
+    const wantAuthorIds = !!(opts && opts.keepAuthorIds);
     const idxRecord = headerMap['_atom_site.group_PDB'];
     const idxAtomName = headerMap['_atom_site.label_atom_id'];
     const idxResName = headerMap['_atom_site.label_comp_id'];
     const idxChain = headerMap['_atom_site.label_asym_id'] >= 0
         ? headerMap['_atom_site.label_asym_id']
         : headerMap['_atom_site.auth_asym_id'];
+    const idxAuthChain = (wantAuthorIds && headerMap['_atom_site.auth_asym_id'] !== undefined)
+        ? headerMap['_atom_site.auth_asym_id'] : -1;
     const idxResSeq = (headerMap['_atom_site.label_seq_id'] >= 0)
         ? headerMap['_atom_site.label_seq_id']
         : headerMap['_atom_site.auth_seq_id'];
@@ -1153,14 +1397,14 @@ function _setupCIFAtomState(text, wantRawLoops, wantBio, opts = null) {
     const idxEntity = smallEntities.size
         ? (headerMap['_atom_site.label_entity_id'] !== undefined
             ? headerMap['_atom_site.label_entity_id'] : -1) : -1;
-    const idxAltId = (wantHeavy && headerMap['_atom_site.label_alt_id'] !== undefined)
+    const idxAltId = headerMap['_atom_site.label_alt_id'] !== undefined
         ? headerMap['_atom_site.label_alt_id'] : -1;
 
     const minReqLen = Math.max(idxX, idxY, idxZ, idxChain, idxResSeq, idxResName, idxAtomName) + 1;
-    const lazyAuthIdx = (idxResSeq >= 0 && idxAuthSeq >= 0 && idxAuthSeq !== idxResSeq) ? idxAuthSeq : -1;
-    const strIdx = idxAltId >= 0
-        ? [idxRecord, idxAtomName, idxResName, idxChain, idxElement, idxEntity, idxAltId]
-        : [idxRecord, idxAtomName, idxResName, idxChain, idxElement, idxEntity];
+    const lazyAuthIdx = (!wantAuthorIds && idxResSeq >= 0 && idxAuthSeq >= 0 && idxAuthSeq !== idxResSeq) ? idxAuthSeq : -1;
+    const strIdx = [idxRecord, idxAtomName, idxResName, idxChain, idxElement, idxEntity];
+    if (idxAltId >= 0) strIdx.push(idxAltId);
+    if (idxAuthChain >= 0 && idxAuthChain !== idxChain) strIdx.push(idxAuthChain);
     const numIdx = [idxResSeq, lazyAuthIdx >= 0 ? -1 : idxAuthSeq, idxX, idxY, idxZ, idxB, idxModelID];
     let maxWanted = lazyAuthIdx;
     for (const w of strIdx) if (w >= 0 && w > maxWanted) maxWanted = w;
@@ -1174,12 +1418,13 @@ function _setupCIFAtomState(text, wantRawLoops, wantBio, opts = null) {
 
     return {
         text, textLen, loops, chemCompMap, structConn, chemCompBondMap, smallEntities,
-        hasBiounit, allowedChains, bioLoops, biounitOps,
+        hasBiounit, allowedChains, bioLoops, biounitOps, assemblyId, wantAuthorIds,
         modelMap: new Map(), atomSiteLoop: false, modelID: 1, atomCount: 0,
         idxRecord: idxRecord >= 0 ? idxRecord : -1,
         idxAtomName: idxAtomName >= 0 ? idxAtomName : -1,
         idxResName: idxResName >= 0 ? idxResName : -1,
         idxChain: idxChain >= 0 ? idxChain : -1,
+        idxAuthChain: idxAuthChain >= 0 ? idxAuthChain : -1,
         idxResSeq: idxResSeq >= 0 ? idxResSeq : -1,
         idxAuthSeq: idxAuthSeq >= 0 ? idxAuthSeq : -1,
         lazyAuthIdx, _authA: 0, _authB: 0,
@@ -1205,14 +1450,15 @@ function _initCIFParserState(text, opts = null) {
 function _stepCIFParser(st, limitPos) {
     const {
         text, textLen, loops, chemCompMap, structConn, chemCompBondMap, smallEntities,
-        modelMap, idxRecord, idxAtomName, idxResName, idxChain, idxResSeq, idxAuthSeq, lazyAuthIdx,
+        modelMap, idxRecord, idxAtomName, idxResName, idxChain, idxAuthChain, idxResSeq, idxAuthSeq, lazyAuthIdx,
         idxX, idxY, idxZ, idxB, idxElement, idxAltId, idxModelID, idxEntity,
-        minReqLen, dropAfter, wantMask, values, numValues,
+        minReqLen, dropAfter, wantMask, values, numValues, wantAuthorIds,
     } = st;
     const hasRecord = idxRecord >= 0;
     const hasAtomName = idxAtomName >= 0;
     const hasResName = idxResName >= 0;
     const hasChain = idxChain >= 0;
+    const hasAuthChain = idxAuthChain >= 0;
     const hasResSeq = idxResSeq >= 0;
     const hasAuthSeq = idxAuthSeq >= 0;
     const hasX = idxX >= 0;
@@ -1238,11 +1484,13 @@ function _stepCIFParser(st, limitPos) {
             continue;
         }
         if (!atomSiteLoop) continue;
-        if (lineLen > 0 && text.charCodeAt(lineStart) === 35 /* # */) {
+        const endKind = _isAtomLoopEnd(text, lineStart, end);
+        if (endKind > 0) {
             atomSiteLoop = false;
-            if (!checkedTail && textLen - pos > 16 && text.indexOf('\n_atom_site.', pos) < 0) {
+            const tailStart = (endKind === 1) ? pos : lineStart;
+            if (!checkedTail && textLen - tailStart > 16 && text.indexOf('\n_atom_site.', pos) < 0) {
                 checkedTail = true;
-                const tailLoops = parseMinimalCIF_light(text.slice(pos), CIF_LOOPS_READ);
+                const tailLoops = parseMinimalCIF_light(text.slice(tailStart), CIF_LOOPS_READ);
                 if (tailLoops.length) {
                     for (const lp of tailLoops) loops.push(lp);
                     _extractCifLoopMetadata(tailLoops, structConn, chemCompBondMap, chemCompMap, smallEntities);
@@ -1281,7 +1529,7 @@ function _stepCIFParser(st, limitPos) {
         }
 
         const resNameVal = (hasResName && idxResName < nCols) ? values[idxResName] : '';
-        if (dropAfter < 0 && resNameVal === 'HOH') continue;
+        if (dropAfter < 0 && isWaterResName(resNameVal)) continue;
         let resSeqVal = 0;
         if (hasResSeq && idxResSeq < nCols) {
             const v = numValues[idxResSeq];
@@ -1296,11 +1544,12 @@ function _stepCIFParser(st, limitPos) {
             }
         }
 
+        const chainVal = (hasChain && idxChain < nCols) ? values[idxChain] : '';
         const cifAtom = {
             record: (hasRecord && idxRecord < nCols) ? values[idxRecord] : 'ATOM',
             atomName: (hasAtomName && idxAtomName < nCols) ? values[idxAtomName] : '',
             resName: resNameVal,
-            chain: (hasChain && idxChain < nCols) ? values[idxChain] : '',
+            chain: chainVal,
             resSeq: resSeqVal,
             x: (hasX && idxX < nCols) ? (numValues[idxX] || 0) : 0,
             y: (hasY && idxY < nCols) ? (numValues[idxY] || 0) : 0,
@@ -1310,6 +1559,12 @@ function _stepCIFParser(st, limitPos) {
             res_name: resNameVal,
             res_seq: resSeqVal
         };
+        if (wantAuthorIds) {
+            cifAtom.authChain = (hasAuthChain && idxAuthChain < nCols && values[idxAuthChain])
+                ? values[idxAuthChain] : chainVal;
+            const av = (hasAuthSeq && idxAuthSeq < nCols) ? numValues[idxAuthSeq] : NaN;
+            cifAtom.authSeq = !Number.isNaN(av) ? (av || 0) : resSeqVal;
+        }
         if (hasAltId && idxAltId < nCols) {
             const av = values[idxAltId];
             if (av && av !== '.' && av !== '?') cifAtom.altLoc = av;
@@ -1354,14 +1609,15 @@ function parseCIF(text, opts = null) {
 function _stepCIFParserDirect(st, wantBio, modelResMap) {
     const {
         text, textLen, chemCompMap, structConn, chemCompBondMap, smallEntities, allowedChains,
-        idxRecord, idxAtomName, idxResName, idxChain, idxResSeq, idxAuthSeq, lazyAuthIdx,
+        idxRecord, idxAtomName, idxResName, idxChain, idxAuthChain, idxResSeq, idxAuthSeq, lazyAuthIdx,
         idxX, idxY, idxZ, idxB, idxElement, idxAltId, idxModelID, idxEntity,
-        minReqLen, dropAfter, wantMask, values, numValues,
+        minReqLen, dropAfter, wantMask, values, numValues, wantAuthorIds,
     } = st;
     const hasRecord = idxRecord >= 0;
     const hasAtomName = idxAtomName >= 0;
     const hasResName = idxResName >= 0;
     const hasChain = idxChain >= 0;
+    const hasAuthChain = idxAuthChain >= 0;
     const hasResSeq = idxResSeq >= 0;
     const hasAuthSeq = idxAuthSeq >= 0;
     const hasX = idxX >= 0;
@@ -1401,19 +1657,21 @@ function _stepCIFParserDirect(st, wantBio, modelResMap) {
             continue;
         }
         if (!atomSiteLoop) continue;
-        if (lineLen > 0 && text.charCodeAt(lineStart) === 35 /* # */) {
+        const endKind = _isAtomLoopEnd(text, lineStart, end);
+        if (endKind > 0) {
             atomSiteLoop = false;
-            if (!checkedTail && textLen - pos > 16 && text.indexOf('\n_atom_site.', pos) < 0) {
+            const tailStart = (endKind === 1) ? pos : lineStart;
+            if (!checkedTail && textLen - tailStart > 16 && text.indexOf('\n_atom_site.', pos) < 0) {
                 checkedTail = true;
                 const prefixes = wantBio
                     ? CIF_LOOPS_READ
                     : ['_struct_conn.', '_chem_comp.', '_chem_comp_bond.', '_entity_poly_seq.'];
                 const tailBioLoops = wantBio ? [] : null;
                 const metaOut = { structConn, chemCompBondMap, chemCompMap, smallEntities, checkBio: wantBio, bioLoops: tailBioLoops, sawBioTag: false, hasEntityPolySeq: true };
-                _scanCifMetaRange(text, pos, textLen, prefixes, metaOut);
-                if (wantBio && (tailBioLoops.length > 0 || metaOut.sawBioTag || (st.bioLoops && st.bioLoops.length > 0))) {
+                _scanCifMetaRange(text, tailStart, textLen, prefixes, metaOut);
+                if (wantBio && (!st.biounitOps || tailBioLoops.length > 0 || metaOut.sawBioTag || (st.bioLoops && st.bioLoops.length > 0))) {
                     const allBio = st.bioLoops ? st.bioLoops.concat(tailBioLoops) : tailBioLoops;
-                    const ops = extractCIFBiounitOperations(text, allBio);
+                    const ops = extractCIFBiounitOperations(text, allBio, st.assemblyId || null);
                     if (ops && ops.length > 0) {
                         if (allowedChains !== null && preFilterAtoms > atomCount) {
                             if (ops.length > 1 || ops[0].id !== '1') return -1;
@@ -1446,7 +1704,7 @@ function _stepCIFParserDirect(st, wantBio, modelResMap) {
         }
 
         const resNameVal = (hasResName && idxResName < nCols) ? values[idxResName] : '';
-        if (resNameVal === 'HOH') continue;
+        if (isWaterResName(resNameVal)) continue;
 
         if (hasModelID && idxModelID < nCols) {
             const mVal = numValues[idxModelID];
@@ -1509,6 +1767,12 @@ function _stepCIFParserDirect(st, wantBio, modelResMap) {
                     caAtom: null,
                     c4Atom: null
                 };
+                if (wantAuthorIds) {
+                    residue.authChain = (hasAuthChain && idxAuthChain < nCols && values[idxAuthChain])
+                        ? values[idxAuthChain] : chainVal;
+                    const av = (hasAuthSeq && idxAuthSeq < nCols) ? numValues[idxAuthSeq] : NaN;
+                    residue.authSeq = !Number.isNaN(av) ? (av || 0) : resSeqVal;
+                }
                 curResidueMap.set(resKey, residue);
                 curResidues.push(residue);
             }
@@ -1527,6 +1791,12 @@ function _stepCIFParserDirect(st, wantBio, modelResMap) {
             b: (hasB && idxB < nCols) ? (numValues[idxB] || 0) : 0,
             element: (hasElement && idxElement < nCols) ? values[idxElement] : '',
         };
+        if (wantAuthorIds) {
+            atom.authChain = (hasAuthChain && idxAuthChain < nCols && values[idxAuthChain])
+                ? values[idxAuthChain] : chainVal;
+            const av = (hasAuthSeq && idxAuthSeq < nCols) ? numValues[idxAuthSeq] : NaN;
+            atom.authSeq = !Number.isNaN(av) ? (av || 0) : resSeqVal;
+        }
         if (hasAltId && idxAltId < nCols) {
             const av = values[idxAltId];
             if (av && av !== '.' && av !== '?') atom.altLoc = av;
@@ -1541,7 +1811,8 @@ function _stepCIFParserDirect(st, wantBio, modelResMap) {
 }
 
 // Fused CIF parse + residue grouping -> FrameData[] without allocating intermediate 12-field atom objects.
-function parseCIFFramesDirect(text, wantBio = true, opts = null) {
+function parseCIFFramesDirect(text, wantBio = true, opts = null, packed = false) {
+    if (opts && opts.assembly === false) wantBio = false;
     const st = _setupCIFAtomState(text, false, wantBio, opts);
     if (st.hasBiounit) return null;
 
@@ -1551,13 +1822,12 @@ function parseCIFFramesDirect(text, wantBio = true, opts = null) {
     if (atomCount === 0 || modelResMap.size === 0) return [];
     const { chemCompMap, structConn, chemCompBondMap } = st;
     const ops = wantBio ? (st.biounitOps || null) : null;
-    const packed = !!(opts && opts.packed);
     const modelIds = Array.from(modelResMap.keys()).sort((a, b) => a - b);
     const frames = new Array(modelIds.length);
     for (let mi = 0; mi < modelIds.length; mi++) {
         const allResidues = modelResMap.get(modelIds[mi]).residues;
         frames[mi] = convertModelResiduesToFrame(allResidues, {
-            chemCompMap, structConn, chemCompBondMap, ops, opts, packed
+            chemCompMap, structConn, chemCompBondMap, ops, opts, packed: !!packed
         });
     }
     return frames;
@@ -1633,6 +1903,12 @@ async function parseCIFAsync(text) {
  * frame construction, connectivity, disulfide/covalent links, sidechains.
  */
 function _py2dmolInitStructureStages(sidechainsApi, biounitApi) {
+const WATER_RESNAMES = new Set([
+    'HOH', 'DOD', 'WAT', 'SOL', 'TIP', 'TIP3', 'TIP4', 'T3P', 'T4P', 'SPC', 'SPCE', 'H2O', 'OH2', 'D2O',
+]);
+function isWaterResName(rn) {
+    return !!rn && WATER_RESNAMES.has(rn);
+}
 const STANDARD_AMINO_ACIDS = new Set([
     "ALA", "ARG", "ASN", "ASP", "CYS", "GLU", "GLN", "GLY", "HIS", "ILE",
     "LEU", "LYS", "MET", "PHE", "PRO", "SER", "THR", "TRP", "TYR", "VAL"
@@ -1695,11 +1971,52 @@ const STANDARD_NUCLEIC_ACIDS = new Set([
 // nothing from the order (residuesByChainSeq looks neighbours up by chain and
 // number), so the chains keep the file's order: each at its first appearance.
 // Within a chain residues stay sorted by number, as they always were.
+function _dedupeAltResidues(allResidues) {
+    if (!allResidues || allResidues.length < 2) return allResidues;
+    const seen = new Set();
+    let hasDup = false;
+    for (let i = 0; i < allResidues.length; i++) {
+        const r = allResidues[i];
+        const k = r.chain + '\u0000' + r.resSeq + '\u0000' + (r.insCode || '') + '\u0000' + (r.seg || 0);
+        if (seen.has(k)) { hasDup = true; break; }
+        seen.add(k);
+    }
+    if (!hasDup) return allResidues;
+
+    const bestAltByPos = new Map();
+    for (let i = 0; i < allResidues.length; i++) {
+        const r = allResidues[i];
+        const alt = _residuePrimaryAlt(r.atoms);
+        if (alt === null) continue;
+        const k = r.chain + '\u0000' + r.resSeq + '\u0000' + (r.insCode || '') + '\u0000' + (r.seg || 0);
+        const cur = bestAltByPos.get(k);
+        if (cur === undefined || alt < cur) bestAltByPos.set(k, alt);
+    }
+    if (bestAltByPos.size === 0) return allResidues;
+
+    const out = [];
+    for (let i = 0; i < allResidues.length; i++) {
+        const r = allResidues[i];
+        const k = r.chain + '\u0000' + r.resSeq + '\u0000' + (r.insCode || '') + '\u0000' + (r.seg || 0);
+        const bestAlt = bestAltByPos.get(k);
+        if (bestAlt !== undefined) {
+            const alt = _residuePrimaryAlt(r.atoms);
+            if (alt !== null && alt !== bestAlt) continue;
+        }
+        out.push(r);
+    }
+    return out;
+}
+
 function inFileChainOrder(residues) {
     const first = new Map();
     residues.forEach((r, at) => { if (!first.has(r.chain)) first.set(r.chain, at); });
-    return residues.sort((a, b) => a.chain !== b.chain
-        ? first.get(a.chain) - first.get(b.chain) : a.resSeq - b.resSeq);
+    return residues.sort((a, b) => {
+        if (a.chain !== b.chain) return first.get(a.chain) - first.get(b.chain);
+        const sa = a.seg || 0, sb = b.seg || 0;
+        if (sa !== sb) return sa - sb;
+        return a.resSeq - b.resSeq;
+    });
 }
 
 function residuesByChainSeq(allResidues) {
@@ -1764,10 +2081,12 @@ function isResidueConnected(residue, allResidues, type) {
 
     for (const neighbor of candidates) {
         if (!neighbor || neighbor.chain !== chain) continue;
+        if ((neighbor.seg || 0) !== (residue.seg || 0)) continue;
 
-        // Check if neighbor is within ±2 residue numbers
+        // Check if neighbor is within +/-2 residue numbers (or distinct insCode at same resSeq)
         const resSeqDiff = Math.abs(neighbor.resSeq - residueNum);
-        if (resSeqDiff > 2 || resSeqDiff === 0) continue;  // Skip if too far or same residue
+        const diffIns = (neighbor.insCode || '') !== (residue.insCode || '');
+        if (resSeqDiff > 2 || (resSeqDiff === 0 && (!diffIns || neighbor === residue))) continue;
 
         // Get neighbor's backbone atom
         let neighborBackboneAtom = null;
@@ -2086,53 +2405,6 @@ function getModifiedResidueType(resName) {
     return _MODIFIED_RESIDUE_MAP[resName] || null;
 }
 
-/**
- * Get the standard (unmodified) residue name for a given residue
- * Maps modified residues (e.g., MSE) to their standard equivalents (e.g., MET)
- * @param {string} resName - Residue name (may be modified)
- * @returns {string} - Standard residue name, or original if not a known modification
- */
-function getStandardResidueName(resName) {
-    if (!resName) return resName;
-
-    // Check if it's a standard residue (no modification needed)
-    if (STANDARD_AMINO_ACIDS.has(resName) || STANDARD_NUCLEIC_ACIDS.has(resName)) {
-        return resName;
-    }
-
-    // Check if it's a known modification
-    const modifiedType = getModifiedResidueType(resName);
-    if (modifiedType && modifiedType.parent) {
-        return modifiedType.parent;
-    }
-
-    // Check MODRES map (from PDB)
-    if (typeof window !== 'undefined' && window._lastModresMap) {
-        const modresMap = window._lastModresMap;
-        if (modresMap.has(resName)) {
-            const stdResName = modresMap.get(resName);
-            if (STANDARD_AMINO_ACIDS.has(stdResName) || STANDARD_NUCLEIC_ACIDS.has(stdResName)) {
-                return stdResName;
-            }
-        }
-    }
-
-    // Check CIF chemical component map
-    if (typeof window !== 'undefined' && window._lastChemCompMap) {
-        const chemCompMap = window._lastChemCompMap;
-        if (chemCompMap.has(resName)) {
-            const compInfo = chemCompMap.get(resName);
-            const stdResName = compInfo.stdResName || compInfo.parent;
-            if (stdResName && (STANDARD_AMINO_ACIDS.has(stdResName) || STANDARD_NUCLEIC_ACIDS.has(stdResName))) {
-                return stdResName;
-            }
-        }
-    }
-
-    // Not a known modification, return original
-    return resName;
-}
-
 function normalizePlddt(value) {
     // If plddt is in 0-1 range, multiply by 100 to get 0-100 range
     if (typeof value === 'number' && !isNaN(value) && value >= 0 && value <= 1) {
@@ -2184,38 +2456,20 @@ function _residueHasBackbone(residue) {
     return false;
 }
 
-function* convertParsedToFrameDataSteps(atoms, modresMap = null, chemCompMap = null, includeAllResidues = false, conectMap = null, structConn = null, chemCompBondMap = null, opts = null) {
-    const allResidues = _cvStep1Group(atoms);
-    yield 0.25;
-    inFileChainOrder(allResidues);
-    yield 0.4;
-    const st = _cvStep2Init(allResidues, modresMap, chemCompMap, includeAllResidues, structConn, opts);
-    yield 0.45;
-    const CONVERT_SLICE_RESIDUES = 60000;
-    for (let start = 0; start < allResidues.length; start += CONVERT_SLICE_RESIDUES) {
-        if (start > 0) {
-            yield 0.45 + 0.30 * (start / allResidues.length);
-        }
-        const end = start + CONVERT_SLICE_RESIDUES;
-        _cvStep3EmitRange(st, start, end < allResidues.length ? end : allResidues.length, modresMap, chemCompMap, includeAllResidues);
-    }
-    _cvStep4ResolveBonds(st, conectMap, structConn, chemCompBondMap);
-    yield 0.75;
-    return _cvStep5AttachSidechains(st);
-}
-
 function _cvStep1Group(atoms) {
     const residueMap = new Map();
-    let runChain = null, runSeq = null, runName = null, runResidue = null;
+    let runChain = null, runSeq = null, runIns = '', runSeg = 0, runName = null, runResidue = null;
     for (let ai = 0; ai < atoms.length; ai++) {
         const atom = atoms[ai];
-        if (atom.resName === 'HOH') continue;
+        if (isWaterResName(atom.resName)) continue;
+        const ins = atom.insCode || '';
+        const seg = atom.seg || 0;
         let residue;
         if (runResidue !== null && atom.chain === runChain
-            && atom.resSeq === runSeq && atom.resName === runName) {
+            && atom.resSeq === runSeq && ins === runIns && seg === runSeg && atom.resName === runName) {
             residue = runResidue;
         } else {
-            const resKey = atom.chain + ':' + atom.resSeq + ':' + atom.resName;
+            const resKey = atom.chain + ':' + atom.resSeq + ':' + ins + ':' + seg + ':' + atom.resName;
             residue = residueMap.get(resKey);
             if (!residue) {
                 residue = {
@@ -2224,12 +2478,16 @@ function _cvStep1Group(atoms) {
                     chain: atom.chain,
                     record: atom.record,
                     resSeq: atom.resSeq,
+                    insCode: ins,
+                    seg: seg,
                     caAtom: null,
                     c4Atom: null
                 };
+                if (atom.authChain !== undefined) residue.authChain = atom.authChain;
+                if (atom.authSeq !== undefined) residue.authSeq = atom.authSeq;
                 residueMap.set(resKey, residue);
             }
-            runChain = atom.chain; runSeq = atom.resSeq; runName = atom.resName;
+            runChain = atom.chain; runSeq = atom.resSeq; runIns = ins; runSeg = seg; runName = atom.resName;
             runResidue = residue;
         }
         residue.atoms.push(atom);
@@ -2299,6 +2557,7 @@ function _appendResidueHeavyAtoms(rAtoms, ownerPos, fallbackChain, heavyOut, opR
 function _cvStep2Init(allResidues, modresMap, chemCompMap, includeAllResidues, structConn, opts = null, packed = false) {
     const wantPolymerIds = !!(structConn && structConn.length > 0);
     const wantHeavy = !!(opts && (opts.keepHeavyAtoms || opts.keepBackbone));
+    const wantAuthorIds = !!(opts && opts.keepAuthorIds);
     const chainNucleic = resolveChainNucleicTypes(allResidues);
     const SHORT_PEPTIDE_MAX = 2;
     const isProt = new Uint8Array(allResidues.length);
@@ -2310,16 +2569,17 @@ function _cvStep2Init(allResidues, modresMap, chemCompMap, includeAllResidues, s
             ? isRealAminoAcid(r, modresMap, chemCompMap, null, -1)
             : isRealAminoAcid(r, modresMap, chemCompMap, allResidues, idx);
         isProt[idx] = yes ? 1 : 0;
-        if (yes) protPerChain.set(r.chain, (protPerChain.get(r.chain) || 0) + 1);
+        const csk = r.chain + '\u0000' + (r.seg || 0);
+        if (yes) protPerChain.set(csk, (protPerChain.get(csk) || 0) + 1);
     }
     if (!includeAllResidues) {
-        for (const [chain, n] of protPerChain) {
-            if (n <= SHORT_PEPTIDE_MAX) shortPeptideChains.add(chain);
+        for (const [csk, n] of protPerChain) {
+            if (n <= SHORT_PEPTIDE_MAX) shortPeptideChains.add(csk);
         }
     }
     const coordsCap = packed ? Math.max(256, allResidues.length + 64) : 0;
     return {
-        allResidues, chainNucleic, isProt, shortPeptideChains, wantPolymerIds,
+        allResidues, chainNucleic, isProt, shortPeptideChains, wantPolymerIds, wantAuthorIds,
         packed: !!packed,
         posCount: 0,
         coordsCap,
@@ -2327,11 +2587,26 @@ function _cvStep2Init(allResidues, modresMap, chemCompMap, includeAllResidues, s
         coords: packed ? null : [],
         plddts: [], position_chains: [], position_types: [],
         residues: [], residue_numbers: [], position_elements: [],
-        atomSerialToIndex: new Map(), atomIdToIndex: new Map(),
-        multiAtomResidues: [], sidechainEntries: [],
+        auth_chains: wantAuthorIds ? [] : null,
+        auth_residue_numbers: wantAuthorIds ? [] : null,
+        atomSerialToIndex: new Map(), atomSerialByCopy: new Map(), atomIdToIndex: new Map(),
+        multiAtomResidues: [], shortPeptideResidues: [], sidechainEntries: [],
         heavyOut: wantHeavy ? { coords: [], owners: [], chains: [], chainNames: [], chainMap: new Map() } : null,
         bonds: null, disulfideResidues: null, disulfUnresolved: 0, covalentLinks: null, result: null
     };
+}
+
+function _recordAtomSerial(atomSerialToIndex, atomSerialByCopy, copySfx, serial, idx) {
+    if (serial === undefined || Number.isNaN(serial)) return;
+    atomSerialToIndex.set(serial, idx);
+    let m = atomSerialByCopy.get(copySfx);
+    if (!m) { m = new Map(); atomSerialByCopy.set(copySfx, m); }
+    m.set(serial, idx);
+}
+
+function _copySuffixOf(ch) {
+    const bar = typeof ch === 'string' ? ch.indexOf('|') : -1;
+    return bar >= 0 ? ch.slice(bar) : '';
 }
 
 function _cvPushCoord(st, x, y, z) {
@@ -2355,13 +2630,15 @@ function _cvPushCoord(st, x, y, z) {
 }
 
 function _cvStep3EmitRange(st, startIdx, endIdx, modresMap, chemCompMap, includeAllResidues) {
-    const { allResidues, chainNucleic, isProt, shortPeptideChains, wantPolymerIds,
+    const { allResidues, chainNucleic, isProt, shortPeptideChains, wantPolymerIds, wantAuthorIds,
         plddts, position_chains, position_types, residues, residue_numbers,
-        position_elements, atomSerialToIndex, atomIdToIndex, multiAtomResidues, sidechainEntries, heavyOut } = st;
+        auth_chains, auth_residue_numbers, position_elements, atomSerialToIndex, atomSerialByCopy,
+        atomIdToIndex, multiAtomResidues, shortPeptideResidues, sidechainEntries, heavyOut } = st;
     for (let idx = startIdx; idx < endIdx; idx++) {
         const residue = allResidues[idx];
         const is_protein = !!isProt[idx];
-        const shortPeptide = is_protein && shortPeptideChains.has(residue.chain)
+        const csk = residue.chain + '\u0000' + (residue.seg || 0);
+        const shortPeptide = is_protein && shortPeptideChains.has(csk)
             && _residueHasBackbone(residue);
         let nucleicType = null;
         if (!is_protein) {
@@ -2384,13 +2661,16 @@ function _cvStep3EmitRange(st, startIdx, endIdx, modresMap, chemCompMap, include
                 position_chains.push(ch);
                 position_types.push('P');
                 residues.push(ca.res_name || ca.resName || residue.resName);
-                residue_numbers.push(ca.res_seq || ca.resSeq || residue.resSeq);
+                residue_numbers.push(ca.res_seq !== undefined ? ca.res_seq : (ca.resSeq !== undefined ? ca.resSeq : residue.resSeq));
+                if (wantAuthorIds) {
+                    auth_chains.push(ca.authChain !== undefined ? ca.authChain : (residue.authChain !== undefined ? residue.authChain : ch));
+                    auth_residue_numbers.push(ca.authSeq !== undefined ? ca.authSeq : (residue.authSeq !== undefined ? residue.authSeq : rseq));
+                }
                 sidechainEntries.push({ pos: newIndex, residue });
                 if (heavyOut) _appendResidueHeavyAtoms(residue.atoms, newIndex, ch, heavyOut);
-                if (ca.serial !== undefined) atomSerialToIndex.set(ca.serial, newIndex);
+                _recordAtomSerial(atomSerialToIndex, atomSerialByCopy, _copySuffixOf(ch), ca.serial, newIndex);
                 if (wantPolymerIds) {
-                    atomIdToIndex.set(`${ch}:${rseq}:${ca.atomName}`,
-                        newIndex);
+                    atomIdToIndex.set(`${ch}:${rseq}:${ca.atomName}`, newIndex);
                 }
             }
         } else if (nucleicType) {
@@ -2403,37 +2683,50 @@ function _cvStep3EmitRange(st, startIdx, endIdx, modresMap, chemCompMap, include
                 position_chains.push(ch);
                 position_types.push(nucleicType);
                 residues.push(c4_atom.res_name || c4_atom.resName || residue.resName);
-                residue_numbers.push(c4_atom.res_seq || c4_atom.resSeq || residue.resSeq);
+                residue_numbers.push(c4_atom.res_seq !== undefined ? c4_atom.res_seq : (c4_atom.resSeq !== undefined ? c4_atom.resSeq : residue.resSeq));
+                if (wantAuthorIds) {
+                    auth_chains.push(c4_atom.authChain !== undefined ? c4_atom.authChain : (residue.authChain !== undefined ? residue.authChain : ch));
+                    auth_residue_numbers.push(c4_atom.authSeq !== undefined ? c4_atom.authSeq : (residue.authSeq !== undefined ? residue.authSeq : rseq));
+                }
                 sidechainEntries.push({ pos: newIndex, residue, nucleic: true });
                 if (heavyOut) _appendResidueHeavyAtoms(residue.atoms, newIndex, ch, heavyOut);
-                if (c4_atom.serial !== undefined) atomSerialToIndex.set(c4_atom.serial, newIndex);
+                _recordAtomSerial(atomSerialToIndex, atomSerialByCopy, _copySuffixOf(ch), c4_atom.serial, newIndex);
                 if (wantPolymerIds) {
-                    atomIdToIndex.set(
-                        `${ch}:${rseq}:${c4_atom.atomName}`,
-                        newIndex);
+                    atomIdToIndex.set(`${ch}:${rseq}:${c4_atom.atomName}`, newIndex);
                 }
             }
-        } else if (shortPeptide || includeAllResidues || residue.record === 'HETATM') {
+        } else {
             multiAtomResidues.push(residue);
             const rAtoms = residue.atoms;
             const ligAlt = heavyOut ? _residuePrimaryAlt(rAtoms) : null;
+            let spChain = residue.chain, spIdxN = -1, spIdxC = -1;
             for (let ai = 0; ai < rAtoms.length; ai++) {
                 const atom = rAtoms[ai];
                 if (atom.element !== 'H' && atom.element !== 'D') {
                     const newIndex = _cvPushCoord(st, atom.x, atom.y, atom.z);
                     const ch = atom.chain !== undefined ? atom.chain : residue.chain;
                     const rseq = atom.resSeq !== undefined ? atom.resSeq : residue.resSeq;
+                    spChain = ch;
+                    if (atom.atomName === 'N' && spIdxN < 0) spIdxN = newIndex;
+                    else if (atom.atomName === 'C' && spIdxC < 0) spIdxC = newIndex;
                     plddts.push(normalizePlddt(atom.b));
                     position_chains.push(ch);
                     position_types.push('L');
                     position_elements[newIndex] = elementOfAtom(atom);
                     residues.push(atom.res_name || atom.resName || residue.resName);
-                    residue_numbers.push(atom.res_seq || atom.resSeq || residue.resSeq);
+                    residue_numbers.push(atom.res_seq !== undefined ? atom.res_seq : (atom.resSeq !== undefined ? atom.resSeq : residue.resSeq));
+                    if (wantAuthorIds) {
+                        auth_chains.push(atom.authChain !== undefined ? atom.authChain : (residue.authChain !== undefined ? residue.authChain : ch));
+                        auth_residue_numbers.push(atom.authSeq !== undefined ? atom.authSeq : (residue.authSeq !== undefined ? residue.authSeq : rseq));
+                    }
                     if (heavyOut) _appendSingleHeavyAtom(atom, newIndex, ch, heavyOut, ligAlt);
-                    if (atom.serial !== undefined) atomSerialToIndex.set(atom.serial, newIndex);
+                    _recordAtomSerial(atomSerialToIndex, atomSerialByCopy, _copySuffixOf(ch), atom.serial, newIndex);
                     const idKey = `${ch}:${rseq}:${atom.atomName}`;
                     atomIdToIndex.set(idKey, newIndex);
                 }
+            }
+            if (shortPeptide && (spIdxN >= 0 || spIdxC >= 0)) {
+                shortPeptideResidues.push({ chain: spChain, seg: residue.seg || 0, idxN: spIdxN, idxC: spIdxC });
             }
         }
     }
@@ -2441,7 +2734,8 @@ function _cvStep3EmitRange(st, startIdx, endIdx, modresMap, chemCompMap, include
 
 function _cvStep4ResolveBonds(st, conectMap, structConn, chemCompBondMap) {
     const { plddts, position_chains, position_types, residues, residue_numbers,
-        position_elements, atomSerialToIndex, atomIdToIndex, multiAtomResidues } = st;
+        position_elements, atomSerialToIndex, atomSerialByCopy, atomIdToIndex,
+        multiAtomResidues, shortPeptideResidues } = st;
     const posLen = st.packed ? st.posCount : st.coords.length;
     if (st.packed && st.coordsFlat.length !== posLen * 3) {
         st.coordsFlat = st.coordsFlat.slice(0, posLen * 3);
@@ -2449,116 +2743,147 @@ function _cvStep4ResolveBonds(st, conectMap, structConn, chemCompBondMap) {
     const coords = st.packed ? st.coordsFlat : st.coords;
 
     const bonds = [];
+    const processedBonds = new Set();
+    const addBond = (i, j) => {
+        const a = i < j ? i : j;
+        const b = i < j ? j : i;
+        const bondKey = `${a}-${b}`;
+        if (!processedBonds.has(bondKey)) {
+            processedBonds.add(bondKey);
+            bonds.push([a, b]);
+        }
+    };
 
-    // 1. Process PDB CONECT records
+    // 1. Process PDB CONECT records per assembly copy
     if (conectMap && conectMap.size > 0) {
-        const processedBonds = new Set();
-
-        for (const [serial1, bondedSerials] of conectMap.entries()) {
-            const idx1 = atomSerialToIndex.get(serial1);
-            if (idx1 === undefined) continue;
-
-            for (const serial2 of bondedSerials) {
-                const idx2 = atomSerialToIndex.get(serial2);
-                if (idx2 === undefined) continue;
-
-                const minIdx = Math.min(idx1, idx2);
-                const maxIdx = Math.max(idx1, idx2);
-                const bondKey = `${minIdx}-${maxIdx}`;
-
-                if (!processedBonds.has(bondKey)) {
-                    bonds.push([minIdx, maxIdx]);
-                    processedBonds.add(bondKey);
+        const maps = (atomSerialByCopy && atomSerialByCopy.size > 0)
+            ? atomSerialByCopy.values() : [atomSerialToIndex];
+        for (const serialMap of maps) {
+            for (const [serial1, bondedSerials] of conectMap.entries()) {
+                const idx1 = serialMap.get(serial1);
+                if (idx1 === undefined) continue;
+                for (const serial2 of bondedSerials) {
+                    const idx2 = serialMap.get(serial2);
+                    if (idx2 === undefined) continue;
+                    addBond(idx1, idx2);
                 }
             }
         }
     }
 
-    // 2. Process CIF _struct_conn records
+    // 2. Process CIF _struct_conn records across all drawn assembly copies
     const disulfideResidues = [];
     let disulfUnresolved = 0;
-    const disulfRecords = [];
     const covalentLinks = [];
     if (structConn && structConn.length > 0) {
-        const processedBonds = new Set();
-
-        for (const conn of structConn) {
-            const key1 = `${conn.chain1}:${conn.seq1}:${conn.atom1}`;
-            const key2 = `${conn.chain2}:${conn.seq2}:${conn.atom2}`;
-
-            if (conn.type === 'disulf') {
-                const r1 = atomIdToIndex.get(`${conn.chain1}:${conn.seq1}:CA`);
-                const r2 = atomIdToIndex.get(`${conn.chain2}:${conn.seq2}:CA`);
-                const cys = (i) => residues[i] === 'CYS';
-                if (r1 !== undefined && r2 !== undefined && r1 !== r2
-                    && cys(r1) && cys(r2)) {
-                    disulfideResidues.push(r1 < r2 ? [r1, r2] : [r2, r1]);
-                    disulfRecords.push(conn);
-                } else {
-                    disulfUnresolved += 1;
-                }
+        const allCopySuffixes = [];
+        const seenSuffix = new Set();
+        const drawnChains = new Set();
+        for (let i = 0; i < position_chains.length; i++) {
+            const ch = position_chains[i];
+            drawnChains.add(ch);
+            const sfx = _copySuffixOf(ch);
+            if (!seenSuffix.has(sfx)) {
+                seenSuffix.add(sfx);
+                allCopySuffixes.push(sfx);
             }
+        }
+        const seenDisulf = new Set();
+        const seenCovalent = new Set();
+        const endOf = (chain, seq, atom, idx) => {
+            if (idx !== undefined) return [idx, ''];
+            const ca = atomIdToIndex.get(`${chain}:${seq}:CA`);
+            return ca === undefined ? null : [ca, atom];
+        };
 
-            const idx1 = atomIdToIndex.get(key1);
-            const idx2 = atomIdToIndex.get(key2);
+        for (const sfx of allCopySuffixes) {
+            for (const conn of structConn) {
+                const c1 = conn.chain1 + sfx;
+                const c2 = conn.chain2 + sfx;
+                if (!drawnChains.has(c1) || !drawnChains.has(c2)) continue;
 
-            if (idx1 !== undefined && idx2 !== undefined) {
-                const minIdx = Math.min(idx1, idx2);
-                const maxIdx = Math.max(idx1, idx2);
-                const bondKey = `${minIdx}-${maxIdx}`;
-                if (!processedBonds.has(bondKey)) {
-                    bonds.push([minIdx, maxIdx]);
-                    processedBonds.add(bondKey);
+                const key1 = `${c1}:${conn.seq1}:${conn.atom1}`;
+                const key2 = `${c2}:${conn.seq2}:${conn.atom2}`;
+
+                if (conn.type === 'disulf') {
+                    const r1 = atomIdToIndex.get(`${c1}:${conn.seq1}:CA`);
+                    const r2 = atomIdToIndex.get(`${c2}:${conn.seq2}:CA`);
+                    if (r1 !== undefined && r2 !== undefined && r1 !== r2
+                        && residues[r1] === 'CYS' && residues[r2] === 'CYS') {
+                        const a = r1 < r2 ? r1 : r2;
+                        const b = r1 < r2 ? r2 : r1;
+                        const dk = `${a}-${b}`;
+                        if (!seenDisulf.has(dk)) {
+                            seenDisulf.add(dk);
+                            disulfideResidues.push([a, b]);
+                        }
+                    } else {
+                        disulfUnresolved += 1;
+                    }
                 }
-                continue;
-            }
 
-            const endOf = (chain, seq, atom, idx) => {
-                if (idx !== undefined) return [idx, ''];
-                const ca = atomIdToIndex.get(`${chain}:${seq}:CA`);
-                return ca === undefined ? null : [ca, atom];
-            };
-            if (conn.type !== 'covale') continue;
-            const e1 = endOf(conn.chain1, conn.seq1, conn.atom1, idx1);
-            const e2 = endOf(conn.chain2, conn.seq2, conn.atom2, idx2);
-            if (e1 && e2 && e1[0] !== e2[0]) {
-                covalentLinks.push([e1[0], e2[0], e1[1], e2[1]]);
+                const idx1 = atomIdToIndex.get(key1);
+                const idx2 = atomIdToIndex.get(key2);
+
+                if (idx1 !== undefined && idx2 !== undefined) {
+                    addBond(idx1, idx2);
+                    continue;
+                }
+
+                if (conn.type !== 'covale') continue;
+                const e1 = endOf(c1, conn.seq1, conn.atom1, idx1);
+                const e2 = endOf(c2, conn.seq2, conn.atom2, idx2);
+                if (e1 && e2 && e1[0] !== e2[0]) {
+                    const lkKey = `${e1[0]}:${e2[0]}:${e1[1]}:${e2[1]}`;
+                    if (!seenCovalent.has(lkKey)) {
+                        seenCovalent.add(lkKey);
+                        covalentLinks.push([e1[0], e2[0], e1[1], e2[1]]);
+                    }
+                }
             }
         }
     }
 
     // 3. Process explicit bonds from _chem_comp_bond (CIF component bonds)
     if (chemCompBondMap && chemCompBondMap.size > 0) {
-        const processedBonds = new Set();
-
         for (const residue of multiAtomResidues) {
             const resName = residue.resName;
             if (chemCompBondMap.has(resName)) {
                 const bondsInComp = chemCompBondMap.get(resName);
                 for (const bondDef of bondsInComp) {
-                    const atomName1 = bondDef.atom1;
-                    const atomName2 = bondDef.atom2;
-
-                    const idKey1 = `${residue.chain}:${residue.resSeq}:${atomName1}`;
-                    const idKey2 = `${residue.chain}:${residue.resSeq}:${atomName2}`;
-
-                    const idx1 = atomIdToIndex.get(idKey1);
-                    const idx2 = atomIdToIndex.get(idKey2);
-
+                    const idx1 = atomIdToIndex.get(`${residue.chain}:${residue.resSeq}:${bondDef.atom1}`);
+                    const idx2 = atomIdToIndex.get(`${residue.chain}:${residue.resSeq}:${bondDef.atom2}`);
                     if (idx1 !== undefined && idx2 !== undefined) {
-                        const minIdx = Math.min(idx1, idx2);
-                        const maxIdx = Math.max(idx1, idx2);
-                        const bondKey = `${minIdx}-${maxIdx}`;
-
-                        if (!processedBonds.has(bondKey)) {
-                            bonds.push([minIdx, maxIdx]);
-                            processedBonds.add(bondKey);
-                        }
+                        addBond(idx1, idx2);
                     }
                 }
             }
         }
     }
+
+    // 4. Connect consecutive peptide C->N bonds in short-peptide chains
+    if (shortPeptideResidues && shortPeptideResidues.length > 1) {
+        for (let k = 0; k + 1 < shortPeptideResidues.length; k++) {
+            const a = shortPeptideResidues[k];
+            const b = shortPeptideResidues[k + 1];
+            if (a.chain !== b.chain || a.seg !== b.seg || a.idxC < 0 || b.idxN < 0 || a.idxC === b.idxN) continue;
+            let dx, dy, dz;
+            if (st.packed) {
+                const o1 = a.idxC * 3, o2 = b.idxN * 3;
+                dx = coords[o1] - coords[o2];
+                dy = coords[o1 + 1] - coords[o2 + 1];
+                dz = coords[o1 + 2] - coords[o2 + 2];
+            } else {
+                const p1 = coords[a.idxC], p2 = coords[b.idxN];
+                dx = p1[0] - p2[0];
+                dy = p1[1] - p2[1];
+                dz = p1[2] - p2[2];
+            }
+            const d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 > 0.81 && d2 < 3.61) addBond(a.idxC, b.idxN);
+        }
+    }
+
     let anyElements = false;
     for (let i = 0; i < posLen; i++) {
         if (position_elements[i]) anyElements = true; else position_elements[i] = '';
@@ -2571,20 +2896,6 @@ function _cvStep4ResolveBonds(st, conectMap, structConn, chemCompBondMap) {
 
     if (bonds.length > 0) {
         result.bonds = bonds;
-    }
-    if (disulfRecords.length > 0 && disulfUnresolved === 0) {
-        for (const sfx of biounitApi.assemblyCopySuffixes(position_chains)) {
-            for (const conn of disulfRecords) {
-                const r1 = atomIdToIndex.get(`${conn.chain1}${sfx}:${conn.seq1}:CA`);
-                const r2 = atomIdToIndex.get(`${conn.chain2}${sfx}:${conn.seq2}:CA`);
-                if (r1 !== undefined && r2 !== undefined && r1 !== r2
-                    && residues[r1] === 'CYS' && residues[r2] === 'CYS') {
-                    disulfideResidues.push(r1 < r2 ? [r1, r2] : [r2, r1]);
-                } else {
-                    disulfUnresolved += 1;
-                }
-            }
-        }
     }
     if (disulfideResidues.length > 0 && disulfUnresolved === 0) {
         result.disulfideResidues = disulfideResidues;
@@ -2620,6 +2931,10 @@ function _cvStep4ResolveBonds(st, conectMap, structConn, chemCompBondMap) {
     }
     if (anyResNum) {
         result.residue_numbers = residue_numbers;
+    }
+    if (st.wantAuthorIds) {
+        result.auth_chains = st.auth_chains;
+        result.auth_residue_numbers = st.auth_residue_numbers;
     }
     st.covalentLinks = covalentLinks;
     st.result = result;
@@ -2704,6 +3019,15 @@ function _packWorkerResult(result, st) {
         covalentLinks: (result.covalentLinks && result.covalentLinks.length) ? result.covalentLinks : null,
     };
     if (disulfideFlat) out.disulfideFlat = disulfideFlat;
+    if (result.auth_chains && result.auth_residue_numbers) {
+        const achP = packDict(result.auth_chains);
+        const arn = result.auth_residue_numbers;
+        const authResNums = new Int32Array(n);
+        for (let i = 0; i < n; i++) authResNums[i] = arn[i];
+        out.authChainIdx = achP.idx;
+        out.authChainDict = achP.dict;
+        out.authResNums = authResNums;
+    }
     return out;
 }
 
@@ -2774,7 +3098,8 @@ function _classifyDepositedModel(allResidues, depInit, modresMap, chemCompMap, i
             chainRuns.push(curRun);
         }
         const is_protein = !!isProt[idx];
-        const shortPeptide = is_protein && shortPeptideChains.has(residue.chain)
+        const csk = residue.chain + '\u0000' + (residue.seg || 0);
+        const shortPeptide = is_protein && shortPeptideChains.has(csk)
             && _residueHasBackbone(residue);
         let nucleicType = null;
         if (!is_protein) {
@@ -2800,7 +3125,7 @@ function _classifyDepositedModel(allResidues, depInit, modresMap, chemCompMap, i
                 curRun.posCount++;
                 depPosTotal++;
             }
-        } else if (shortPeptide || includeAllResidues || residue.record === 'HETATM') {
+        } else {
             const rAtoms = residue.atoms;
             const ligAtoms = [];
             for (let ai = 0; ai < rAtoms.length; ai++) {
@@ -2812,6 +3137,7 @@ function _classifyDepositedModel(allResidues, depInit, modresMap, chemCompMap, i
                     kind: 3,
                     residue,
                     atoms: ligAtoms,
+                    shortPeptide,
                     ligAlt: wantHeavy ? _residuePrimaryAlt(rAtoms) : null,
                 });
                 curRun.posCount += ligAtoms.length;
@@ -2833,6 +3159,7 @@ function convertModelResiduesToFrame(allResidues, cfg = null) {
     const opts = (cfg && cfg.opts) || null;
     const packed = !!(cfg && cfg.packed);
 
+    allResidues = _dedupeAltResidues(allResidues);
     inFileChainOrder(allResidues);
 
     let workResidues = allResidues;
@@ -2856,6 +3183,7 @@ function convertModelResiduesToFrame(allResidues, cfg = null) {
     }
 
     const wantHeavy = !!(opts && (opts.keepHeavyAtoms || opts.keepBackbone));
+    const wantAuthorIds = !!(opts && opts.keepAuthorIds);
     const depInit = _cvStep2Init(allResidues, modresMap, chemCompMap, includeAllResidues, structConn, opts, false);
     const { chainRuns, depPosTotal } = _classifyDepositedModel(
         allResidues, depInit, modresMap, chemCompMap, includeAllResidues, wantHeavy
@@ -2898,10 +3226,14 @@ function convertModelResiduesToFrame(allResidues, cfg = null) {
     const position_types = new Array(totalPos);
     const residues = new Array(totalPos);
     const residue_numbers = new Array(totalPos);
+    const auth_chains = wantAuthorIds ? new Array(totalPos) : null;
+    const auth_residue_numbers = wantAuthorIds ? new Array(totalPos) : null;
     const position_elements = new Array(totalPos);
     const atomSerialToIndex = new Map();
+    const atomSerialByCopy = new Map();
     const atomIdToIndex = new Map();
     const multiAtomResidues = [];
+    const shortPeptideResidues = [];
     const sidechainEntries = [];
     const heavyOut = wantHeavy ? { coords: [], owners: [], chains: [], chainNames: [], chainMap: new Map() } : null;
     const wantPolymerIds = depInit.wantPolymerIds;
@@ -2912,6 +3244,7 @@ function convertModelResiduesToFrame(allResidues, cfg = null) {
         const entry = plan[pi];
         const op = entry.op;
         const run = entry.run;
+        const copySfx = op.id === '1' ? '' : ('|' + op.id);
         let ch;
         if (op.id === '1') {
             ch = run.chain;
@@ -2953,7 +3286,12 @@ function convertModelResiduesToFrame(allResidues, cfg = null) {
                 position_chains[idx] = ch;
                 position_types[idx] = it.kind === 1 ? 'P' : it.nucType;
                 residues[idx] = atom.res_name || atom.resName || res.resName;
-                residue_numbers[idx] = atom.res_seq || atom.resSeq || res.resSeq;
+                residue_numbers[idx] = atom.res_seq !== undefined ? atom.res_seq : (atom.resSeq !== undefined ? atom.resSeq : res.resSeq);
+                if (wantAuthorIds) {
+                    const baseAch = atom.authChain !== undefined ? atom.authChain : (res.authChain !== undefined ? res.authChain : run.chain);
+                    auth_chains[idx] = copySfx ? (String(baseAch || '') + copySfx) : baseAch;
+                    auth_residue_numbers[idx] = atom.authSeq !== undefined ? atom.authSeq : (res.authSeq !== undefined ? res.authSeq : rseq);
+                }
                 sidechainEntries.push({
                     pos: idx,
                     residue: res,
@@ -2962,11 +3300,12 @@ function convertModelResiduesToFrame(allResidues, cfg = null) {
                     opT,
                 });
                 if (heavyOut) _appendResidueHeavyAtoms(res.atoms, idx, ch, heavyOut, opR, opT, true);
-                if (atom.serial !== undefined) atomSerialToIndex.set(atom.serial, idx);
+                _recordAtomSerial(atomSerialToIndex, atomSerialByCopy, copySfx, atom.serial, idx);
                 if (wantPolymerIds) atomIdToIndex.set(`${ch}:${rseq}:${atom.atomName}`, idx);
             } else {
                 multiAtomResidues.push({ resName: res.resName, chain: ch, resSeq: res.resSeq });
                 const rAtoms = it.atoms;
+                let spIdxN = -1, spIdxC = -1;
                 for (let ai = 0; ai < rAtoms.length; ai++) {
                     const atom = rAtoms[ai];
                     const rseq = atom.resSeq !== undefined ? atom.resSeq : res.resSeq;
@@ -2975,6 +3314,8 @@ function convertModelResiduesToFrame(allResidues, cfg = null) {
                     const wy = opR ? (r3 * ax + r4 * ay + r5 * az + t1) : ay;
                     const wz = opR ? (r6 * ax + r7 * ay + r8 * az + t2) : az;
                     const idx = writePos++;
+                    if (atom.atomName === 'N' && spIdxN < 0) spIdxN = idx;
+                    else if (atom.atomName === 'C' && spIdxC < 0) spIdxC = idx;
                     if (packed) {
                         const c0 = idx * 3;
                         coordsFlat[c0] = wx; coordsFlat[c0 + 1] = wy; coordsFlat[c0 + 2] = wz;
@@ -2986,10 +3327,18 @@ function convertModelResiduesToFrame(allResidues, cfg = null) {
                     position_types[idx] = 'L';
                     position_elements[idx] = elementOfAtom(atom);
                     residues[idx] = atom.res_name || atom.resName || res.resName;
-                    residue_numbers[idx] = atom.res_seq || atom.resSeq || res.resSeq;
+                    residue_numbers[idx] = atom.res_seq !== undefined ? atom.res_seq : (atom.resSeq !== undefined ? atom.resSeq : res.resSeq);
+                    if (wantAuthorIds) {
+                        const baseAch = atom.authChain !== undefined ? atom.authChain : (res.authChain !== undefined ? res.authChain : run.chain);
+                        auth_chains[idx] = copySfx ? (String(baseAch || '') + copySfx) : baseAch;
+                        auth_residue_numbers[idx] = atom.authSeq !== undefined ? atom.authSeq : (res.authSeq !== undefined ? res.authSeq : rseq);
+                    }
                     if (heavyOut) _appendSingleHeavyAtom(atom, idx, ch, heavyOut, it.ligAlt, opR, opT, true);
-                    if (atom.serial !== undefined) atomSerialToIndex.set(atom.serial, idx);
+                    _recordAtomSerial(atomSerialToIndex, atomSerialByCopy, copySfx, atom.serial, idx);
                     atomIdToIndex.set(`${ch}:${rseq}:${atom.atomName}`, idx);
+                }
+                if (it.shortPeptide && (spIdxN >= 0 || spIdxC >= 0)) {
+                    shortPeptideResidues.push({ chain: ch, seg: res.seg || 0, idxN: spIdxN, idxC: spIdxC });
                 }
             }
         }
@@ -2998,6 +3347,7 @@ function convertModelResiduesToFrame(allResidues, cfg = null) {
     const stExp = {
         allResidues,
         wantPolymerIds,
+        wantAuthorIds,
         packed,
         posCount: totalPos,
         coordsCap: totalPos,
@@ -3008,10 +3358,14 @@ function convertModelResiduesToFrame(allResidues, cfg = null) {
         position_types,
         residues,
         residue_numbers,
+        auth_chains,
+        auth_residue_numbers,
         position_elements,
         atomSerialToIndex,
+        atomSerialByCopy,
         atomIdToIndex,
         multiAtomResidues,
+        shortPeptideResidues,
         sidechainEntries,
         heavyOut,
         bonds: null,
@@ -3024,23 +3378,12 @@ function convertModelResiduesToFrame(allResidues, cfg = null) {
     return _cvStep5AttachSidechains(stExp, expOps.length > 1);
 }
 
-// Synchronous non-generator path avoiding JS Generator allocation on cold start.
-function convertParsedToFrameData(atoms, modresMap = null, chemCompMap = null, includeAllResidues = false, conectMap = null, structConn = null, chemCompBondMap = null, opts = null) {
-    const allResidues = _cvStep1Group(atoms);
-    return convertModelResiduesToFrame(allResidues, {
-        modresMap,
-        chemCompMap,
-        includeAllResidues,
-        conectMap,
-        structConn,
-        chemCompBondMap,
-        opts,
-    });
-}
-
 return {
+    WATER_RESNAMES,
+    isWaterResName,
     STANDARD_AMINO_ACIDS,
     STANDARD_NUCLEIC_ACIDS,
+    _dedupeAltResidues,
     inFileChainOrder,
     residuesByChainSeq,
     isResidueConnected,
@@ -3053,7 +3396,6 @@ return {
     isRealNucleicAcid,
     _MODIFIED_RESIDUE_MAP,
     getModifiedResidueType,
-    getStandardResidueName,
     normalizePlddt,
     elementOfAtom,
     _residueHasBackbone,
@@ -3063,8 +3405,6 @@ return {
     _cvStep4ResolveBonds,
     _cvStep5AttachSidechains,
     convertModelResiduesToFrame,
-    convertParsedToFrameData,
-    convertParsedToFrameDataSteps,
 };
 }
 
@@ -3451,7 +3791,7 @@ function extractLigandBondsFromAtoms(atoms, frameData) {
 
 
     for (const atom of atoms) {
-        if (atom.resName === 'HOH') continue;
+        if (isWaterResName(atom.resName)) continue;
 
         // Find the index of this atom in the frame data
         const idKey = `${atom.chain}:${atom.resSeq}:${atom.atomName}`;
@@ -3761,6 +4101,7 @@ function parseMinimalCIF_light(text, keepPrefixes, maxScanPos = text.length) {
 
     const done = new Set();
     for (const hit of hits) {
+        if (done.has(hit)) continue;
         // Back up over the tag lines above the hit to the head of the block -
         // the wanted tag is rarely the first column of its own loop.
         let bs = hit;
@@ -3773,15 +4114,20 @@ function parseMinimalCIF_light(text, keepPrefixes, maxScanPos = text.length) {
             bs = above;
         }
         if (done.has(bs)) continue;
-        done.add(bs);
 
-        // A block not introduced by `loop_` is a set of key-value items, which
-        // this function never returned and no caller has ever asked for.
+        let isLoop = false;
         const lp = lineAbove(bs);
-        if (lp < 0) continue;
-        i = lp; takeLine();
-        const lf = firstCh();
-        if (lf < 0 || !startsWordAt(lf, 'loop_')) continue;
+        if (lp >= 0) {
+            i = lp; takeLine();
+            const lf = firstCh();
+            if (lf >= 0 && startsWordAt(lf, 'loop_')) isLoop = true;
+        }
+        if (!isLoop) {
+            const itemBlk = _readCifItemBlock(text, hit, 0, done);
+            if (itemBlk && !unread(itemBlk[0][0])) loops.push(itemBlk);
+            continue;
+        }
+        done.add(bs);
 
         i = bs;
         const cols = [];
@@ -3958,74 +4304,31 @@ function expandOperExpr_light(expr) {
 // UNIFIED BIOUNIT OPERATION EXTRACTION
 // ============================================================================
 
-/**
- * Extract biounit operations from PDB REMARK 350
- * @param {string} text - PDB file text
- * @returns {Array<object>|null} - Array of {id, R, t, chains} operations or null
- */
-function extractPDBBiounitOperations(text) {
-    // Fast-negative: no REMARK 350? no biounit.
-    if (!/REMARK 350/.test(text)) return null;
-    const lines = text.split(/\r?\n/);
-
-    let inTargetBio = false;
-    const targetBioId = 1;
-    const chains = new Set();
-    const opRows = {};
-
-    for (const L of lines) {
-        if (!L.startsWith('REMARK 350')) continue;
-
-        if (/REMARK 350\s+BIOMOLECULE:\s*(\d+)/.test(L)) {
-            const id = parseInt(L.match(/REMARK 350\s+BIOMOLECULE:\s*(\d+)/)[1], 10);
-            inTargetBio = (id === targetBioId);
-            continue;
-        }
-
-        if (!inTargetBio) continue;
-
-        if (/:/.test(L) && /(APPLY THE FOLLOWING TO|AND|ALSO)\s+CHAIN[S]?:/i.test(L)) {
-            const after = L.split(':')[1] || '';
-            after.split(/[, ]+/)
-                .map(s => s.replace(/[^A-Za-z0-9]/g, '').trim())
-                .filter(Boolean)
-                .forEach(c => chains.add(c));
-            continue;
-        }
-
-        if (/REMARK 350\s+BIOMT[123]/.test(L)) {
-            const rowChar = L.substring(18, 19);
-            const rowNum = parseInt(rowChar, 10);
-            const opIdx = parseInt(L.substring(19, 24), 10);
-            if (!(rowNum >= 1 && rowNum <= 3) || isNaN(opIdx)) continue;
-
-            const a1 = parseFloat(L.substring(23, 33));
-            const a2 = parseFloat(L.substring(33, 43));
-            const a3 = parseFloat(L.substring(43, 53));
-            const t = parseFloat(L.substring(53, 68));
-            if ([a1, a2, a3, t].some(v => Number.isNaN(v))) continue;
-
-            const row = [a1, a2, a3, t];
-            opRows[opIdx] = opRows[opIdx] || [null, null, null];
-            opRows[opIdx][rowNum - 1] = row;
+function _coalesceBiounitOps(ops) {
+    if (!ops || ops.length <= 1) return ops || [];
+    const byKey = new Map();
+    const out = [];
+    for (let i = 0; i < ops.length; i++) {
+        const op = ops[i];
+        const key = op.id
+            + '|' + op.R.map((v) => (Number.isFinite(v) ? v.toFixed(6) : 'nan')).join(',')
+            + '|' + op.t.map((v) => (Number.isFinite(v) ? v.toFixed(6) : 'nan')).join(',');
+        const prev = byKey.get(key);
+        if (!prev) {
+            const copy = { id: op.id, R: op.R, t: op.t, chains: Array.isArray(op.chains) ? op.chains.slice() : [] };
+            byKey.set(key, copy);
+            out.push(copy);
+        } else if (prev.chains.length > 0) {
+            if (!op.chains || op.chains.length === 0) {
+                prev.chains = [];
+            } else {
+                for (let ci = 0; ci < op.chains.length; ci++) {
+                    if (!prev.chains.includes(op.chains[ci])) prev.chains.push(op.chains[ci]);
+                }
+            }
         }
     }
-
-    const ops = [];
-    Object.keys(opRows).forEach(k => {
-        const r = opRows[k];
-        if (r[0] && r[1] && r[2]) {
-            const R = [
-                r[0][0], r[0][1], r[0][2],
-                r[1][0], r[1][1], r[1][2],
-                r[2][0], r[2][1], r[2][2]
-            ];
-            const t = [r[0][3], r[1][3], r[2][3]];
-            ops.push({ id: String(k), R, t, chains: [...chains] });
-        }
-    });
-
-    return ops.length > 0 ? ops : null;
+    return out;
 }
 
 /**
@@ -4091,7 +4394,7 @@ function composeBiounitOperations(seq, opMap) {
  * @param {string} text - CIF file text
  * @returns {Array<object>|null} - Array of {id, R, t, chains} operations or null
  */
-function extractCIFBiounitOperations(text, cachedLoops = null) {
+function extractCIFBiounitOperations(text, cachedLoops = null, assemblyId = null) {
     const has = text
         ? (re) => re.test(text)
         : (re) => !!cachedLoops && cachedLoops.some(([cols]) => cols.some((c) => re.test(c)));
@@ -4108,35 +4411,23 @@ function extractCIFBiounitOperations(text, cachedLoops = null) {
             : [];
     }
 
-    const getLoop = (name) => loops.find(([cols]) => cols.includes(name));
+    const getLoop = (prefix) => loops.find(([cols]) => cols && cols.length > 0 && cols[0].startsWith(prefix));
 
-    const asmL = getLoop('_pdbx_struct_assembly_gen.assembly_id');
-    const operL = getLoop('_pdbx_struct_oper_list.id');
+    const asmL = getLoop('_pdbx_struct_assembly_gen.');
+    const operL = getLoop('_pdbx_struct_oper_list.');
+    if (!asmL) return null;
 
-    let asmRows = asmL ? asmL[1] : null;
-    let asmCols = asmL ? asmL[0] : null;
-    if (!asmL) {
-        const item = (tag) => {
-            const m = new RegExp('^\\s*' + tag.replace(/[.[\]]/g, '\\$&')
-                + '\\s+(\'[^\']*\'|"[^"]*"|\\S+)', 'm').exec(text);
-            return m ? m[1].replace(/^['"]|['"]$/g, '') : null;
-        };
-        const oper = item('_pdbx_struct_assembly_gen.oper_expression');
-        if (!oper) return null;
-        asmCols = ['_pdbx_struct_assembly_gen.assembly_id',
-            '_pdbx_struct_assembly_gen.oper_expression',
-            '_pdbx_struct_assembly_gen.asym_id_list'];
-        asmRows = [[item('_pdbx_struct_assembly_gen.assembly_id') || '1', oper,
-            item('_pdbx_struct_assembly_gen.asym_id_list') || '']];
-    }
+    const asmCols = asmL[0];
+    const asmRows = asmL[1];
 
     const opMap = new Map();
     if (operL) {
         const opCols = operL[0];
         const opRows = operL[1];
         const o = (n) => opCols.indexOf(n);
+        const idCol = o('_pdbx_struct_oper_list.id');
         for (const r of opRows) {
-            const id = (r[o('_pdbx_struct_oper_list.id')] || '').toString();
+            const id = idCol >= 0 ? (r[idCol] || '').toString() : '1';
             const R = [
                 parseFloat(r[o('_pdbx_struct_oper_list.matrix[1][1]')]),
                 parseFloat(r[o('_pdbx_struct_oper_list.matrix[1][2]')]),
@@ -4156,13 +4447,24 @@ function extractCIFBiounitOperations(text, cachedLoops = null) {
             if (Number.isFinite(R[0])) opMap.set(id, { R, t });
         }
     }
-    if ((!operL || operL[1].length === 0) && opMap.size === 0) {
+    if (!operL && opMap.size === 0) {
         opMap.set('1', { R: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] });
     }
 
     const a = (n) => asmCols.indexOf(n);
-    let candidates = asmRows.filter(r => (r[a('_pdbx_struct_assembly_gen.assembly_id')] || '') === '1');
-    if (candidates.length === 0 && asmRows.length > 0) candidates = [asmRows[0]];
+    const colAsmId = a('_pdbx_struct_assembly_gen.assembly_id');
+    const getAsmId = (r) => (colAsmId >= 0 ? String(r[colAsmId] || '').trim() : '1') || '1';
+    let candidates;
+    if (assemblyId !== null) {
+        const wantId = String(assemblyId).trim();
+        candidates = asmRows.filter((r) => getAsmId(r) === wantId);
+    } else {
+        candidates = asmRows.filter((r) => getAsmId(r) === '1');
+        if (candidates.length === 0 && asmRows.length > 0) {
+            const firstId = getAsmId(asmRows[0]);
+            candidates = asmRows.filter((r) => getAsmId(r) === firstId);
+        }
+    }
     if (candidates.length === 0) return null;
 
     const operations = [];
@@ -4170,7 +4472,7 @@ function extractCIFBiounitOperations(text, cachedLoops = null) {
     for (const r of candidates) {
         const asymList = (r[a('_pdbx_struct_assembly_gen.asym_id_list')] ||
             r[a('_pdbx_struct_assembly_gen.oper_asym_id_list')] || '').toString();
-        const asymIds = asymList.split(',').map(s => String(s).trim()).filter(Boolean);
+        const asymIds = asymList.replace(/\s+/g, '').split(',').filter(Boolean);
 
         const operExpr = (r[a('_pdbx_struct_assembly_gen.oper_expression')] || '').toString();
         const seqs = operExpr ? expandOperExpr_light(operExpr) : [['1']];
@@ -4190,30 +4492,10 @@ function extractCIFBiounitOperations(text, cachedLoops = null) {
         }
     }
 
-    return operations.length > 0 ? operations : null;
+    const coalesced = _coalesceBiounitOps(operations);
+    return coalesced.length > 0 ? coalesced : null;
 }
 
-/**
- * Convenience wrapper to extract biounit operations from PDB or CIF
- * @param {string} text - File text
- * @param {boolean} isCIF - Whether file is CIF format
- * @returns {Array<object>|null} - Array of operations or null
- */
-function extractBiounitOperations(text, isCIF, cachedLoops = null) {
-    if (isCIF) {
-        return extractCIFBiounitOperations(text, cachedLoops);
-    } else {
-        return extractPDBBiounitOperations(text);
-    }
-}
-
-/**
- * The suffixes of an assembly's copies, in order of first appearance: `|2`
- * for chain `A|2`, as applyBiounitOperationsToAtoms names them. Operator 1's
- * copy keeps the plain names and is not listed.
- * @param {Array<string>} chains - per-position chain names
- * @returns {Array<string>}
- */
 function assemblyCopySuffixes(chains) {
     const seen = new Set();
     const out = [];
@@ -4229,101 +4511,14 @@ function assemblyCopySuffixes(chains) {
     return out;
 }
 
-/**
- * Apply biounit operations to an array of atoms
- * @param {Array<object>} atoms - Array of atom objects
- * @param {Array<object>} operations - Array of {id, R, t, chains} operations
- * @returns {Array<object>} - Transformed atoms
- */
-function applyBiounitOperationsToAtoms(atoms, operations) {
-    if (!operations || operations.length === 0) return atoms;
-    const __buT0 = (typeof performance !== 'undefined') ? performance.now() : 0;
-    try {
-
-    if (operations.length === 1) {
-        const op0 = operations[0];
-        const R0 = op0.R, t0v = op0.t;
-        if (op0.id === '1'
-            && R0[0] === 1 && R0[1] === 0 && R0[2] === 0
-            && R0[3] === 0 && R0[4] === 1 && R0[5] === 0
-            && R0[6] === 0 && R0[7] === 0 && R0[8] === 1
-            && t0v[0] === 0 && t0v[1] === 0 && t0v[2] === 0) {
-            if (op0.chains && op0.chains.length > 0) {
-                const want = new Set(op0.chains);
-                const taken = atoms.filter((a) => want.has(a.chain));
-                return taken.length > 0 ? taken : atoms;
-            }
-            return atoms;
-        }
-    }
-
-    const out = [];
-    for (const op of operations) {
-        const R = op.R, t = op.t;
-        const r0 = R[0], r1 = R[1], r2 = R[2];
-        const r3 = R[3], r4 = R[4], r5 = R[5];
-        const r6 = R[6], r7 = R[7], r8 = R[8];
-        const t0 = t[0], t1 = t[1], t2 = t[2];
-        const opSet = (op.chains && op.chains.length > 0) ? new Set(op.chains) : null;
-        const plain = op.id === '1';
-        const named = new Map();
-        let lastChain = null;
-        let lastTake = true;
-        for (let ai = 0; ai < atoms.length; ai++) {
-            const atom = atoms[ai];
-            const c0 = atom.chain;
-            if (opSet !== null) {
-                if (c0 !== lastChain) {
-                    lastChain = c0;
-                    lastTake = opSet.has(c0);
-                }
-                if (!lastTake) continue;
-            }
-            let chain = named.get(c0);
-            if (chain === undefined) {
-                const base = String(c0 || '');
-                chain = plain ? base : (base + '|' + op.id);
-                named.set(c0, chain);
-            }
-            const x = atom.x, y = atom.y, z = atom.z;
-            const copy = {
-                record: atom.record,
-                atomName: atom.atomName,
-                resName: atom.resName,
-                chain,
-                resSeq: atom.resSeq,
-                x: r0 * x + r1 * y + r2 * z + t0,
-                y: r3 * x + r4 * y + r5 * z + t1,
-                z: r6 * x + r7 * y + r8 * z + t2,
-                b: atom.b,
-                element: atom.element,
-                res_name: atom.res_name,
-                res_seq: atom.res_seq,
-            };
-            if (atom.altLoc) copy.altLoc = atom.altLoc;
-            if (atom.serial !== undefined) copy.serial = atom.serial;
-            out.push(copy);
-        }
-    }
-
-    return out.length > 0 ? out : atoms;
-    } finally {
-        if (typeof window !== 'undefined' && typeof performance !== 'undefined') {
-            window.__biounitMs = (window.__biounitMs || 0) + (performance.now() - __buT0);
-        }
-    }
-}
-
 return {
     expandOperExpr_light,
-    extractPDBBiounitOperations,
+    _coalesceBiounitOps,
     multiplyRotationMatrices,
     multiplyRotationByTranslation,
     composeBiounitOperations,
     extractCIFBiounitOperations,
-    extractBiounitOperations,
     assemblyCopySuffixes,
-    applyBiounitOperationsToAtoms,
 };
 }
 
@@ -4341,6 +4536,7 @@ const _py2dmolStructureStagesApi = _py2dmolInitStructureStages(
 );
 
 const {
+    WATER_RESNAMES,
     STANDARD_AMINO_ACIDS,
     STANDARD_NUCLEIC_ACIDS,
     RIBOSE_2OH_ATOMS,
@@ -4348,6 +4544,7 @@ const {
     _MODIFIED_RESIDUE_MAP,
 } = _py2dmolStructureStagesApi;
 
+function isWaterResName(rn) { return _py2dmolStructureStagesApi.isWaterResName(rn); }
 function inFileChainOrder(residues) { return _py2dmolStructureStagesApi.inFileChainOrder(residues); }
 function residuesByChainSeq(allResidues) { return _py2dmolStructureStagesApi.residuesByChainSeq(allResidues); }
 function isResidueConnected(residue, allResidues, type) { return _py2dmolStructureStagesApi.isResidueConnected(residue, allResidues, type); }
@@ -4357,7 +4554,6 @@ function standardNucleicType(resName, residue) { return _py2dmolStructureStagesA
 function resolveChainNucleicTypes(allResidues) { return _py2dmolStructureStagesApi.resolveChainNucleicTypes(allResidues); }
 function isRealNucleicAcid(...args) { return _py2dmolStructureStagesApi.isRealNucleicAcid(...args); }
 function getModifiedResidueType(resName) { return _py2dmolStructureStagesApi.getModifiedResidueType(resName); }
-function getStandardResidueName(resName) { return _py2dmolStructureStagesApi.getStandardResidueName(resName); }
 function normalizePlddt(value) { return _py2dmolStructureStagesApi.normalizePlddt(value); }
 function elementOfAtom(atom) { return _py2dmolStructureStagesApi.elementOfAtom(atom); }
 function _residueHasBackbone(residue) { return _py2dmolStructureStagesApi._residueHasBackbone(residue); }
@@ -4367,18 +4563,264 @@ function _cvStep3EmitRange(...args) { return _py2dmolStructureStagesApi._cvStep3
 function _cvStep4ResolveBonds(...args) { return _py2dmolStructureStagesApi._cvStep4ResolveBonds(...args); }
 function _cvStep5AttachSidechains(...args) { return _py2dmolStructureStagesApi._cvStep5AttachSidechains(...args); }
 function convertModelResiduesToFrame(allResidues, cfg) { return _py2dmolStructureStagesApi.convertModelResiduesToFrame(allResidues, cfg); }
-function convertParsedToFrameData(...args) { return _py2dmolStructureStagesApi.convertParsedToFrameData(...args); }
-function convertParsedToFrameDataSteps(...args) { return _py2dmolStructureStagesApi.convertParsedToFrameDataSteps(...args); }
+
+function getStandardResidueName(resName) {
+    if (!resName) return resName;
+    if (STANDARD_AMINO_ACIDS.has(resName) || STANDARD_NUCLEIC_ACIDS.has(resName)) return resName;
+    const modifiedType = getModifiedResidueType(resName);
+    if (modifiedType && modifiedType.parent) return modifiedType.parent;
+    if (typeof window !== 'undefined' && window._lastModresMap) {
+        const modresMap = window._lastModresMap;
+        if (modresMap.has(resName)) {
+            const stdResName = modresMap.get(resName);
+            if (STANDARD_AMINO_ACIDS.has(stdResName) || STANDARD_NUCLEIC_ACIDS.has(stdResName)) return stdResName;
+        }
+    }
+    if (typeof window !== 'undefined' && window._lastChemCompMap) {
+        const chemCompMap = window._lastChemCompMap;
+        if (chemCompMap.has(resName)) {
+            const compInfo = chemCompMap.get(resName);
+            const stdResName = compInfo.stdResName || compInfo.parent;
+            if (stdResName && (STANDARD_AMINO_ACIDS.has(stdResName) || STANDARD_NUCLEIC_ACIDS.has(stdResName))) return stdResName;
+        }
+    }
+    return resName;
+}
+
+function convertParsedToFrameData(atoms, modresMap = null, chemCompMap = null, includeAllResidues = false, conectMap = null, structConn = null, chemCompBondMap = null, opts = null) {
+    const allResidues = _cvStep1Group(atoms);
+    return convertModelResiduesToFrame(allResidues, {
+        modresMap,
+        chemCompMap,
+        includeAllResidues,
+        conectMap,
+        structConn,
+        chemCompBondMap,
+        opts,
+    });
+}
+
+function* convertParsedToFrameDataSteps(atoms, modresMap = null, chemCompMap = null, includeAllResidues = false, conectMap = null, structConn = null, chemCompBondMap = null, opts = null) {
+    let allResidues = _py2dmolStructureStagesApi._dedupeAltResidues(_cvStep1Group(atoms));
+    yield 0.25;
+    inFileChainOrder(allResidues);
+    yield 0.4;
+    const st = _cvStep2Init(allResidues, modresMap, chemCompMap, includeAllResidues, structConn, opts);
+    yield 0.45;
+    const CONVERT_SLICE_RESIDUES = 60000;
+    for (let start = 0; start < allResidues.length; start += CONVERT_SLICE_RESIDUES) {
+        if (start > 0) {
+            yield 0.45 + 0.30 * (start / allResidues.length);
+        }
+        const end = start + CONVERT_SLICE_RESIDUES;
+        _cvStep3EmitRange(st, start, end < allResidues.length ? end : allResidues.length, modresMap, chemCompMap, includeAllResidues);
+    }
+    _cvStep4ResolveBonds(st, conectMap, structConn, chemCompBondMap);
+    yield 0.75;
+    return _cvStep5AttachSidechains(st);
+}
 
 function expandOperExpr_light(expr) { return _py2dmolBiounitApi.expandOperExpr_light(expr); }
-function extractPDBBiounitOperations(text) { return _py2dmolBiounitApi.extractPDBBiounitOperations(text); }
 function multiplyRotationMatrices(Rb, Ra) { return _py2dmolBiounitApi.multiplyRotationMatrices(Rb, Ra); }
 function multiplyRotationByTranslation(R, t) { return _py2dmolBiounitApi.multiplyRotationByTranslation(R, t); }
 function composeBiounitOperations(seq, opMap) { return _py2dmolBiounitApi.composeBiounitOperations(seq, opMap); }
-function extractCIFBiounitOperations(text, cachedLoops) { return _py2dmolBiounitApi.extractCIFBiounitOperations(text, cachedLoops); }
-function extractBiounitOperations(text, isCIF, cachedLoops) { return _py2dmolBiounitApi.extractBiounitOperations(text, isCIF, cachedLoops); }
+function extractCIFBiounitOperations(text, cachedLoops, assemblyId = null) { return _py2dmolBiounitApi.extractCIFBiounitOperations(text, cachedLoops, assemblyId); }
 function assemblyCopySuffixes(chains) { return _py2dmolBiounitApi.assemblyCopySuffixes(chains); }
-function applyBiounitOperationsToAtoms(atoms, operations) { return _py2dmolBiounitApi.applyBiounitOperationsToAtoms(atoms, operations); }
+
+function extractPDBBiounitOperations(text, assemblyId = null) {
+    if (!/REMARK 350/.test(text)) return null;
+    const lines = text.split(/\r?\n/);
+
+    const bioMap = new Map();
+    let curBioId = null;
+    let curGroup = null;
+    const ensureGroup = (startNew) => {
+        if (!curBioId) curBioId = '1';
+        let groups = bioMap.get(curBioId);
+        if (!groups) {
+            groups = [];
+            bioMap.set(curBioId, groups);
+        }
+        if (startNew || !curGroup) {
+            curGroup = { chains: [], chainSet: new Set(), opRows: new Map(), opOrder: [] };
+            groups.push(curGroup);
+        }
+        return curGroup;
+    };
+
+    for (const L of lines) {
+        if (!L.startsWith('REMARK 350')) continue;
+        const bm = /REMARK 350\s+BIOMOLECULE:\s*(\S+)/.exec(L);
+        if (bm) {
+            curBioId = bm[1];
+            if (!bioMap.has(curBioId)) bioMap.set(curBioId, []);
+            curGroup = null;
+            continue;
+        }
+        if (!curBioId) continue;
+        if (/:/.test(L) && /APPLY THE FOLLOWING TO\s+CHAIN[S]?:/i.test(L)) {
+            const grp = ensureGroup(true);
+            const after = L.split(':')[1] || '';
+            for (const c of after.split(/[, ]+/).map((s) => s.replace(/[^A-Za-z0-9]/g, '').trim()).filter(Boolean)) {
+                if (!grp.chainSet.has(c)) { grp.chainSet.add(c); grp.chains.push(c); }
+            }
+            continue;
+        }
+        if (/:/.test(L) && /(AND|ALSO)\s+CHAIN[S]?:/i.test(L)) {
+            const grp = ensureGroup(false);
+            const after = L.split(':')[1] || '';
+            for (const c of after.split(/[, ]+/).map((s) => s.replace(/[^A-Za-z0-9]/g, '').trim()).filter(Boolean)) {
+                if (!grp.chainSet.has(c)) { grp.chainSet.add(c); grp.chains.push(c); }
+            }
+            continue;
+        }
+        if (/REMARK 350\s+BIOMT[123]/.test(L)) {
+            const rowChar = L.substring(18, 19);
+            const rowNum = parseInt(rowChar, 10);
+            const opIdx = parseInt(L.substring(19, 24), 10);
+            if (!(rowNum >= 1 && rowNum <= 3) || isNaN(opIdx)) continue;
+            const a1 = parseFloat(L.substring(23, 33));
+            const a2 = parseFloat(L.substring(33, 43));
+            const a3 = parseFloat(L.substring(43, 53));
+            const t = parseFloat(L.substring(53, 68));
+            if ([a1, a2, a3, t].some((v) => Number.isNaN(v))) continue;
+            const grp = ensureGroup(false);
+            if (!grp.opRows.has(opIdx)) {
+                grp.opRows.set(opIdx, [null, null, null]);
+                grp.opOrder.push(opIdx);
+            }
+            grp.opRows.get(opIdx)[rowNum - 1] = [a1, a2, a3, t];
+        }
+    }
+
+    if (!bioMap.size) return null;
+    const targetId = assemblyId !== null
+        ? String(assemblyId).trim()
+        : (bioMap.has('1') ? '1' : bioMap.keys().next().value);
+    const groups = bioMap.get(targetId);
+    if (!groups || !groups.length) return null;
+
+    const ops = [];
+    const usedChainOp = new Map();
+    for (let gi = 0; gi < groups.length; gi++) {
+        const grp = groups[gi];
+        for (const k of grp.opOrder) {
+            const r = grp.opRows.get(k);
+            if (!r || !r[0] || !r[1] || !r[2]) continue;
+            const R = [
+                r[0][0], r[0][1], r[0][2],
+                r[1][0], r[1][1], r[1][2],
+                r[2][0], r[2][1], r[2][2],
+            ];
+            const t = [r[0][3], r[1][3], r[2][3]];
+            let opId = String(k);
+            const chList = grp.chains.length ? grp.chains : ['*'];
+            const collides = chList.some((c) => {
+                const s = usedChainOp.get(c);
+                return s && s.has(opId);
+            });
+            if (collides) opId = `${opId}_g${gi + 1}`;
+            for (const c of chList) {
+                let s = usedChainOp.get(c);
+                if (!s) { s = new Set(); usedChainOp.set(c, s); }
+                s.add(opId);
+            }
+            ops.push({ id: opId, R, t, chains: grp.chains.slice() });
+        }
+    }
+
+    const coalesced = _py2dmolBiounitApi._coalesceBiounitOps(ops);
+    return coalesced.length > 0 ? coalesced : null;
+}
+
+function extractBiounitOperations(text, isCIF, cachedLoops = null, assemblyId = null) {
+    if (isCIF) {
+        return extractCIFBiounitOperations(text, cachedLoops, assemblyId);
+    }
+    return extractPDBBiounitOperations(text, assemblyId);
+}
+
+function applyBiounitOperationsToAtoms(atoms, operations) {
+    if (!operations || operations.length === 0) return atoms;
+    const __buT0 = (typeof performance !== 'undefined') ? performance.now() : 0;
+    try {
+        if (operations.length === 1) {
+            const op0 = operations[0];
+            const R0 = op0.R, t0v = op0.t;
+            if (op0.id === '1'
+                && R0[0] === 1 && R0[1] === 0 && R0[2] === 0
+                && R0[3] === 0 && R0[4] === 1 && R0[5] === 0
+                && R0[6] === 0 && R0[7] === 0 && R0[8] === 1
+                && t0v[0] === 0 && t0v[1] === 0 && t0v[2] === 0) {
+                if (op0.chains && op0.chains.length > 0) {
+                    const want = new Set(op0.chains);
+                    const taken = atoms.filter((a) => want.has(a.chain));
+                    return taken.length > 0 ? taken : atoms;
+                }
+                return atoms;
+            }
+        }
+
+        const out = [];
+        for (const op of operations) {
+            const R = op.R, t = op.t;
+            const r0 = R[0], r1 = R[1], r2 = R[2];
+            const r3 = R[3], r4 = R[4], r5 = R[5];
+            const r6 = R[6], r7 = R[7], r8 = R[8];
+            const t0 = t[0], t1 = t[1], t2 = t[2];
+            const opSet = (op.chains && op.chains.length > 0) ? new Set(op.chains) : null;
+            const plain = op.id === '1';
+            const named = new Map();
+            let lastChain = null;
+            let lastTake = true;
+            for (let ai = 0; ai < atoms.length; ai++) {
+                const atom = atoms[ai];
+                const c0 = atom.chain;
+                if (opSet !== null) {
+                    if (c0 !== lastChain) {
+                        lastChain = c0;
+                        lastTake = opSet.has(c0);
+                    }
+                    if (!lastTake) continue;
+                }
+                let chain = named.get(c0);
+                if (chain === undefined) {
+                    const base = String(c0 || '');
+                    chain = plain ? base : (base + '|' + op.id);
+                    named.set(c0, chain);
+                }
+                const x = atom.x, y = atom.y, z = atom.z;
+                const copy = {
+                    record: atom.record,
+                    atomName: atom.atomName,
+                    resName: atom.resName,
+                    chain,
+                    resSeq: atom.resSeq,
+                    x: r0 * x + r1 * y + r2 * z + t0,
+                    y: r3 * x + r4 * y + r5 * z + t1,
+                    z: r6 * x + r7 * y + r8 * z + t2,
+                    b: atom.b,
+                    element: atom.element,
+                    res_name: atom.res_name,
+                    res_seq: atom.res_seq,
+                };
+                if (atom.altLoc) copy.altLoc = atom.altLoc;
+                if (atom.serial !== undefined) copy.serial = atom.serial;
+                if (atom.insCode) copy.insCode = atom.insCode;
+                if (atom.seg !== undefined) copy.seg = atom.seg;
+                if (atom.authChain !== undefined) copy.authChain = atom.authChain;
+                if (atom.authSeq !== undefined) copy.authSeq = atom.authSeq;
+                out.push(copy);
+            }
+        }
+
+        return out.length > 0 ? out : atoms;
+    } finally {
+        if (typeof window !== 'undefined' && typeof performance !== 'undefined') {
+            window.__biounitMs = (window.__biounitMs || 0) + (performance.now() - __buT0);
+        }
+    }
+}
 // ============================================================================
 // RESIDUE MAPPING UTILITIES
 // ============================================================================

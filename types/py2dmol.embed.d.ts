@@ -82,6 +82,7 @@ export interface Py2DmolShowOptions {
   select?: boolean;
   biounit?: boolean;
   assembly?: boolean | string;
+  keepAuthorIds?: boolean;
   width?: number;
   height?: number;
   style?: string;
@@ -128,10 +129,19 @@ export type Py2DmolSyncCleanup = (() => void) & {
   dispose: () => void;
 };
 
+/**
+ * Frame geometry and per-position annotation arrays.
+ * Note: mmCIF and BinaryCIF inputs populate `chains` and `residue_numbers` with
+ * label IDs (`_atom_site.label_asym_id`, `label_seq_id`); PDB inputs use author IDs.
+ * Pass `{ keepAuthorIds: true }` when parsing to also expose `auth_chains` and
+ * `auth_residue_numbers` across formats.
+ */
 export interface Py2DmolFrame {
   coords: number[][];
   chains?: string[];
   residue_numbers?: number[];
+  auth_chains?: string[];
+  auth_residue_numbers?: number[];
   position_names?: string[];
   position_types?: string[];
   plddts?: number[];
