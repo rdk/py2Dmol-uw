@@ -882,4 +882,43 @@ function mkTestMesh(vertCount) {
     assert.deepStrictEqual(orderBack, [0, 1], '180-deg draws z=+4 (now rear, idx 0) before z=-4 (idx 1)');
 }
 
+// 23. Scratch/blit multi-viewers must not trigger full-viewport VO sizing in createAppCanvas
+{
+    for (const mode of ['scratch', 'blit']) {
+        const H = loadMockGL();
+        H.win.innerWidth = 1440;
+        H.win.innerHeight = 900;
+        H.win.devicePixelRatio = 1;
+        const segs = H.bbSegs(0, 7);
+        const cols = segs.map(() => ({ r: 90, g: 150, b: 220 }));
+        const r0 = H.mkRenderer(H.helix(8), segs, { _gpuDirectMode: mode });
+        const r1 = H.mkRenderer(H.helix(8), segs, { _gpuDirectMode: mode });
+        r0.canvas.width = 280;
+        r0.canvas.height = 280;
+        r1.canvas.width = 240;
+        r1.canvas.height = 210;
+        H.win.py2dmol_viewers = { v0: { renderer: r0 }, v1: { renderer: r1 } };
+
+        assert.strictEqual(H.G.render(r0, r0.ctx, 280, 280, cols), true);
+        const st0 = H.G.occStats();
+        assert.strictEqual(st0.appW, 320, `${mode}: expected bucketed appW=320, got ${st0.appW}`);
+        assert.strictEqual(st0.appH, 320, `${mode}: expected bucketed appH=320, got ${st0.appH}`);
+
+        const baseResizes = st0.appResizes;
+        const sizes = [[280, 280], [320, 260], [240, 210]];
+        for (let i = 0; i < 80; i++) {
+            const [w, h] = sizes[i % sizes.length];
+            const viewer = (i & 1) ? r1 : r0;
+            viewer.canvas.width = w;
+            viewer.canvas.height = h;
+            assert.strictEqual(H.G.render(viewer, viewer.ctx, w, h, cols), true);
+        }
+        const st1 = H.G.occStats();
+        assert.strictEqual(st1.appResizes - baseResizes, 0,
+            `${mode}: expected 0 appResizes over 80 alternating draws, got ${st1.appResizes - baseResizes}`);
+        assert.strictEqual(st1.appW, 320);
+        assert.strictEqual(st1.appH, 320);
+    }
+}
+
 console.log('gpu_state: ALL PASSED');

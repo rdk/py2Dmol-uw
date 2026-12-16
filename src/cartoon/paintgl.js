@@ -12463,7 +12463,8 @@ function createAppCanvas(w, h, compose, forceVO, renderer, ctx) {
             let gpuCount = 0;
             for (const k in window.py2dmol_viewers) {
                 const r = window.py2dmol_viewers[k] && window.py2dmol_viewers[k].renderer;
-                if (r && r.useGPU !== false && !r._disposed) {
+                if (r && r.useGPU !== false && !r._disposed
+                    && r._gpuDirectMode !== 'blit' && r._gpuDirectMode !== 'scratch') {
                     if (++gpuCount >= 2) { useVO = true; break; }
                 }
             }
