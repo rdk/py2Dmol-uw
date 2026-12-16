@@ -268,7 +268,9 @@ function _parseClipPoint(raw) {
             if (!sel) {
                 this.setClipSlab(null, null);
             } else {
-                this.autoClip(positionsFor(this, sel));
+                const matched = positionsFor(this, sel);
+                if (!matched || matched.size === 0) return this;
+                this.autoClip(matched);
             }
             if (this._syncClipButton) this._syncClipButton();
             this.render('clipTo');

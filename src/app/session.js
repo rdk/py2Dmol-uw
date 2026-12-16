@@ -528,7 +528,28 @@ async function loadViewerState(stateData, options = {}) {
 
     try {
         // Clear existing objects - unless this session is joining them.
-        if (!append) renderer.clearAllObjects();
+        if (!append) {
+            renderer.clearAllObjects();
+            renderer.viewerState = {
+                rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+                zoom: 1.0,
+                ortho: typeof renderer._orthoSetting === 'function' ? renderer._orthoSetting() : 1,
+                focalLength: 200.0,
+                center: null,
+                extent: null,
+                extentAspect: null,
+                _wholeSceneSpan: false,
+                _baseHalf: null,
+                currentFrame: 0,
+            };
+            renderer._viewCenter = null;
+            renderer.clipNear = null;
+            renderer.clipFar = null;
+            renderer.clipAuto = null;
+            if (renderer._framedObjects && typeof renderer._framedObjects.clear === 'function') {
+                renderer._framedObjects.clear();
+            }
+        }
 
         // Ensure viewer container is visible
         const viewerContainer = document.getElementById('viewer-container');
@@ -823,6 +844,12 @@ async function loadViewerState(stateData, options = {}) {
                     : vs.cross_contacts.map((c) => {
                         const end = (e) => (e && e.object && renamed.has(e.object))
                             ? { ...e, object: renamed.get(e.object) } : e;
+                        if (Array.isArray(c)) {
+                            const out = c.slice();
+                            out[0] = end(c[0]);
+                            out[1] = end(c[1]);
+                            return out;
+                        }
                         return { ...c, a: end(c.a), b: end(c.b),
                                  from: end(c.from), to: end(c.to) };
                     });
@@ -895,8 +922,8 @@ async function loadViewerState(stateData, options = {}) {
             }
 
             // Restore center (from orient to selection)
-            if (!append && vs.center !== undefined && vs.center !== null) {
-                renderer.viewerState.center = vs.center;
+            if (!append) {
+                renderer.viewerState.center = (vs.center !== undefined) ? vs.center : null;
             }
 
             // Restore extent (from orient to selection)
@@ -907,9 +934,16 @@ async function loadViewerState(stateData, options = {}) {
             // restored session cannot end up with a size from the file and a
             // shape from whatever was on screen.
             const savedAspect = vs.extent_aspect || vs.extentAspect;
-            if (!append && typeof vs.extent === 'number' && vs.extent > 0) {
-                setViewSpan(renderer.viewerState,
-                    halfSpanOf(vs.extent, savedAspect));
+            if (!append) {
+                if (typeof vs.extent === 'number' && vs.extent > 0) {
+                    setViewSpan(renderer.viewerState,
+                        halfSpanOf(vs.extent, savedAspect));
+                } else {
+                    renderer.viewerState.extent = null;
+                    renderer.viewerState.extentAspect = null;
+                    renderer.viewerState._wholeSceneSpan = false;
+                    renderer.viewerState._baseHalf = null;
+                }
             }
 
             // Restore render style BEFORE the individual controls: setStyle

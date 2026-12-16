@@ -127,6 +127,23 @@ function stateFor(r) {
         extKey: null, ext: 0, err: { '2d': new Map(), gpu: new Map(), svg: new Map(), load: new Map() } };
     states.set(r, st);
     core.live.push(hasWeakRef ? new WeakRef(r) : r);
+    if (r && typeof r._onDispose === 'function') {
+        r._onDispose(() => {
+            for (const e of st.entries.values()) {
+                if (e.def && typeof e.def.dispose === 'function') {
+                    try { e.def.dispose({ instance: e.inst, host: hostOf(st) }); } catch (_) {}
+                }
+            }
+            st.entries.clear();
+            for (const p of PAINTERS) st.err[p].clear();
+            if (st.badge && st.badge.parentNode) {
+                try { st.badge.parentNode.removeChild(st.badge); } catch (_) {}
+            }
+            st.badge = null;
+            st.extKey = null;
+            states.delete(r);
+        });
+    }
     const all = (typeof window !== 'undefined' && window.py2dmol_plugins && st.id)
         ? window.py2dmol_plugins[st.id] : null;
     if (all && typeof all === 'object') {

@@ -20,6 +20,19 @@
 // is the canvas and its sizing - and nothing else. What is left here is small
 // enough to read in one sitting, which is the point of an embed.
 
+function _setReg(map, key, val) {
+    if (!map) return;
+    if (key === '__proto__' && Object.getPrototypeOf(map) !== null) {
+        Object.defineProperty(map, key, { value: val, writable: true, enumerable: true, configurable: true });
+    } else {
+        map[key] = val;
+    }
+}
+
+function _getReg(map, key) {
+    return (map && Object.prototype.hasOwnProperty.call(map, key)) ? map[key] : undefined;
+}
+
 /** Wire a bare container: canvas, renderer, animation loop, registry. */
 function wireEmbedUI(containerElement, viewerId, Pseudo3DRenderer) {
     // ...normalised HERE, not inherited. wireViewerUI normalises its own config
@@ -27,7 +40,7 @@ function wireEmbedUI(containerElement, viewerId, Pseudo3DRenderer) {
     // either wirer runs, so reading that global gave undefined and the first
     // `config.display` threw inside setupViewport.
     const cfgMap = (typeof window !== 'undefined' && window.py2dmol_configs) ? window.py2dmol_configs : null;
-    const rawFromMap = cfgMap ? cfgMap[viewerId] : null;
+    const rawFromMap = (cfgMap && Object.prototype.hasOwnProperty.call(cfgMap, viewerId)) ? cfgMap[viewerId] : null;
     const raw = rawFromMap || window.viewerConfig || {};
     const config = normalizeConfig(raw);
     config.viewer_id = viewerId;
@@ -43,8 +56,8 @@ function wireEmbedUI(containerElement, viewerId, Pseudo3DRenderer) {
 
     // The same registry the notebook and the web app use, so anything that
     // knows how to find a viewer can find this one too.
-    window.py2dmol_viewers = window.py2dmol_viewers || {};
-    window.py2dmol_viewers[viewerId] = { renderer };
+    window.py2dmol_viewers = window.py2dmol_viewers || Object.create(null);
+    _setReg(window.py2dmol_viewers, viewerId, { renderer });
 }
 
 // ...at global scope, because core/mol.js calls it by name from inside the
@@ -503,11 +516,11 @@ function _mountFrames(el, id, frames, opts) {
     delete config.width;
     delete config.height;
 
-    window.py2dmol_configs = window.py2dmol_configs || {};
-    window.py2dmol_configs[id] = config;
+    window.py2dmol_configs = window.py2dmol_configs || Object.create(null);
+    _setReg(window.py2dmol_configs, id, config);
     initializePy2DmolViewer(el, id);
 
-    const entry = (window.py2dmol_viewers || {})[id];
+    const entry = _getReg(window.py2dmol_viewers, id);
     if (!entry) throw new Error('py2Dmol.show: the viewer did not start');
     const renderer = entry.renderer;
     renderer._registryConfig = config;
@@ -827,8 +840,8 @@ function attach(renderer) {
             renderer.colorMode = colour;
         } else {
             const name = where.object || renderer.currentObjectName;
+            if (!renderer.hasObject(name)) throw new Error(`py2Dmol.setColor: no object ${name}`);
             const object = renderer.objectsData[name];
-            if (!object) throw new Error(`py2Dmol.setColor: no object ${name}`);
             const prev = (object.color && object.color.type === 'advanced')
                 ? object.color.value : {};
             const next = Object.assign({}, prev);
@@ -841,7 +854,7 @@ function attach(renderer) {
                 && SELECTOR_KEYS.every((k) => k === 'chain' || k === 'object'
                     || where[k] === undefined);
             if (chainOnly) {
-                next.chain = Object.assign({}, next.chain);
+                next.chain = Object.assign(Object.create(null), next.chain);
                 for (const c of [].concat(where.chain)) next.chain[c] = colour;
             } else {
                 // ...WRITTEN IN THE OBJECT'S OWN NUMBERING, which is what the
@@ -849,7 +862,7 @@ function attach(renderer) {
                 // indices, so the window comes back off.
                 const win = (where.object && renderer.localRangeOf)
                     ? renderer.localRangeOf(where.object) : { off: 0 };
-                next.position = Object.assign({}, next.position);
+                next.position = Object.assign(Object.create(null), next.position);
                 for (const i of positionsFor(renderer, where)) {
                     next.position[i - win.off] = colour;
                 }
@@ -891,16 +904,16 @@ function attach(renderer) {
                     + ' {object, chain, residue} ends belong to the viewer, not'
                     + ` to one object - drop the "${name}" argument`);
             }
-            renderer.crossContacts = contacts || [];
+            renderer.crossContacts = Array.isArray(contacts) ? contacts.slice() : [];
             renderer._invalidateSegmentCache();
             renderer.setFrame(renderer.currentFrame < 0 ? 0 : renderer.currentFrame);
             renderer.render('py2Dmol.setContacts');
             return renderer;
         }
         const on = name || renderer.currentObjectName;
+        if (!renderer.hasObject(on)) throw new Error(`py2Dmol.setContacts: no object ${on}`);
         const object = renderer.objectsData[on];
-        if (!object) throw new Error(`py2Dmol.setContacts: no object ${on}`);
-        object.contacts = contacts || null;
+        object.contacts = Array.isArray(contacts) ? contacts.slice() : (contacts || null);
         // ...contact lines are built WITH the segments, not painted over them,
         // so the frame has to be reloaded rather than merely redrawn.
         renderer.setFrame(renderer.currentFrame < 0 ? 0 : renderer.currentFrame);
@@ -1181,14 +1194,51 @@ function load(renderer, text, name, orient, opts) {
 /** ...and the same once the text has already been read. */
 function loadFrames(renderer, frames, name, orient) {
     const on = name || renderer.currentObjectName || 'structure';
-    if (renderer.objectsData[on]) delete renderer.objectsData[on];
+    const hadObj = typeof renderer.hasObject === 'function'
+        ? renderer.hasObject(on) : Object.prototype.hasOwnProperty.call(renderer.objectsData || {}, on);
+    const prevOrder = hadObj && renderer.objectsData ? Object.keys(renderer.objectsData) : null;
+    const prevShown = (renderer.shownObjects instanceof Set) ? Array.from(renderer.shownObjects) : null;
+    const wasInShown = !!(prevShown && prevShown.includes(on));
+    const prevSelOwners = (hadObj && wasInShown && typeof renderer._selectionAsOwners === 'function')
+        ? (renderer._selectionAsOwners() || []).filter((p) => p && p[0] !== on) : null;
+    const soloReset = !prevShown && hadObj && prevOrder && prevOrder.length === 1 && prevOrder[0] === on;
+    if (hadObj) {
+        if (typeof renderer.removeObject === 'function') renderer.removeObject(on, { skipRender: true });
+        else delete renderer.objectsData[on];
+    }
     renderer.addObject(on);
     // EVERY MODEL, NOT THE FIRST. This took only models[0], so a multi-model
     // PDB - an NMR ensemble, a trajectory, anything with MODEL records - loaded
     // as a single frame and the viewer reported "frame 1 of 1". Nothing failed;
     // five sixths of the file was simply dropped.
     for (const f of frames) renderer.addFrame(f, on);
-    renderer.setFrame(0);
+    if (prevOrder && prevOrder.length > 1 && renderer.objectsData) {
+        const reordered = Object.create(null);
+        for (const k of prevOrder) {
+            if (Object.prototype.hasOwnProperty.call(renderer.objectsData, k)) reordered[k] = renderer.objectsData[k];
+        }
+        for (const k of Object.keys(renderer.objectsData)) {
+            if (!Object.prototype.hasOwnProperty.call(reordered, k)) reordered[k] = renderer.objectsData[k];
+        }
+        renderer.objectsData = reordered;
+    }
+    if (wasInShown) {
+        const nextShown = prevShown.filter((k) => (typeof renderer.hasObject === 'function'
+            ? renderer.hasObject(k) : Object.prototype.hasOwnProperty.call(renderer.objectsData || {}, k)));
+        if (nextShown.length && typeof renderer.setShownObjects === 'function') {
+            renderer.setShownObjects(nextShown, true);
+        }
+    }
+    renderer.setFrame(0, true);
+    if (wasInShown) {
+        if (prevSelOwners && prevSelOwners.length && typeof renderer._restoreSelectionFromOwners === 'function') {
+            renderer._restoreSelectionFromOwners(prevSelOwners);
+        } else if (hadObj && typeof renderer.clearResidueSelection === 'function') {
+            renderer.clearResidueSelection();
+        }
+    } else if (soloReset && typeof renderer.clearResidueSelection === 'function') {
+        renderer.clearResidueSelection();
+    }
     // ...AND TURNED TO FACE THE READER. Every other entry point does this and
     // the embed did not: a structure came up in whatever frame its file was
     // deposited in - for most PDB entries an arbitrary crystal setting - with

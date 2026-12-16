@@ -205,9 +205,12 @@ export interface Py2DmolViewer {
   removeObject(name: string, opts?: Py2DmolRemoveObjectOptions): boolean;
   clearAllObjects(): void;
   getObjectFrameCount(name?: string | null): number;
-  getObjectFrame(name?: string | null, index?: number): Py2DmolFrame | null;
+  /** Zero-copy read-only frame reference. Do not mutate returned frame or arrays. */
+  getObjectFrame(name?: string | null, index?: number): Readonly<Py2DmolFrame> | null;
   getObjectExtent(name?: string | null): number | null;
-  getObjectCenter(name?: string | null): [number, number, number] | null;
+  /** Zero-copy read-only `[x, y, z]` object center. Do not mutate returned tuple. */
+  getObjectCenter(name?: string | null): readonly [number, number, number] | null;
+  /** Returns a fresh copy of the resolved view or named object center `{x, y, z}` without mutating state. */
   getViewCenter(name?: string | null): { x: number; y: number; z: number } | null;
   getObjectStyle(name?: string | null): 'cartoon' | 'tube' | null;
   setStyleForObject(name: string, style: 'cartoon' | 'tube'): boolean;

@@ -396,7 +396,7 @@ function initializeViewerConfig() {
 
     // Store config in py2dmol_configs for core/mol.js to access
     if (!window.py2dmol_configs) {
-        window.py2dmol_configs = {};
+        window.py2dmol_configs = Object.create(null);
     }
     window.py2dmol_configs[window.viewerConfig.viewer_id] = window.viewerConfig;
 

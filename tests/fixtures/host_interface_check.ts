@@ -89,9 +89,9 @@ export async function verifyHostInterface(py2dmol: Py2DmolGlobal): Promise<void>
   const names: string[] = syncViewer.getObjectNames();
   const active: string | null = syncViewer.getActiveObjectName();
   const frameCount: number = syncViewer.getObjectFrameCount(active);
-  const frame0: Py2DmolFrame | null = syncViewer.getObjectFrame(active, 0);
+  const frame0: Readonly<Py2DmolFrame> | null = syncViewer.getObjectFrame(active, 0);
   const extent: number | null = syncViewer.getObjectExtent(active);
-  const center: [number, number, number] | null = syncViewer.getObjectCenter(active);
+  const center: readonly [number, number, number] | null = syncViewer.getObjectCenter(active);
   const viewCenter: { x: number; y: number; z: number } | null = syncViewer.getViewCenter(active);
   const objStyle: 'cartoon' | 'tube' | null = syncViewer.getObjectStyle(active);
   const styled: boolean = syncViewer.setStyleForObject('structure', 'cartoon');
@@ -163,3 +163,16 @@ void badObjectClip;
 // @ts-expect-error 2-element clip tuple is incomplete (fade element required)
 const badShortTuple: Py2DmolClipTuple = [10, -10];
 void badShortTuple;
+
+export function verifyReadonlyReturns(v: Py2DmolViewer): void {
+  const f = v.getObjectFrame();
+  if (f) {
+    // @ts-expect-error Readonly<Py2DmolFrame> must forbid property reassignment
+    f.coords = [];
+  }
+  const c = v.getObjectCenter();
+  if (c) {
+    // @ts-expect-error readonly [number, number, number] must forbid index assignment
+    c[0] = 0;
+  }
+}

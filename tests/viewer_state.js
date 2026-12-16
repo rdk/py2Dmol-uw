@@ -1,0 +1,609 @@
+// Comprehensive tests for Viewer state, Object API, updateFrameInPlace, session camera reset,
+// and TEST-1 mutation guards against the staged embed bundle and src/app/session.js.
+//
+//   node tests/viewer_state.js
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.dirname(__dirname);
+const BUNDLE_PATH = path.join(ROOT, 'py2Dmol', 'resources', 'bundles', 'py2Dmol.embed.min.js');
+assert(fs.existsSync(BUNDLE_PATH), `missing staged bundle: ${BUNDLE_PATH}`);
+
+function mkCif(nResidues, chain = 'A', offsetX = 0) {
+    const lines = [
+        'data_TEST',
+        '#',
+        'loop_',
+        '_entity_poly_seq.entity_id',
+        '_entity_poly_seq.num',
+        '_entity_poly_seq.mon_id',
+    ];
+    for (let i = 1; i <= nResidues; i++) {
+        lines.push(`1 ${i} LYS`);
+    }
+    lines.push('#', 'loop_');
+    lines.push(
+        '_atom_site.group_PDB', '_atom_site.id', '_atom_site.type_symbol', '_atom_site.label_atom_id',
+        '_atom_site.label_alt_id', '_atom_site.label_comp_id', '_atom_site.label_asym_id',
+        '_atom_site.label_entity_id', '_atom_site.label_seq_id', '_atom_site.pdbx_PDB_ins_code',
+        '_atom_site.Cartn_x', '_atom_site.Cartn_y', '_atom_site.Cartn_z',
+        '_atom_site.occupancy', '_atom_site.B_iso_or_equiv', '_atom_site.auth_seq_id',
+        '_atom_site.auth_comp_id', '_atom_site.auth_asym_id', '_atom_site.auth_atom_id',
+        '_atom_site.pdbx_PDB_model_num'
+    );
+    let serial = 1;
+    for (let i = 0; i < nResidues; i++) {
+        const seq = i + 1;
+        const x = offsetX + i * 3.8;
+        const y = (i % 2) * 1.2;
+        const z = (i % 3) * 0.7;
+        const add = (el, nm, ax, ay, az) => {
+            lines.push(`ATOM ${serial++} ${el} ${nm} . LYS ${chain} 1 ${seq} ? ${ax.toFixed(3)} ${ay.toFixed(3)} ${az.toFixed(3)} 1.00 85.00 ${seq} LYS ${chain} ${nm} 1`);
+        };
+        add('N', 'N', x - 1.2, y, z);
+        add('C', 'CA', x, y, z);
+        add('C', 'C', x + 1.2, y + 0.5, z);
+        add('O', 'O', x + 1.2, y + 1.6, z);
+        add('C', 'CB', x, y + 1.4, z + 0.4);
+    }
+    lines.push('#');
+    return lines.join('\n');
+}
+
+function mkFrame(nResidues, chain = 'A', offsetX = 0) {
+    const coords = [];
+    const chains = [];
+    const residue_numbers = [];
+    const position_names = [];
+    const position_types = [];
+    const plddts = [];
+    for (let i = 0; i < nResidues; i++) {
+        coords.push([offsetX + i * 3.8, (i % 2) * 1.2, 0]);
+        chains.push(chain);
+        residue_numbers.push(i + 1);
+        position_names.push('LYS');
+        position_types.push('P');
+        plddts.push(80 + (i % 15));
+    }
+    return { coords, chains, residue_numbers, position_names, position_types, plddts };
+}
+
+function createSandbox() {
+    let nowMs = 1000;
+    const rafQueue = [];
+    let rafIdSeq = 0;
+    const elementsById = new Map();
+    const winListeners = new Map();
+
+    const addListenerTo = (map, ev, fn) => {
+        if (!map.has(ev)) map.set(ev, new Set());
+        map.get(ev).add(fn);
+    };
+    const removeListenerFrom = (map, ev, fn) => {
+        if (map.has(ev)) map.get(ev).delete(fn);
+    };
+    const emitTo = (map, ev, payload) => {
+        const set = map.get(ev);
+        if (!set) return;
+        for (const fn of Array.from(set)) fn(payload);
+    };
+
+    const mkCtx = (canvas) => ({
+        canvas,
+        fillStyle: '',
+        strokeStyle: '',
+        lineWidth: 1,
+        font: '',
+        scale() {}, clearRect() {}, fillRect() {}, save() {}, restore() {},
+        setTransform() {}, drawImage() {}, beginPath() {}, moveTo() {}, lineTo() {},
+        stroke() {}, fill() {}, arc() {}, closePath() {}, rect() {}, clip() {},
+        arcTo() {}, fillText() {}, measureText: () => ({ width: 10 }),
+    });
+
+    const mkNode = (tag, id) => {
+        const ls = new Map();
+        const node = {
+            id: id || '',
+            tagName: String(tag || 'DIV').toUpperCase(),
+            clientWidth: 400,
+            clientHeight: 300,
+            width: 400,
+            height: 300,
+            style: {},
+            children: [],
+            isConnected: true,
+            _innerHTML: '',
+            get innerHTML() { return this._innerHTML; },
+            set innerHTML(v) { this._innerHTML = v; if (!v) this.children = []; },
+            _ctx: null,
+            getContext(kind) {
+                if (kind !== '2d') return null;
+                if (!this._ctx) this._ctx = mkCtx(this);
+                return this._ctx;
+            },
+            appendChild(c) { this.children.push(c); if (c) c.parentElement = this; return c; },
+            removeChild(c) { const idx = this.children.indexOf(c); if (idx >= 0) this.children.splice(idx, 1); },
+            setAttribute() {},
+            hasAttribute() { return false; },
+            addEventListener(ev, fn) { addListenerTo(ls, ev, fn); },
+            removeEventListener(ev, fn) { removeListenerFrom(ls, ev, fn); },
+            dispatch(ev, payload) { emitTo(ls, ev, payload); },
+            querySelector(sel) {
+                if (sel === '#canvas') return this.children.find((c) => c && c.id === 'canvas') || null;
+                return null;
+            },
+            querySelectorAll() { return []; },
+            closest() { return null; },
+            getBoundingClientRect() { return { left: 0, top: 0, width: this.clientWidth, height: this.clientHeight }; },
+        };
+        return node;
+    };
+
+    const sb = {
+        Uint8Array, Int8Array, Uint16Array, Int16Array, Uint32Array, Int32Array,
+        Float32Array, Float64Array, ArrayBuffer, DataView,
+        Map, Set, WeakMap, WeakSet, WeakRef: typeof WeakRef === 'function' ? WeakRef : undefined,
+        Math, Number, String, Boolean, Array, Object, Promise, Error, TypeError, RangeError, RegExp, JSON,
+        TextDecoder, setTimeout, clearTimeout,
+        console: { log() {}, warn() {}, error(...a) { console.error('[sb]', ...a); } },
+        performance: { now: () => nowMs },
+        navigator: {},
+        Event: function (name) { this.type = name || ''; this.name = name || ''; },
+        CustomEvent: function (name, init) { this.type = name || ''; this.detail = init && init.detail; },
+        requestAnimationFrame(fn) {
+            const id = ++rafIdSeq;
+            rafQueue.push({ id, fn });
+            return id;
+        },
+        cancelAnimationFrame(id) {
+            const idx = rafQueue.findIndex((r) => r.id === id);
+            if (idx >= 0) rafQueue.splice(idx, 1);
+        },
+        addEventListener(ev, fn) { addListenerTo(winListeners, ev, fn); },
+        removeEventListener(ev, fn) { removeListenerFrom(winListeners, ev, fn); },
+        dispatchEvent(ev) { emitTo(winListeners, ev && (ev.type || ev.name), ev); },
+        emitWindowEvent(evName, payload) { emitTo(winListeners, evName, payload); },
+        document: {
+            createElement: (tag) => mkNode(tag),
+            addEventListener() {},
+            removeEventListener() {},
+            dispatchEvent() {},
+            querySelector: () => null,
+            querySelectorAll: () => [],
+            getElementById: (id) => elementsById.get(id) || null,
+            body: mkNode('body'),
+            head: mkNode('head'),
+            currentScript: { src: '' },
+        },
+        registerEl(id) {
+            const el = mkNode('div', id);
+            elementsById.set(id, el);
+            return el;
+        },
+        setNow(ms) { nowMs = ms; },
+        rafCount: () => rafQueue.length,
+        flushRaf() {
+            for (let pass = 0; pass < 16 && rafQueue.length > 0; pass++) {
+                const copy = rafQueue.splice(0);
+                for (const item of copy) item.fn(nowMs);
+            }
+        },
+    };
+    sb.window = sb;
+    sb.self = sb;
+    sb.globalThis = sb;
+    vm.createContext(sb);
+    vm.runInContext(fs.readFileSync(BUNDLE_PATH, 'utf8'), sb, { filename: 'py2Dmol.embed.min.js' });
+    return sb;
+}
+
+const sb = createSandbox();
+const py2Dmol = sb.window.py2Dmol;
+
+// 1. VIEW-1 + VIEW-2 + VIEW-3 + VIEW-4 + TEST-1: multi-object opacity, clearContacts, setActiveObject, getViewCenter
+{
+    const el = sb.registerEl('host_main');
+    const v = py2Dmol.show(el, mkCif(2), { controls: false });
+    v.clearAllObjects();
+    v.addObject('A');
+    v.addFrame(mkFrame(4, 'A', 0), 'A');
+    v.addObject('B');
+    v.addFrame(mkFrame(4, 'B', 30), 'B');
+    v.addFrame(mkFrame(4, 'B', 32), 'B');
+    v.setShownObjects(['A', 'B'], true);
+    v.setObjectOpacity({ '1': 0.3 }, 'B');
+
+    // Initial offset of B is 4 -> B[1] is drawn at 5
+    const op0 = v.drawnOpacity();
+    assert(op0 && op0.get(5) === 0.3 && op0.size === 1, 'VIEW-1 setup: B[1] mapped to merged index 5');
+
+    // Growing A from 4 -> 8 residues moves B's sourceOffset from 4 to 8 without bumping _opacityVersion
+    v.updateFrameInPlace(mkFrame(8, 'A', 0), { objectName: 'A', frameIndex: 0, skipRender: true });
+    const opShifted = v.drawnOpacity();
+    assert(opShifted && opShifted.get(9) === 0.3 && !opShifted.has(5),
+        `VIEW-1: drawnOpacity must invalidate on sourceOffsets/posCount shift (got keys ${opShifted ? [...opShifted.keys()] : []})`);
+
+    // Shrinking A back to 4 returns B's opacity to index 5
+    v.updateFrameInPlace(mkFrame(4, 'A', 0), { objectName: 'A', frameIndex: 0, skipRender: true });
+    assert.strictEqual(v.drawnOpacity().get(5), 0.3, 'VIEW-1: shrinking A updates B offset back to 5');
+
+    // VIEW-4: defensive copies on setObjectOpacity & setContacts
+    const callerOp = { '0': 0.25 };
+    v.setObjectOpacity(callerOp, 'A');
+    callerOp['1'] = 0.1;
+    assert.strictEqual(v.opacityOf(1), 1, 'VIEW-4: mutating caller opacity map must not leak into renderer');
+    v.setObjectOpacity(null, 'A');
+
+    const callerContacts = [[0, 1, 1.0]];
+    v.setContacts(callerContacts, 'A');
+    callerContacts.push([1, 2, 1.0]);
+    assert.strictEqual(v.objectsData['A'].contacts.length, 1, 'VIEW-4: mutating caller contacts array must not leak');
+
+    // VIEW-2: clearContacts with skipRender still invalidates and reloads segments so removed contacts disappear
+    v.setActiveObject('A', { frame: 0, skipRender: true });
+    assert(v.segmentIndices.some((s) => s.type === 'C'), 'VIEW-2 setup: contact segment present');
+    v.clearContacts('A', { skipRender: true });
+    assert(!v.segmentIndices.some((s) => s.type === 'C'), 'VIEW-2: clearContacts(skipRender) must rebuild segments');
+
+    // VIEW-3: setActiveObject({ frame, skipRender: true }) advances frame on same object and suppresses rAFs
+    sb.flushRaf();
+    assert.strictEqual(v.setActiveObject('B', { frame: 0, skipRender: true }), true);
+    assert.strictEqual(sb.rafCount(), 0, 'VIEW-3: setActiveObject across objects with skipRender schedules 0 rAFs');
+    assert.strictEqual(v.setActiveObject('B', { frame: 1, skipRender: true }), true);
+    assert.strictEqual(v.currentFrame, 1, 'VIEW-3: setActiveObject on already-active object honors opts.frame');
+    assert.strictEqual(sb.rafCount(), 0, 'VIEW-3: setActiveObject on same object with skipRender schedules 0 rAFs');
+
+    // VIEW-4: getViewCenter returns fresh copies, honors named object, returns null for unknown
+    v.viewerState.center = { x: 1, y: 2, z: 3 };
+    const vcCopy = v.getViewCenter();
+    vcCopy.x += 1000;
+    assert.strictEqual(v.viewerState.center.x, 1, 'VIEW-4: mutating getViewCenter() result must not move camera');
+    assert.strictEqual(v.getViewCenter('no-such-object'), null, 'VIEW-4: getViewCenter(missing) returns null');
+    const vcB = v.getViewCenter('B');
+    assert(vcB && vcB.x > 25, `VIEW-4: getViewCenter('B') returns B centroid regardless of viewerState.center, got ${JSON.stringify(vcB)}`);
+    assert.strictEqual(v.viewerState.center.x, 1, 'VIEW-4: getViewCenter("B") does not touch viewerState.center');
+
+    // TEST-1: removeObject on active object switches cleanly and honors skipRender
+    v.setShownObjects(['A', 'B'], true);
+    v.setObjectOpacity({ '0': 0.5 }, 'B');
+    sb.flushRaf();
+    assert.strictEqual(v.removeObject('B', { skipRender: true }), true);
+    assert.strictEqual(sb.rafCount(), 0, 'VIEW-3/TEST-1: removeObject(active, { skipRender }) schedules 0 rAFs');
+    assert.strictEqual(v.getActiveObjectName(), 'A', 'TEST-1: removing active object switches to remaining partner');
+    assert.strictEqual(v.drawnOpacity(), null, 'TEST-1: removeObject drops removed object opacity');
+    assert.strictEqual(v.setStyleForObject('missing', 'tube'), false, 'TEST-1: setStyleForObject rejects unknown object');
+
+    v.dispose();
+}
+
+// 2. VIEW-5 + VIEW-6: Object.prototype keys isolated across viewers, chain __proto__, element ID __proto__, post-dispose safety
+{
+    const el1 = sb.registerEl('host_proto_1');
+    const el2 = sb.registerEl('host_proto_2');
+    const cif10 = mkCif(10, '__proto__', 0);
+    const cif4 = mkCif(4, 'A', 50);
+
+    const v1 = py2Dmol.show(el1, cif10, { name: 'constructor', controls: false });
+    const v2 = py2Dmol.show(el2, cif4, { name: 'constructor', controls: false });
+
+    assert.strictEqual(({}).frames, undefined, 'VIEW-5: Object.prototype.frames not polluted');
+    assert.strictEqual(Object.frames, undefined, 'VIEW-5: Object.frames not polluted');
+    assert.strictEqual(v1.coords.length, 10);
+    assert.strictEqual(v2.coords.length, 4, 'VIEW-5: second viewer named "constructor" does not inherit first viewer structure');
+    for (const protoKey of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) {
+        v2.addObject(protoKey);
+        v2.addFrame(mkFrame(2, 'A'), protoKey);
+        assert.strictEqual(v2.hasObject(protoKey), true, `VIEW-5: hasObject(${protoKey})`);
+        assert(v2.getObjectNames().includes(protoKey), `VIEW-5: getObjectNames includes ${protoKey}`);
+        assert.strictEqual(v2.setStyleForObject(protoKey, 'tube'), true);
+    }
+    assert.strictEqual(({}).style, undefined, 'VIEW-5: setStyleForObject("__proto__") must not pollute Object.prototype');
+    assert.strictEqual(v2.setStyleForObject('__proto__', 'invalid_style'), false);
+    for (const protoKey of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) {
+        assert.strictEqual(v2.removeObject(protoKey, { skipRender: true }), true);
+        assert.strictEqual(v2.hasObject(protoKey), false);
+    }
+
+    // Chain named '__proto__' accepts color safely
+    v1.setColor('#ff2211', { chain: '__proto__' });
+    assert(v1.objectsData['constructor'].color.value.chain['__proto__'] === '#ff2211',
+        'VIEW-5: chain named "__proto__" stored cleanly');
+    assert.strictEqual(({}).color, undefined);
+
+    // Element id '__proto__' must not alter Object.prototype of window.py2dmol_viewers
+    const elProtoId = sb.registerEl('__proto__');
+    const vp = py2Dmol.show(elProtoId, cif4, { controls: false });
+    assert.strictEqual(Object.prototype.renderer, undefined, 'VIEW-5: element id __proto__ must not pollute Object.prototype');
+    vp.dispose();
+
+    // VIEW-6: clearObjectColors clears frame-level colors; dispose() releases structure data & guards post-dispose calls
+    v1.addFrame(Object.assign(mkFrame(4, 'A'), { color: { type: 'literal', value: '#123456' } }), 'constructor');
+    assert.strictEqual(v1.clearObjectColors('constructor'), true, 'VIEW-6: clearObjectColors clears frame-level color');
+    assert.strictEqual(v1.objectsData['constructor'].frames[1].color, undefined);
+
+    v1.dispose();
+    assert.strictEqual(v1.hasObject('constructor'), false, 'VIEW-6: dispose() clears objectsData');
+    assert.deepStrictEqual(v1.getObjectNames(), []);
+    v1.addObject('after_dispose');
+    assert.strictEqual(v1.hasObject('after_dispose'), false, 'VIEW-6: addObject after dispose is a no-op');
+    v2.dispose();
+}
+
+// 3. VIEW-7: fast pointer drag delta (<4ms) no longer under-reads inertia by 4x
+{
+    const el = sb.registerEl('host_drag');
+    const v = py2Dmol.show(el, mkCif(6), { controls: false, rotate: false });
+    v._inertiaAllowed = () => true;
+    v.spinVelocityX = 0;
+    v.spinVelocityY = 0;
+    sb.setNow(1000);
+    v.canvas.dispatch('mousedown', {
+        button: 0, clientX: 100, clientY: 100,
+        shiftKey: false, ctrlKey: false, metaKey: false, altKey: false,
+        target: v.canvas, preventDefault() {},
+    });
+    sb.setNow(1001); // 1ms frame step
+    sb.emitWindowEvent('mousemove', { clientX: 102, clientY: 100, shiftKey: false, buttons: 1, target: v.canvas });
+    sb.emitWindowEvent('mouseup', { clientX: 102, clientY: 100, target: v.canvas });
+    // Old Math.max(4, 1) gave 0.5 * (2 / 4 * 20) = 5; fixed Math.max(0.5, 1) gives 0.5 * (2 / 1 * 20) = 20
+    assert(v.spinVelocityX >= 15, `VIEW-7: expected 1ms drag spinVelocityX >= 15, got ${v.spinVelocityX}`);
+    v.dispose();
+}
+
+// 4. VIEW-8 + VIEW-11: zero visibility/selection leak across clearAllObjects/removeObject/load; merged load preserves partner
+{
+    const el = sb.registerEl('host_clear');
+    const v = py2Dmol.show(el, mkCif(2), { controls: false });
+    v.clearAllObjects();
+    v.addObject('first');
+    v.addFrame(mkFrame(10, 'A'), 'first');
+    v.setVisibility({ positions: new Set([2, 3, 4]), visibilityMode: 'explicit' }, true);
+    v.residueSelection = new Set([7, 8, 9]);
+
+    v.clearAllObjects();
+    v.addObject('fresh');
+    v.addFrame(mkFrame(6, 'A'), 'fresh');
+    assert.strictEqual(v.getVisibility().positions.size, 6, 'VIEW-8: clearAllObjects must reset visibility for next load');
+    assert(!v.residueSelection || v.residueSelection.size === 0, 'VIEW-8: clearAllObjects must clear selection');
+
+    // load() over same name in merged view keeps object order, keeps B selection & hidden state, resets A
+    v.clearAllObjects();
+    v.load(mkCif(6, 'A', 0), 'A');
+    v.load(mkCif(6, 'B', 30), 'B');
+    v.setShownObjects(['A', 'B'], true);
+    // Select residue 1 of B (global index 7) and hide residue 0 of A + residue 2 of B
+    v.setVisibility({ positions: new Set([1, 2, 3, 4, 5, 6, 7, 9, 10, 11]), visibilityMode: 'explicit' }, true);
+    v.residueSelection = new Set([7]);
+    v.load(mkCif(6, 'A', 5), 'A');
+    assert.deepStrictEqual(v.getObjectNames(), ['A', 'B'], 'VIEW-11: load over existing object keeps object order');
+    assert.deepStrictEqual(v.drawnObjects(), ['A', 'B'], 'VIEW-11: load over existing object stays shown in merge');
+    assert(v.residueSelection.has(7) && v.residueSelection.size === 1,
+        `VIEW-11: load over A preserves partner B selection (got ${[...v.residueSelection]})`);
+    const visAfter = v.getVisibility().positions;
+    assert(visAfter.has(0) && !visAfter.has(8),
+        `VIEW-8/11: A resets to visible while partner B keeps its hidden residue (got ${[...visAfter]})`);
+    v.dispose();
+}
+
+// 5. VIEW-9 + TEST-1: removeObject filters array-form crossContacts & missing/undrawn end resolves to -1
+{
+    const el = sb.registerEl('host_cross');
+    const v = py2Dmol.show(el, mkCif(2), { controls: false });
+    v.clearAllObjects();
+    v.addObject('A');
+    v.addFrame(mkFrame(4, 'A', 0), 'A');
+    v.addObject('B');
+    v.addFrame(mkFrame(4, 'B', 30), 'B');
+    v.setShownObjects(['A', 'B'], true);
+    v.setContacts([[{ object: 'A', positions: [0] }, { object: 'B', positions: [1] }, 1.0]]);
+    assert.strictEqual(v.crossContacts.length, 1);
+    assert(v.segmentIndices.some((s) => s.type === 'C'), 'VIEW-9 setup: cross-contact segment created');
+
+    v.removeObject('B', { skipRender: true });
+    assert.strictEqual(v.crossContacts.length, 0, 'VIEW-9: removeObject must filter array-form crossContacts naming B');
+    assert(!v.segmentIndices.some((s) => s.type === 'C'), 'VIEW-9: removed B crossContact no longer drawn in A');
+
+    // Dangling cross-contact pointing at missing object must resolve to -1 (never fall back to A)
+    v.crossContacts = [[{ object: 'A', positions: [0] }, { object: 'GHOST', positions: [1] }, 1.0]];
+    v._invalidateSegmentCache();
+    v.reloadDrawn(true);
+    assert(!v.segmentIndices.some((s) => s.type === 'C'), 'VIEW-9: missing object in crossContact end resolves to -1');
+    v.dispose();
+}
+
+// 6. VIEW-10 + UFP-1..4: atomic replaceFrame, position-keyed reset on resize, and updateFrameInPlace hardening
+{
+    const el = sb.registerEl('host_frames');
+    const v = py2Dmol.show(el, mkCif(2), { controls: false });
+    v.clearAllObjects();
+    v.addObject('structure');
+    v.addFrame(mkFrame(6, 'A', 0), 'structure');
+    v.setObjectOpacity({ '2': 0.35 }, 'structure');
+    v.setContacts([[0, 1, 1.0]], 'structure');
+    v.setColor('#00aa55', { chain: 'A' });
+    v.setColor('#ff0000', { positions: [1] });
+    v.setVisibility({ positions: new Set([1, 2, 3, 4]), visibilityMode: 'explicit' }, true);
+
+    // Invalid replaceFrame must not pop existing frame
+    assert.throws(() => v.replaceFrame(null, 'structure'), /non-empty coords/i);
+    assert.throws(() => v.replaceFrame({}, 'structure'), /non-empty coords/i);
+    assert.strictEqual(v.getObjectFrameCount('structure'), 1);
+    assert.strictEqual(v.getObjectFrame('structure', 0).coords.length, 6);
+
+    // Residue count change 6 -> 3 -> 8 resets position-keyed state while keeping chain color
+    v.replaceFrame(mkFrame(3, 'A', 0), 'structure');
+    v.replaceFrame(mkFrame(8, 'A', 0), 'structure');
+    assert.strictEqual(v.objectsData['structure'].opacity, null, 'VIEW-10: opacity cleared after residue count change');
+    assert.strictEqual(v.objectsData['structure'].contacts, null, 'VIEW-10: numeric contacts cleared after count change');
+    assert.strictEqual(v.objectsData['structure'].color.value.position, undefined, 'VIEW-10: position colors cleared');
+    assert.strictEqual(v.objectsData['structure'].color.value.chain['A'], '#00aa55', 'VIEW-10: chain colors preserved');
+    assert.strictEqual(v.getVisibility().positions.size, 8, 'VIEW-10: stale hidden mask does not carry over to new length');
+
+    // UFP-1..4
+    assert.throws(() => v.updateFrameInPlace(mkFrame(8), { frameIndex: 'abc' }), /invalid frame index/i);
+    assert.throws(() => v.updateFrameInPlace({}, { frameIndex: 0 }), /no coordinates/i);
+    assert.throws(() => v.updateFrameInPlace(mkFrame(8), { objectName: '__proto__' }), /no object/i);
+
+    const extBefore = v.getObjectExtent('structure');
+    const verBefore = v._coordsVersion || 0;
+    const farFrame = mkFrame(8, 'A', 0);
+    farFrame.coords[0] = [500, 0, 0]; // force expansion past extBefore
+    v.updateFrameInPlace(farFrame, {
+        keepTopology: true,
+        skipRender: true,
+        sse: { 0: 'H', 1: 'H' },
+    });
+    assert((v._coordsVersion || 0) > verBefore, 'UFP: fast path increments _coordsVersion');
+    assert(v.getObjectExtent('structure') > extBefore * 1.1, 'UFP: fast path monotonically grows maxExtent when coords expand');
+
+    // Fast path falls back to slow path cleanly when frame.color or length mismatch is passed
+    v.updateFrameInPlace(mkFrame(4, 'A', 0), { keepTopology: true, skipRender: true });
+    assert.strictEqual(v.coords.length, 4, 'UFP: length change falls back to slow path cleanly');
+    v.dispose();
+}
+
+// 7. VIEW-11: clipTo empty selection no-op & plugin dispose hook on viewer.dispose()
+{
+    const el = sb.registerEl('host_clip_plug');
+    const v = py2Dmol.show(el, mkCif(5, 'A'), { controls: false });
+    v.setClipSlab(15, -15);
+    v.clipAuto = { x: 0, y: 0, z: 0, half: 10, pts: [], pad: 2 };
+    v.clipTo({ positions: [999] });
+    assert.strictEqual(v.clipNear, 15, 'VIEW-11: empty clipTo selector leaves existing slab intact');
+    assert(v.clipAuto !== null, 'VIEW-11: empty clipTo selector preserves clipAuto');
+
+    let inited = 0;
+    let disposed = 0;
+    sb.window.py2dmolPlugins.register({
+        name: 'test_plugin_dispose',
+        apiVersion: 1,
+        init() { inited++; return { tag: 1 }; },
+        prims() {},
+        dispose(ctx) { if (ctx && ctx.instance && ctx.instance.tag === 1) disposed++; },
+    });
+    sb.window.py2dmolPlugins.setPayload(v, 'test_plugin_dispose', { payloads: [{ x: 1 }] });
+    assert.strictEqual(inited, 1);
+    v.dispose();
+    assert.strictEqual(disposed, 1, 'VIEW-11: viewer.dispose() invokes plugin dispose hook');
+}
+
+// 8. OPEN_WORK #10 + VIEW-9: loadViewerState camera reset across consecutive sessions & append cross_contacts rename
+{
+    const sessionCalls = { clearAll: 0 };
+    const fakeRenderer = {
+        currentObjectName: null,
+        objectsData: Object.create(null),
+        viewerState: {
+            rotation: [[0, -1, 0], [1, 0, 0], [0, 0, 1]],
+            zoom: 2.5,
+            ortho: 0.4,
+            focalLength: 320,
+            center: { x: 42, y: 12, z: -7 },
+            extent: 140,
+            extentAspect: { x: 1.5, y: 0.8 },
+            _wholeSceneSpan: true,
+            _baseHalf: { x: 140, y: 90 },
+            currentFrame: 3,
+        },
+        _viewCenter: { x: 42, y: 12, z: -7 },
+        clipNear: 12,
+        clipFar: -12,
+        clipAuto: { x: 1, y: 2, z: 3 },
+        _framedObjects: new Set(['old']),
+        crossContacts: [],
+        _orthoSetting: () => 0.75,
+        clearAllObjects() {
+            sessionCalls.clearAll++;
+            this.objectsData = Object.create(null);
+            this.currentObjectName = null;
+            this._framedObjects = new Set();
+        },
+        addObject(name) {
+            this.objectsData[name] = { frames: [], viewerState: {} };
+            this.currentObjectName = name;
+        },
+        addFrame(fr, name) {
+            this.objectsData[name].frames.push(fr);
+        },
+        setFrame(i) { this.viewerState.currentFrame = i; this.currentFrame = i; },
+        _switchToObject(name) { this.currentObjectName = name; },
+        setVisibility() {},
+        setShownObjects() {},
+        setStyle() {},
+        updateUIControls() {},
+        render() {},
+    };
+    const sessErrors = [];
+    const sessTimers = [];
+    const sessSb = {
+        console: {
+            log() {},
+            warn() {},
+            error(...a) { sessErrors.push(a.map(String).join(' ')); },
+        },
+        Math, Number, String, Array, Object, Boolean, Set, Map, JSON, Promise,
+        Date, RegExp, Error, TypeError,
+        setTimeout(fn) { sessTimers.push(fn); return sessTimers.length; },
+        clearTimeout() {},
+        window: null,
+        document: { getElementById: () => null, querySelector: () => null },
+        viewerApi: { renderer: fakeRenderer },
+        viewerConfig: {},
+        setStatus() {},
+        syncViewerConfig() {},
+        updateObjectNavigationButtons() {},
+        getAllValidColorModes: () => ['auto', 'chain', 'plddt'],
+        setViewSpan(vs, span) { vs.extent = span && span.extent; vs.extentAspect = span && span.aspect; },
+        halfSpanOf: (extent, aspect) => ({ extent, aspect: aspect || { x: 1, y: 1 } }),
+        reviveSidechainTable: () => null,
+        scatterViewer: null,
+    };
+    sessSb.window = sessSb;
+    sessSb.self = sessSb;
+    vm.createContext(sessSb);
+    vm.runInContext(fs.readFileSync(path.join(ROOT, 'src', 'app', 'session.js'), 'utf8'), sessSb, { filename: 'src/app/session.js' });
+
+    Promise.resolve().then(async () => {
+        const s2 = {
+            objects: [{
+                name: 'S',
+                frames: [{ coords: [[0, 0, 0], [3.8, 0, 0]], chains: ['A', 'A'], position_types: ['P', 'P'] }],
+            }],
+            viewer_state: { current_object_name: 'S' },
+        };
+        await sessSb.loadViewerState(s2, { append: false });
+        while (sessTimers.length) sessTimers.shift()();
+        assert.deepStrictEqual(sessErrors, [], `OPEN_WORK #10: unexpected session errors: ${sessErrors.join('; ')}`);
+        assert.strictEqual(sessionCalls.clearAll, 1);
+        assert.strictEqual(fakeRenderer.viewerState.zoom, 1.0, 'OPEN_WORK #10: session reload resets stale zoom');
+        assert.strictEqual(fakeRenderer.viewerState.center, null, 'OPEN_WORK #10: session reload clears stale center');
+        assert.strictEqual(fakeRenderer.viewerState.extent, null, 'OPEN_WORK #10: session reload clears stale extent');
+        assert.strictEqual(fakeRenderer.viewerState._baseHalf, null, 'OPEN_WORK #10: session reload clears stale _baseHalf');
+        assert.strictEqual(fakeRenderer.clipNear, null, 'OPEN_WORK #10: session reload clears stale clipNear');
+
+        // Append session renaming collided object updates array-form cross_contacts
+        const sAppend = {
+            objects: [{
+                name: 'S',
+                frames: [{ coords: [[10, 0, 0]], chains: ['A'], position_types: ['P'] }],
+            }],
+            viewer_state: {
+                current_object_name: 'S',
+                cross_contacts: [[{ object: 'S', positions: [0] }, { object: 'S', positions: [0] }, 1.0]],
+            },
+        };
+        await sessSb.loadViewerState(sAppend, { append: true });
+        while (sessTimers.length) sessTimers.shift()();
+        assert.deepStrictEqual(sessErrors, [], `VIEW-9/OPEN_WORK #10: unexpected append errors: ${sessErrors.join('; ')}`);
+        assert.strictEqual(fakeRenderer.crossContacts[0][0].object, 'S_2',
+            'VIEW-9/OPEN_WORK #10: array-form cross_contacts endpoint renamed cleanly on append');
+        console.log('viewer_state: ALL PASSED');
+    }).catch((err) => {
+        console.error(err);
+        process.exit(1);
+    });
+}

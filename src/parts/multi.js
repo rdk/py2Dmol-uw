@@ -438,6 +438,7 @@
          * down or subtly changed by code it never runs.
          */
         _applyShownObjects(skipRender = false, opts = {}) {
+            if (this._drawnOpacityCache) this._drawnOpacityCache.valid = false;
             const names = this.drawnObjects();
             const ms = this.multiState;
             // AN EMPTY CANVAS HAS NO CAMERA WORTH HOLDING. Everything below
@@ -578,6 +579,10 @@
             const merged = this._mergeObjects(names);
             if (!merged) return;
 
+            // Capture (object, local) selection BEFORE mutating ms.sourceNames /
+            // ms.sourceOffsets so ownerOf(i) maps old indices cleanly.
+            const carried = sameSources ? null : this._selectionAsOwners();
+
             ms.enabled = true;
             ms.sourceIdMap = merged.sourceIdMap;
             ms.sourceNames = merged.sourceNames;
@@ -623,13 +628,12 @@
             this._invalidateShadowCache();
             this.lastShadowRotationMatrix = null;
             // THE SELECTION FOLLOWS ITS RESIDUES. It is a set of indices into
-            // the array being replaced, so it is carried across as (object,
-            // local index) pairs and put back where those residues have landed
-            // - anything belonging to an object that is no longer drawn is
-            // dropped, and nothing else is. Clearing outright meant that
-            // switching one object off threw away a selection made on the one
-            // still on screen.
-            const carried = sameSources ? null : this._selectionAsOwners();
+            // the array being replaced, so it was captured above as (object,
+            // local index) pairs before mutating ms offsets and is put back here
+            // where those residues have landed - anything belonging to an object
+            // that is no longer drawn is dropped, and nothing else is. Clearing
+            // outright meant that switching one object off threw away a selection
+            // made on the one still on screen.
             this._loadDataIntoRenderer(merged, true);
             this._noteArrayLoaded();
             if (carried) this._restoreSelectionFromOwners(carried);
@@ -842,8 +846,8 @@
 
         /** ...and give one object a style of its own. */
         setStyleForObject(name, style) {
-            const o = this.objectsData && this.objectsData[name];
-            if (!o || (style !== 'cartoon' && style !== 'tube')) return false;
+            if (!this.hasObject(name) || (style !== 'cartoon' && style !== 'tube')) return false;
+            const o = this.objectsData[name];
             if (o.style === style && (!o.viewerState || o.viewerState.style === style)) return false;
             o.style = style;
             // the saved view carries it too, because that is what a switch back
@@ -1032,6 +1036,7 @@
          */
         _mergeWanted() {
             const drawn = this.drawnObjects();
+            if (drawn.length === 0) return false;
             return drawn.length !== 1 || drawn[0] !== this.currentObjectName;
         },
 

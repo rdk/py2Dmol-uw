@@ -13,7 +13,7 @@
 // ============================================================================
 // Global registry for all viewer instances
 if (!window.py2dmol_viewers) {
-    window.py2dmol_viewers = {};
+    window.py2dmol_viewers = Object.create(null);
 }
 
 // Single deck-wide dirty-viewer rAF scheduler (zero idle rAFs when settled).
@@ -1188,7 +1188,7 @@ function resolveColorHierarchy(context, colorSpec) {
             }
 
             // Check chain-level at object scope
-            if (adv.chain && chainId && adv.chain[chainId]) {
+            if (adv.chain && chainId && Object.prototype.hasOwnProperty.call(adv.chain, chainId)) {
                 applySpec(adv.chain[chainId]);
             }
 
@@ -1218,7 +1218,7 @@ function resolveColorHierarchy(context, colorSpec) {
                 }
 
                 // === Level 3: Chain-level color ===
-                if (adv.chain && chainId && adv.chain[chainId]) {
+                if (adv.chain && chainId && Object.prototype.hasOwnProperty.call(adv.chain, chainId)) {
                     applySpec(adv.chain[chainId]);
                 }
 
@@ -1964,7 +1964,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             this.screenFrameId = 0;           // Counter for screen projection validity
 
             // Animation & State
-            this.objectsData = {};
+            this.objectsData = Object.create(null);
             this.currentObjectName = null;
             this.previousObjectName = null; // Track previous object to detect changes
             this.currentFrame = -1;
@@ -2313,6 +2313,11 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             this.clipPlanes = null;
             this._surfMergedFrame = null;
             this._surfMergedCoords = null;
+            this.objectsData = Object.create(null);
+            this.currentObjectName = null;
+            this.shownObjects = null;
+            this.coords = [];
+            this.rotatedCoords = [];
             if (this._cameraListeners) {
                 for (const entry of this._cameraListeners) {
                     if (entry && entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
@@ -2913,7 +2918,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                     if (enableInertia && timeDelta > 0) {
                         // Weighted average to smooth out jerky movements
                         const smoothing = 0.5;
-                        const dt = Math.max(4, timeDelta);
+                        const dt = Math.max(0.5, timeDelta);
                         const vx = Math.max(-60, Math.min(60, (dx / dt) * 20));
                         const vy = Math.max(-60, Math.min(60, (dy / dt) * 20));
                         this.spinVelocityX = (this.spinVelocityX * (1 - smoothing)) + (vx * smoothing);
@@ -3134,7 +3139,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
 
                     if (enableInertia && timeDelta > 0) {
                         const smoothing = 0.5;
-                        const dt = Math.max(4, timeDelta);
+                        const dt = Math.max(0.5, timeDelta);
                         const vx = Math.max(-60, Math.min(60, (dx / dt) * 20));
                         const vy = Math.max(-60, Math.min(60, (dy / dt) * 20));
                         this.spinVelocityX = (this.spinVelocityX * (1 - smoothing)) + (vx * smoothing);
@@ -4200,25 +4205,10 @@ function initializePy2DmolViewer(containerElement, viewerId) {
         }
 
         // Switch to a different object (handles save/restore of selection state)
-        _switchToObject(newObjectName) {
-            // ONE DRAW PER SWITCH, AND NOT UNTIL THE NEW OBJECT IS IN.
-            //
-            // A switch is followed by half a dozen things that each ask for a
-            // render - the visibility mask, the scatter, the sequence view,
-            // and src/app/main.js re-running the Ortho slider - and every one of them
-            // fires while this.coords still holds the PREVIOUS object: the
-            // frames are loaded by the caller, after this returns. Cheap while
-            // both objects were drawn the same way; ruinous once the style
-            // travels with the object, because switching to a small cartoon
-            // meant building a full cartoon of the ribosome still in memory
-            // and throwing it away. Measured on 4UG0 -> 6MRR: one
-            // render('orthoSlider') of 1,146 ms with 17,550 positions loaded,
-            // for a picture of 68.
-            //
-            // Held until the next frame, by which time the caller has loaded
-            // the frames, and then drawn ONCE.
-            this._switchQuiet = true;
-            if (typeof requestAnimationFrame === 'function') {
+        _switchToObject(newObjectName, opts) {
+            const skipRender = !!(opts && opts.skipRender);
+            this._switchQuiet = !skipRender;
+            if (!skipRender && typeof requestAnimationFrame === 'function') {
                 // 🔴 ONE SETTLE, HOWEVER MANY SWITCHES ARRIVE IN ONE TASK.
                 //
                 // "One draw per switch" is not the same rule as one draw per
@@ -4637,12 +4627,16 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             // that object is drawn. Under a merge nothing else here reloads a
             // frame, so this is the only thing that would ask.
             this._syncPaeToDrawn();
+            if (skipRender && this._focusRecallAfterSwitch) {
+                this._focusRecallAfterSwitch(newObjectName, mergedMask);
+            }
 
             // Note: _composeAndApplyMask will be called by setFrame after the frame data is loaded
         }
 
         // Add a new object
         addObject(name) {
+            if (this._disposed) return;
             // A NEW OBJECT JOINS WHAT IS ON SCREEN. The shown set is a list of
             // names, and one that does not mention the object just loaded
             // leaves it invisible - so a fetch, a Copy or a drag-and-drop while
@@ -4661,7 +4655,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             // in. A re-fetch under the same name counts: the structure behind
             // it can be anywhere.
             if (this._framedObjects) this._framedObjects.delete(name);
-            const objectExists = this.objectsData[name] !== undefined;
+            const objectExists = this.hasObject(name);
             const existingScatterConfig = objectExists
                 ? (this.objectsData[name].scatterConfig || null)
                 : null;
@@ -4757,6 +4751,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
 
         // Add a frame (data is raw parsed JSON)
         addFrame(data, objectName) {
+            if (this._disposed) return;
             let targetObjectName = objectName;
             if (!targetObjectName) {
                 console.warn("addFrame called without objectName, using current view.");
@@ -4770,7 +4765,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 targetObjectName = "0";
             }
 
-            if (!this.objectsData[targetObjectName]) {
+            if (!this.hasObject(targetObjectName)) {
                 console.error(`addFrame: Object '${targetObjectName}' does not exist. Creating it.`);
                 this.addObject(targetObjectName);
             }
@@ -5078,13 +5073,68 @@ function initializePy2DmolViewer(containerElement, viewerId) {
          * @param {string} [objectName] defaults to the current object
          * @returns {this}
          */
+        _resetPositionKeyedState(object, name, nextLen) {
+            if (!object) return;
+            for (const field of OBJECT_STATE) {
+                if (!field.remap || field.remap.name === 'remapWhole') continue;
+                if (field.key === 'color') {
+                    if (object.color && object.color.type === 'advanced' && object.color.value && object.color.value.position) {
+                        const nextVal = Object.assign({}, object.color.value);
+                        delete nextVal.position;
+                        object.color = Object.keys(nextVal).length ? { type: 'advanced', value: nextVal } : null;
+                    }
+                } else if (field.key === 'contacts') {
+                    if (Array.isArray(object.contacts)) {
+                        const kept = object.contacts.filter((c) => Array.isArray(c) && typeof c[0] === 'string');
+                        object.contacts = kept.length ? kept : null;
+                    } else {
+                        object.contacts = null;
+                    }
+                } else {
+                    object[field.key] = null;
+                }
+            }
+            object.visibilityState = {
+                positions: new Set(),
+                chains: new Set(),
+                heatmapBoxes: [],
+                visibilityMode: 'default',
+            };
+            const merged = (this.multiState && this.multiState.enabled)
+                || (typeof this._mergeWanted === 'function' && this._mergeWanted());
+            if (name === this.currentObjectName && !merged && this.visibilityModel) {
+                const posSet = new Set();
+                const cnt = Math.max(0, nextLen | 0);
+                for (let i = 0; i < cnt; i++) posSet.add(i);
+                this.visibilityModel.positions = posSet;
+                this.visibilityModel.chains = new Set();
+                this.visibilityModel.heatmapBoxes = [];
+                this.visibilityModel.visibilityMode = 'default';
+                if (typeof this.clearResidueSelection === 'function') this.clearResidueSelection();
+            }
+            this._opacityVersion = (this._opacityVersion || 0) + 1;
+            if (this._drawnOpacityCache) this._drawnOpacityCache.valid = false;
+            this.colorsNeedUpdate = true;
+            this.plddtColorsNeedUpdate = true;
+            this._segmentColourKeyValue = null;
+        }
+
         replaceFrame(frame, objectName) {
+            if (this._disposed) return this;
             const name = objectName || this.currentObjectName
                 || Object.keys(this.objectsData)[0];
-            const object = name && this.objectsData[name];
-            if (!object) {
+            if (!this.hasObject(name)) {
                 throw new Error(`replaceFrame: no object ${JSON.stringify(name)}`);
             }
+            const nextLen = (frame && typeof frame === 'object')
+                ? (frame.coordsFlat && frame.coordsFlat.length >= 3
+                    ? ((frame.coordsFlat.length / 3) | 0)
+                    : (Array.isArray(frame.coords) ? frame.coords.length : 0))
+                : 0;
+            if (!(nextLen > 0)) {
+                throw new Error('replaceFrame: frame must be an object with non-empty coords');
+            }
+            const object = this.objectsData[name];
             // 🔴 AN ANIMATION STEP DOES NOT RE-MEASURE THE OBJECT. addFrame
             // recomputes centre, extent and spread from the frames it holds, and
             // after the pop that is the replacement alone - so every step of a
@@ -5111,13 +5161,16 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             // different structure and is measured from scratch, as it always was.
             let held = null;
             const last = object.frames && object.frames[object.frames.length - 1];
-            if (frame && frame.coords && last && last.coords
-                && last.coords.length === frame.coords.length
-                && object.maxExtent > 0 && object.center) {
+            const prevLen = last ? (last.coordsFlat && last.coordsFlat.length >= 3
+                ? ((last.coordsFlat.length / 3) | 0)
+                : (last.coords ? last.coords.length : 0)) : 0;
+            if (last && prevLen === nextLen && object.maxExtent > 0 && object.center) {
                 held = { object, center: object.center.slice(), maxExtent: object.maxExtent };
             }
-            if (object.frames && object.frames.length > 0) {
-                object.frames.pop();
+            const prevPlddtFrame = object._lastPlddtFrame;
+            const prevPaeFrame = object._lastPaeFrame;
+            const popped = (object.frames && object.frames.length > 0) ? object.frames.pop() : null;
+            if (popped !== null) {
                 // ...and the trackers, which name a frame index that has just
                 // stopped existing. addFrame will set them again for the
                 // replacement; what must not happen is their pointing past the
@@ -5131,7 +5184,15 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             }
             this._heldStats = held;
             try {
+                if (prevLen > 0 && nextLen !== prevLen) {
+                    this._resetPositionKeyedState(object, name, nextLen);
+                }
                 this.addFrame(frame, name);
+            } catch (err) {
+                if (popped !== null) object.frames.push(popped);
+                object._lastPlddtFrame = prevPlddtFrame;
+                object._lastPaeFrame = prevPaeFrame;
+                throw err;
             } finally {
                 this._heldStats = null;
             }
@@ -5155,15 +5216,19 @@ function initializePy2DmolViewer(containerElement, viewerId) {
          * @returns {this}
          */
         updateFrameInPlace(frame, opts = {}) {
+            if (this._disposed) return this;
             const name = (opts && opts.objectName) || this.currentObjectName
                 || Object.keys(this.objectsData)[0];
-            const object = name && this.objectsData[name];
-            if (!object) {
+            if (!this.hasObject(name)) {
                 throw new Error(`updateFrameInPlace: no object ${JSON.stringify(name)}`);
             }
+            const object = this.objectsData[name];
             const fi = (opts && opts.frameIndex !== undefined)
-                ? parseInt(opts.frameIndex, 10)
+                ? Number(opts.frameIndex)
                 : (this.currentFrame >= 0 ? this.currentFrame : 0);
+            if (!Number.isInteger(fi)) {
+                throw new Error(`updateFrameInPlace: invalid frame index ${String(opts && opts.frameIndex)}`);
+            }
             if (!frame || typeof frame !== 'object') {
                 throw new Error('updateFrameInPlace: invalid frame');
             }
@@ -5182,6 +5247,9 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             const srcFlat = frame.coordsFlat && frame.coordsFlat.length > 0 ? frame.coordsFlat : null;
             const srcArr = !srcFlat && frame.coords && frame.coords.length > 0 ? frame.coords : null;
             const newLen = srcFlat ? ((srcFlat.length / 3) | 0) : (srcArr ? srcArr.length : 0);
+            if (!(newLen > 0)) {
+                throw new Error('updateFrameInPlace: frame has no coordinates');
+            }
 
             const canFastTopologyPath = keepTopology
                 && newLen > 0
@@ -5200,13 +5268,23 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 && frame.position_types === undefined
                 && frame.position_names === undefined
                 && frame.residue_numbers === undefined
-                && frame.position_elements === undefined;
+                && frame.position_elements === undefined
+                && frame.color === undefined
+                && frame.contacts === undefined
+                && frame.disulfideResidues === undefined
+                && frame.pae === undefined
+                && frame.heavyAtoms === undefined
+                && frame.sidechains === undefined
+                && !object.alignTransform;
 
             if (canFastTopologyPath) {
                 const target = object.frames[fi];
                 if (this._frameSums && target.coords) {
                     this._frameSums.delete(target.coords);
                 }
+                const oc = object.center;
+                const prevExt = object.maxExtent || 0;
+                let maxSq = prevExt * prevExt;
                 if (srcFlat) {
                     if (!target.coordsFlat || target.coordsFlat.length !== srcFlat.length) {
                         target.coordsFlat = new Float32Array(srcFlat.length);
@@ -5215,24 +5293,29 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                     if (target.coords && target.coords.length === newLen) {
                         for (let i = 0; i < newLen; i++) {
                             const o3 = i * 3;
+                            const x = srcFlat[o3], y = srcFlat[o3 + 1], z = srcFlat[o3 + 2];
                             const dst = target.coords[i];
-                            if (dst) {
-                                dst[0] = srcFlat[o3];
-                                dst[1] = srcFlat[o3 + 1];
-                                dst[2] = srcFlat[o3 + 2];
-                            }
+                            if (dst) { dst[0] = x; dst[1] = y; dst[2] = z; }
                             const v = this.coords[i];
-                            v.x = srcFlat[o3];
-                            v.y = srcFlat[o3 + 1];
-                            v.z = srcFlat[o3 + 2];
+                            v.x = x; v.y = y; v.z = z;
+                            if (oc) {
+                                const dx = x - oc[0], dy = y - oc[1], dz = z - oc[2];
+                                const dSq = dx * dx + dy * dy + dz * dz;
+                                if (dSq > maxSq) maxSq = dSq;
+                            }
                         }
                     } else {
+                        target.coords = null;
                         for (let i = 0; i < newLen; i++) {
                             const o3 = i * 3;
+                            const x = srcFlat[o3], y = srcFlat[o3 + 1], z = srcFlat[o3 + 2];
                             const v = this.coords[i];
-                            v.x = srcFlat[o3];
-                            v.y = srcFlat[o3 + 1];
-                            v.z = srcFlat[o3 + 2];
+                            v.x = x; v.y = y; v.z = z;
+                            if (oc) {
+                                const dx = x - oc[0], dy = y - oc[1], dz = z - oc[2];
+                                const dSq = dx * dx + dy * dy + dz * dz;
+                                if (dSq > maxSq) maxSq = dSq;
+                            }
                         }
                     }
                 } else if (srcArr) {
@@ -5254,7 +5337,16 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                         v.x = x;
                         v.y = y;
                         v.z = z;
+                        if (oc) {
+                            const dx = x - oc[0], dy = y - oc[1], dz = z - oc[2];
+                            const dSq = dx * dx + dy * dy + dz * dz;
+                            if (dSq > maxSq) maxSq = dSq;
+                        }
                     }
+                }
+                if (oc && prevExt > 0) {
+                    const needExt = Math.sqrt(maxSq);
+                    if (needExt > prevExt) object.maxExtent = needExt * 1.25;
                 }
 
                 if (frame.plddts && frame.plddts.length === newLen) {
@@ -5267,11 +5359,14 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                         for (let i = 0; i < newLen; i++) this.plddts[i] = frame.plddts[i];
                     }
                     this.plddtColorsNeedUpdate = true;
+                    this._segmentColourKeyValue = null;
+                    this._colorVersion = (this._colorVersion || 0) + 1;
                     object._lastPlddtFrame = fi;
                 }
 
                 if (hasSseOpt) {
                     object.sse = opts.sse ? { ...opts.sse } : null;
+                    this._invalidateSegmentCache();
                 }
                 object._stationEligible = true;
                 this._coordsVersion = (this._coordsVersion || 0) + 1;
@@ -5288,6 +5383,10 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 return this;
             }
 
+            const prevFrame = object.frames[fi];
+            const prevLen = prevFrame ? (prevFrame.coordsFlat && prevFrame.coordsFlat.length >= 3
+                ? ((prevFrame.coordsFlat.length / 3) | 0)
+                : (prevFrame.coords ? prevFrame.coords.length : 0)) : 0;
             const data = Object.assign({}, frame);
             if (data.coordsFlat && data.coordsFlat.length > 0 && !data.coords) {
                 const cf = data.coordsFlat;
@@ -5299,8 +5398,12 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 }
                 data.coords = expanded;
             }
-            if (this._frameSums && data.coords) {
-                this._frameSums.delete(data.coords);
+            if (this._frameSums) {
+                if (prevFrame && prevFrame.coords) this._frameSums.delete(prevFrame.coords);
+                if (data.coords) this._frameSums.delete(data.coords);
+            }
+            if (prevLen > 0 && newLen !== prevLen) {
+                this._resetPositionKeyedState(object, name, newLen);
             }
             this._coordsVersion = (this._coordsVersion || 0) + 1;
             data._coordsVersion = (data._coordsVersion || 0) + 1;
@@ -5836,12 +5939,15 @@ function initializePy2DmolViewer(containerElement, viewerId) {
          */
         setObjectOpacity(opacityMap, target) {
             const obj = (typeof target === 'string')
-                ? (this.objectsData && this.objectsData[target])
-                : (target || (this.objectsData && this.objectsData[this.currentObjectName]));
+                ? (this.hasObject(target) ? this.objectsData[target] : null)
+                : (target || (this.hasObject(this.currentObjectName) ? this.objectsData[this.currentObjectName] : null));
             if (!obj) return false;
             let next = null;
             if (opacityMap && typeof opacityMap === 'object') {
-                for (const _k in opacityMap) { next = opacityMap; break; }
+                for (const k of Object.keys(opacityMap)) {
+                    if (!next) next = Object.create(null);
+                    next[k] = opacityMap[k];
+                }
             }
             if (obj.opacity === null && next === null) return false;
             obj.opacity = next;
@@ -5866,10 +5972,11 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             const ver = this._opacityVersion || 0;
             const c = this._drawnOpacityCache || (this._drawnOpacityCache = {
                 valid: false, ver: -1, multi: false, obj: null, mapRef: null,
-                shownRef: null, shownSize: -1, out: new Map(), hasEntries: false,
+                shownRef: null, shownSize: -1, offsetsRef: null, posCount: -1,
+                names: [], mapRefs: [], out: new Map(), hasEntries: false,
             });
             if (!multi) {
-                const o = this.objectsData && this.objectsData[this.currentObjectName];
+                const o = this.hasObject(this.currentObjectName) ? this.objectsData[this.currentObjectName] : null;
                 if (!o || !o.opacity) return null;
                 if (c.valid && !c.multi && c.ver === ver && c.obj === o && c.mapRef === o.opacity) {
                     return c.hasEntries ? c.out : null;
@@ -5877,22 +5984,43 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 c.out.clear();
                 for (const k in o.opacity) c.out.set(Number(k), o.opacity[k]);
                 c.valid = true; c.multi = false; c.ver = ver; c.obj = o; c.mapRef = o.opacity;
-                c.shownRef = null; c.shownSize = -1;
+                c.shownRef = null; c.shownSize = -1; c.offsetsRef = null; c.posCount = -1;
                 c.hasEntries = c.out.size > 0;
                 return c.hasEntries ? c.out : null;
             }
             const names = this.drawnObjects ? this.drawnObjects() : [];
             const curShown = this.shownObjects || null;
             const curSize = curShown ? curShown.size : -1;
-            if (c.valid && c.multi && c.ver === ver && c.obj === this.currentObjectName
-                && c.shownRef === curShown && c.shownSize === curSize) {
+            const ms = this.multiState;
+            const offsetsRef = ms ? ms.sourceOffsets : null;
+            const posCount = this.coords ? this.coords.length : 0;
+            let hit = !!(c.valid && c.multi && c.ver === ver && c.obj === this.currentObjectName
+                && c.shownRef === curShown && c.shownSize === curSize
+                && c.offsetsRef === offsetsRef && c.posCount === posCount
+                && c.names && c.names.length === names.length);
+            if (hit) {
+                for (let i = 0; i < names.length; i++) {
+                    const nm = names[i];
+                    const o = this.objectsData && this.objectsData[nm];
+                    const map = (o && o.opacity) || null;
+                    if (c.names[i] !== nm || c.mapRefs[i] !== map) {
+                        hit = false;
+                        break;
+                    }
+                }
+            }
+            if (hit) {
                 return c.hasEntries ? c.out : null;
             }
             c.out.clear();
+            c.names.length = names.length;
+            c.mapRefs.length = names.length;
             for (let i = 0; i < names.length; i++) {
                 const name = names[i];
                 const o = this.objectsData && this.objectsData[name];
-                const map = o && o.opacity;
+                const map = (o && o.opacity) || null;
+                c.names[i] = name;
+                c.mapRefs[i] = map;
                 if (!map) continue;
                 let any = false;
                 for (const _k in map) { any = true; break; }
@@ -5903,6 +6031,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             }
             c.valid = true; c.multi = true; c.ver = ver; c.obj = this.currentObjectName;
             c.mapRef = null; c.shownRef = curShown; c.shownSize = curSize;
+            c.offsetsRef = offsetsRef; c.posCount = posCount;
             c.hasEntries = c.out.size > 0;
             return c.hasEntries ? c.out : null;
         }
@@ -5994,6 +6123,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
          */
         _renumberObjectState(src, dst, map, selected) {
             const ctx = { map, selected, renderer: this };
+            const prevOp = dst.opacity;
             for (const field of OBJECT_STATE) {
                 if (!field.remap) continue;
                 const out = field.remap(src[field.key], ctx);
@@ -6001,6 +6131,10 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 // destination alone rather than writing an absence, which for
                 // half of these fields means the opposite of nothing
                 if (out !== undefined) dst[field.key] = out;
+            }
+            if (dst.opacity !== prevOp) {
+                this._opacityVersion = (this._opacityVersion || 0) + 1;
+                if (this._drawnOpacityCache) this._drawnOpacityCache.valid = false;
             }
         }
 
@@ -8501,6 +8635,200 @@ function initializePy2DmolViewer(containerElement, viewerId) {
         }
 
         // Clear all objects
+        /** Return true if a named object is currently loaded on the viewer. */
+        hasObject(name) {
+            return !!(typeof name === 'string' && name.length > 0
+                && this.objectsData && Object.prototype.hasOwnProperty.call(this.objectsData, name));
+        }
+
+        /** Return loaded object names in insertion order. */
+        getObjectNames() {
+            return this.objectsData ? Object.keys(this.objectsData) : [];
+        }
+
+        /** Return the active object name, or null when no object is active. */
+        getActiveObjectName() {
+            return this.currentObjectName || null;
+        }
+
+        /** Switch the active object cleanly and load its active frame. */
+        setActiveObject(name, opts) {
+            if (this._disposed || !this.hasObject(name)) return false;
+            if (this.currentObjectName === name) {
+                if (this.objectSelect && this.objectSelect.value !== name) {
+                    this.objectSelect.value = name;
+                }
+                if (opts && typeof opts.frame === 'number') {
+                    const frames = (this.objectsData[name] && this.objectsData[name].frames) || [];
+                    const at = Math.max(0, Math.min(frames.length - 1, opts.frame));
+                    this.setFrame(frames.length ? at : -1, !!(opts && opts.skipRender));
+                    if (typeof this.updateUIControls === 'function') this.updateUIControls();
+                }
+                return true;
+            }
+            const skipRender = !!(opts && opts.skipRender);
+            this.stopAnimation();
+            if (typeof this._switchToObject === 'function') {
+                this._switchToObject(name, { skipRender });
+            } else {
+                this.currentObjectName = name;
+            }
+            if (this.objectSelect) {
+                this.objectSelect.value = name;
+            }
+            const frames = (this.objectsData[name] && this.objectsData[name].frames) || [];
+            const at = (opts && typeof opts.frame === 'number')
+                ? Math.max(0, Math.min(frames.length - 1, opts.frame))
+                : (frames.length ? Math.min(Math.max(0, this.currentFrame), frames.length - 1) : -1);
+            this.setFrame(frames.length ? at : -1, skipRender);
+            if (typeof this.updateUIControls === 'function') this.updateUIControls();
+            return true;
+        }
+
+        /** Return the number of loaded frames for an object (defaults to the active object). */
+        getObjectFrameCount(name) {
+            const target = (name === undefined || name === null) ? this.currentObjectName : name;
+            const obj = this.hasObject(target) ? this.objectsData[target] : null;
+            return (obj && Array.isArray(obj.frames)) ? obj.frames.length : 0;
+        }
+
+        /**
+         * Return a direct reference to an object's stored frame without cloning.
+         * Defaults to the active object and frame 0; returns null when absent.
+         */
+        getObjectFrame(name, index = 0) {
+            const target = (name === undefined || name === null) ? this.currentObjectName : name;
+            const obj = this.hasObject(target) ? this.objectsData[target] : null;
+            if (!obj || !Array.isArray(obj.frames)) return null;
+            const idx = (index === undefined || index === null) ? 0 : (index | 0);
+            return (idx >= 0 && idx < obj.frames.length) ? obj.frames[idx] : null;
+        }
+
+        /** Return an object's positive bounding half-span (`maxExtent` in Angstroms), or null. */
+        getObjectExtent(name) {
+            const target = (name === undefined || name === null) ? this.currentObjectName : name;
+            const obj = this.hasObject(target) ? this.objectsData[target] : null;
+            const r = obj ? obj.maxExtent : undefined;
+            return (typeof r === 'number' && Number.isFinite(r) && r > 0) ? r : null;
+        }
+
+        /** Return a direct reference to an object's 3-element center array, or null. */
+        getObjectCenter(name) {
+            const target = (name === undefined || name === null) ? this.currentObjectName : name;
+            const obj = this.hasObject(target) ? this.objectsData[target] : null;
+            return (obj && Array.isArray(obj.center) && obj.center.length === 3) ? obj.center : null;
+        }
+
+        _readObjectCentroid(object) {
+            if (object && object.totalPositions > 0) {
+                const s = object.globalCenterSum;
+                const inv = 1 / object.totalPositions;
+                const gx = s.x * inv, gy = s.y * inv, gz = s.z * inv;
+                const xf = (!this.multiState || !this.multiState.enabled) ? object.alignTransform : null;
+                const xt = xf && xf.t ? xf.t : null;
+                const xu = xf && xf.u ? xf.u : null;
+                return (xt && xu)
+                    ? {
+                        x: xt[0] + xu[0] * gx + xu[1] * gy + xu[2] * gz,
+                        y: xt[1] + xu[3] * gx + xu[4] * gy + xu[5] * gz,
+                        z: xt[2] + xu[6] * gx + xu[7] * gy + xu[8] * gz,
+                    }
+                    : { x: gx, y: gy, z: gz };
+            }
+            return { x: 0, y: 0, z: 0 };
+        }
+
+        /** Return a copy of the resolved 3D view/object center `{x, y, z}` without mutating viewer state. */
+        getViewCenter(name) {
+            if (name !== undefined && name !== null) {
+                if (!this.hasObject(name)) return null;
+                return this._readObjectCentroid(this.objectsData[name]);
+            }
+            const c = this.viewerState && this.viewerState.center;
+            if (c) return { x: c.x, y: c.y, z: c.z };
+            const active = this.hasObject(this.currentObjectName) ? this.objectsData[this.currentObjectName] : null;
+            return this._readObjectCentroid(active);
+        }
+
+        /** Clear an object's intrinsic `rotation_matrix` (without touching frames). */
+        clearObjectRotation(name) {
+            const target = (name === undefined || name === null) ? this.currentObjectName : name;
+            const obj = this.hasObject(target) ? this.objectsData[target] : null;
+            if (!obj) return false;
+            if (!Object.prototype.hasOwnProperty.call(obj, 'rotation_matrix')) return false;
+            delete obj.rotation_matrix;
+            if (typeof this._invalidateShadowCache === 'function') this._invalidateShadowCache();
+            this.lastShadowRotationMatrix = null;
+            return true;
+        }
+
+        /** Clear explicit per-residue/per-chain/per-frame color overrides on one or all objects without rendering. */
+        clearObjectColors(name) {
+            if (!this.objectsData) return false;
+            let changed = false;
+            const clearOne = (obj) => {
+                if (!obj || typeof obj !== 'object') return;
+                if (obj.color !== undefined) {
+                    delete obj.color;
+                    changed = true;
+                }
+                if (Array.isArray(obj.frames)) {
+                    for (let i = 0; i < obj.frames.length; i++) {
+                        const fr = obj.frames[i];
+                        if (fr && fr.color !== undefined) {
+                            delete fr.color;
+                            changed = true;
+                        }
+                    }
+                }
+            };
+            if (name !== undefined && name !== null) {
+                if (this.hasObject(name)) clearOne(this.objectsData[name]);
+            } else {
+                for (const key of Object.keys(this.objectsData)) {
+                    clearOne(this.objectsData[key]);
+                }
+            }
+            this.colorsNeedUpdate = true;
+            this.plddtColorsNeedUpdate = true;
+            if (changed) {
+                this._colorVersion = (this._colorVersion || 0) + 1;
+                this._segmentColourKeyValue = null;
+            }
+            return changed;
+        }
+
+        /** Clear per-object and/or viewer-wide contact lines cleanly. */
+        clearContacts(name, opts) {
+            const hasName = typeof name === 'string' && name.length > 0;
+            if (hasName) {
+                const obj = this.hasObject(name) ? this.objectsData[name] : null;
+                if (!obj) return false;
+                obj.contacts = null;
+            } else {
+                if (!opts || !opts.keepCross) {
+                    this.crossContacts = [];
+                }
+                if ((!opts || !opts.keepObjects) && this.objectsData) {
+                    for (const key of Object.keys(this.objectsData)) {
+                        const obj = this.objectsData[key];
+                        if (obj && typeof obj === 'object') {
+                            obj.contacts = null;
+                        }
+                    }
+                }
+            }
+            if (typeof this._invalidateSegmentCache === 'function') this._invalidateSegmentCache();
+            if (typeof this.reloadDrawn === 'function') this.reloadDrawn(true);
+            else if (this.hasObject(this.currentObjectName)) {
+                this.setFrame(this.currentFrame < 0 ? 0 : this.currentFrame, true);
+            }
+            if (!opts || !opts.skipRender) {
+                if (typeof this.render === 'function') this.render('clear-contacts');
+            }
+            return true;
+        }
+
         /**
          * ONE OBJECT GOES, AND THE REST OF THE PAGE DOES NOT.
          *
@@ -8523,162 +8851,8 @@ function initializePy2DmolViewer(containerElement, viewerId) {
          * With nothing left it hands over to `clearAllObjects`, which is the
          * same act for every object at once and already resets the rest.
          */
-        /** Return true if a named object is currently loaded on the viewer. */
-        hasObject(name) {
-            return !!(typeof name === 'string' && name.length > 0
-                && this.objectsData && Object.prototype.hasOwnProperty.call(this.objectsData, name));
-        }
-
-        /** Return loaded object names in insertion order. */
-        getObjectNames() {
-            return this.objectsData ? Object.keys(this.objectsData) : [];
-        }
-
-        /** Return the active object name, or null when no object is active. */
-        getActiveObjectName() {
-            return this.currentObjectName || null;
-        }
-
-        /** Switch the active object cleanly and load its active frame. */
-        setActiveObject(name, opts) {
-            if (!this.hasObject(name)) return false;
-            if (this.currentObjectName === name) {
-                if (this.objectSelect && this.objectSelect.value !== name) {
-                    this.objectSelect.value = name;
-                }
-                return true;
-            }
-            this.stopAnimation();
-            if (typeof this._switchToObject === 'function') {
-                this._switchToObject(name);
-            } else {
-                this.currentObjectName = name;
-            }
-            if (this.objectSelect) {
-                this.objectSelect.value = name;
-            }
-            const frames = (this.objectsData[name] && this.objectsData[name].frames) || [];
-            const at = (opts && typeof opts.frame === 'number')
-                ? Math.max(0, Math.min(frames.length - 1, opts.frame))
-                : (frames.length ? Math.min(Math.max(0, this.currentFrame), frames.length - 1) : -1);
-            this.setFrame(frames.length ? at : -1, !!(opts && opts.skipRender));
-            if (typeof this.updateUIControls === 'function') this.updateUIControls();
-            return true;
-        }
-
-        /** Return the number of loaded frames for an object (defaults to the active object). */
-        getObjectFrameCount(name) {
-            const target = (name === undefined || name === null) ? this.currentObjectName : name;
-            const obj = (target && this.objectsData) ? this.objectsData[target] : null;
-            return (obj && Array.isArray(obj.frames)) ? obj.frames.length : 0;
-        }
-
-        /**
-         * Return a direct reference to an object's stored frame without cloning.
-         * Defaults to the active object and frame 0; returns null when absent.
-         */
-        getObjectFrame(name, index = 0) {
-            const target = (name === undefined || name === null) ? this.currentObjectName : name;
-            const obj = (target && this.objectsData) ? this.objectsData[target] : null;
-            if (!obj || !Array.isArray(obj.frames)) return null;
-            const idx = (index === undefined || index === null) ? 0 : (index | 0);
-            return (idx >= 0 && idx < obj.frames.length) ? obj.frames[idx] : null;
-        }
-
-        /** Return an object's positive bounding half-span (`maxExtent` in Angstroms), or null. */
-        getObjectExtent(name) {
-            const target = (name === undefined || name === null) ? this.currentObjectName : name;
-            const obj = (target && this.objectsData) ? this.objectsData[target] : null;
-            const r = obj ? obj.maxExtent : undefined;
-            return (typeof r === 'number' && Number.isFinite(r) && r > 0) ? r : null;
-        }
-
-        /** Return a direct reference to an object's 3-element center array, or null. */
-        getObjectCenter(name) {
-            const target = (name === undefined || name === null) ? this.currentObjectName : name;
-            const obj = (target && this.objectsData) ? this.objectsData[target] : null;
-            return (obj && Array.isArray(obj.center) && obj.center.length === 3) ? obj.center : null;
-        }
-
-        /** Return the resolved 3D view rotation center `{x, y, z}` without cloning. */
-        getViewCenter(name) {
-            const target = (name === undefined || name === null) ? this.currentObjectName : name;
-            const obj = (target && this.objectsData) ? this.objectsData[target] : null;
-            if (typeof this._computeViewCentre === 'function') {
-                return this._computeViewCentre(obj || null);
-            }
-            return (this.viewerState && this.viewerState.center) || this._viewCenter || null;
-        }
-
-        /** Clear an object's intrinsic `rotation_matrix` (without touching frames). */
-        clearObjectRotation(name) {
-            const target = (name === undefined || name === null) ? this.currentObjectName : name;
-            const obj = (target && this.objectsData) ? this.objectsData[target] : null;
-            if (!obj) return false;
-            if (!Object.prototype.hasOwnProperty.call(obj, 'rotation_matrix')) return false;
-            delete obj.rotation_matrix;
-            if (typeof this._invalidateShadowCache === 'function') this._invalidateShadowCache();
-            this.lastShadowRotationMatrix = null;
-            return true;
-        }
-
-        /** Clear explicit per-residue/per-chain color overrides on one or all objects without rendering. */
-        clearObjectColors(name) {
-            if (!this.objectsData) return false;
-            let changed = false;
-            if (name !== undefined && name !== null) {
-                const obj = this.objectsData[name];
-                if (obj && typeof obj === 'object' && obj.color !== undefined) {
-                    delete obj.color;
-                    changed = true;
-                }
-            } else {
-                for (const key of Object.keys(this.objectsData)) {
-                    const obj = this.objectsData[key];
-                    if (obj && typeof obj === 'object' && obj.color !== undefined) {
-                        delete obj.color;
-                        changed = true;
-                    }
-                }
-            }
-            this.colorsNeedUpdate = true;
-            this.plddtColorsNeedUpdate = true;
-            return changed;
-        }
-
-        /** Clear per-object and/or viewer-wide contact lines cleanly. */
-        clearContacts(name, opts) {
-            const hasName = typeof name === 'string' && name.length > 0;
-            if (hasName) {
-                const obj = this.objectsData ? this.objectsData[name] : null;
-                if (!obj) return false;
-                obj.contacts = null;
-            } else {
-                if (!opts || !opts.keepCross) {
-                    this.crossContacts = [];
-                }
-                if ((!opts || !opts.keepObjects) && this.objectsData) {
-                    for (const key of Object.keys(this.objectsData)) {
-                        const obj = this.objectsData[key];
-                        if (obj && typeof obj === 'object') {
-                            obj.contacts = null;
-                        }
-                    }
-                }
-            }
-            if (!opts || !opts.skipRender) {
-                if (typeof this._invalidateSegmentCache === 'function') this._invalidateSegmentCache();
-                if (typeof this.reloadDrawn === 'function') this.reloadDrawn(true);
-                if (this.currentObjectName && this.objectsData && this.objectsData[this.currentObjectName]) {
-                    this.setFrame(this.currentFrame < 0 ? 0 : this.currentFrame, true);
-                }
-                if (typeof this.render === 'function') this.render('clear-contacts');
-            }
-            return true;
-        }
-
         removeObject(name, opts) {
-            if (!this.hasObject(name)) return false;
+            if (this._disposed || !this.hasObject(name)) return false;
             const others = Object.keys(this.objectsData).filter((n) => n !== name);
             if (others.length === 0) { this.clearAllObjects(); return true; }
 
@@ -8689,38 +8863,19 @@ function initializePy2DmolViewer(containerElement, viewerId) {
 
             delete this.objectsData[name];
             if (this._framedObjects) this._framedObjects.delete(name);
-            // ...the shown set, through the setter, which is what keeps
-            // `_framedObjects` in step. Down to nothing shown it goes back to
-            // the RESTING state (null) rather than to an empty Set, which is
-            // Multi with everything switched off - see clearAllObjects.
-            // AN ARRAY, WHICH IS WHAT THE SETTER TAKES. It answers with a
-            // Set and is fed a LIST (`names.filter`), so handing it the Set
-            // back threw `names.filter is not a function` - and the throw
-            // came from inside removeObject, so the object was already gone
-            // and the page was left half-updated. Caught by the probe.
             if (this.shownObjects instanceof Set && this.shownObjects.has(name)) {
                 const left = [...this.shownObjects].filter((n) => n !== name);
                 this.setShownObjects(left.length > 0 ? left : null, true);
             }
-            // ...the contacts that JOIN objects, which name theirs by address.
             if (Array.isArray(this.crossContacts) && this.crossContacts.length > 0) {
-                this.crossContacts = this.crossContacts.filter(
-                    (c) => (c?.a?.object ?? c?.from?.object) !== name
-                        && (c?.b?.object ?? c?.to?.object) !== name);
+                this.crossContacts = this.crossContacts.filter((c) => {
+                    const o0 = Array.isArray(c) ? c[0]?.object : (c?.a?.object ?? c?.from?.object);
+                    const o1 = Array.isArray(c) ? c[1]?.object : (c?.b?.object ?? c?.to?.object);
+                    return o0 !== name && o1 !== name;
+                });
             }
-            // ...and the focus mode's memory of where it was in this one.
             if (this._focusByObject) delete this._focusByObject[name];
-            // ...and the web app's queue of loaded files, which OUTLIVES the
-            // object it made: `applyPendingObjects` rebuilds any entry whose
-            // object is not in `objectsData`, so a removed object came back on
-            // the next load as a one-frame ghost. The clear above forgets the
-            // whole queue, which is why this is only the surviving case.
             this._forgetPending(name);
-            // ...opacity caches, surface slots/leases synced to this object,
-            // and segment/shadow/merge caches.
-            if (this._opacityMap && typeof this._opacityMap.delete === 'function') {
-                this._opacityMap.delete(name);
-            }
             this._opacityVersion = (this._opacityVersion || 0) + 1;
             if (this._drawnOpacityCache) this._drawnOpacityCache.valid = false;
             this._ghostMaskCache = null;
@@ -8795,8 +8950,8 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             // another rather than on nothing.
             if (wasActive) {
                 const next = others[others.length - 1];
-                if (typeof this._switchToObject === "function") this._switchToObject(next);
-                else { this.currentObjectName = next; this.setFrame(0, true); }
+                if (typeof this._switchToObject === "function") this._switchToObject(next, { skipRender: !!(opts && opts.skipRender) });
+                else { this.currentObjectName = next; this.setFrame(0, !!(opts && opts.skipRender)); }
                 if (this.objectSelect) this.objectSelect.value = next;
             } else if (typeof this.updateUIControls === "function") {
                 this.updateUIControls();
@@ -8867,7 +9022,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             this.stopAnimation();
 
             // Reset data
-            this.objectsData = {};
+            this.objectsData = Object.create(null);
             this.currentObjectName = null;
             // ...AND BACK TO THE RESTING STATE, WHICH IS null. It was an
             // empty SET, and the reasoning was sound as far as it went - a set
@@ -8911,9 +9066,13 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             this._chainTablesNames = null;
             this.cachedSegmentIndicesObjectName = null;
             this.previousObjectName = null;
-            if (this._opacityMap && typeof this._opacityMap.clear === 'function') {
-                this._opacityMap.clear();
-            }
+            this.visibilityModel = { positions: new Set(), chains: new Set(), heatmapBoxes: [], visibilityMode: 'default' };
+            this.visibilityMask = null;
+            if (typeof this.clearResidueSelection === 'function') this.clearResidueSelection();
+            this.clipNear = null;
+            this.clipFar = null;
+            this.clipAuto = null;
+            if (typeof this._syncClipButton === 'function') this._syncClipButton();
             this._opacityVersion = (this._opacityVersion || 0) + 1;
             if (this._drawnOpacityCache) this._drawnOpacityCache.valid = false;
             this._ghostMaskCache = null;
@@ -12710,6 +12869,12 @@ function initializePy2DmolViewer(containerElement, viewerId) {
         _resolveContactEnd(end) {
             if (typeof end === 'number') return end;
             if (!end || typeof end !== 'object') return -1;
+            if (end.object !== undefined && end.object !== null) {
+                if (!this.hasObject(end.object)) return -1;
+                if (typeof this.drawnObjects === 'function' && !this.drawnObjects().includes(end.object)) {
+                    return -1;
+                }
+            }
             // ...THE SAME SELECTOR AS EVERYTHING ELSE, which is what stops an
             // endpoint growing its own key names. It had `residue` where the
             // grammar says `residues`, and `position` where it says

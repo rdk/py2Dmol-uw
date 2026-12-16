@@ -137,6 +137,7 @@ node tests/surface_mesher.js
 node tests/worker_pool.js
 node tests/camera_state.js
 node tests/host_interface.js
+node tests/viewer_state.js
 node tests/gpu_state.js
 node tests/smoke.js
 node tests/bcif.js
