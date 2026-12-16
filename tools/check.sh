@@ -53,6 +53,10 @@ em_targets = [
     root / "tools/check.sh",
     root / "tools/staged.sh",
     root / "tests/camera_state.js",
+    root / "tests/gpu_state.js",
+    root / "tests/host_interface.js",
+    root / "tests/lib/mock_gl.js",
+    root / "tests/python_core.py",
     root / "tests/showcase_sync_browser.py",
 ]
 bad = []
@@ -123,8 +127,9 @@ fi
 echo "[5/8] BinaryCIF decoder: the committed file is the recorded one"
 python3 tools/sync_bcif_lite.py verify
 
-echo "[6/8] Packaging check"
+echo "[6/8] Packaging & Python core checks"
 python3 tests/packaging.py
+python3 tests/python_core.py
 
 echo "[7/8] Node unit & parity tests"
 node tests/bundles.js
@@ -132,6 +137,7 @@ node tests/surface_mesher.js
 node tests/worker_pool.js
 node tests/camera_state.js
 node tests/host_interface.js
+node tests/gpu_state.js
 node tests/smoke.js
 node tests/bcif.js
 if [ "$FAST" -eq 1 ]; then node tests/loaders.js --fast; else node tests/loaders.js; fi

@@ -13,9 +13,13 @@ const ROOT = path.dirname(__dirname);
 const REAL_ROOT = process.env.PY2DMOL_STAGE_OF || ROOT;
 
 function findTsc() {
+    const localBin = path.join(ROOT, 'node_modules', '.bin', 'tsc');
+    if (fs.existsSync(localBin)) return localBin;
+
     if (process.env.TSC_BIN && fs.existsSync(process.env.TSC_BIN)) {
         return process.env.TSC_BIN;
     }
+
     const whichCmd = process.platform === 'win32' ? 'where' : 'which';
     try {
         const hit = execFileSync(whichCmd, ['tsc'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
@@ -23,21 +27,55 @@ function findTsc() {
         if (hit && fs.existsSync(hit)) return hit;
     } catch (_) {}
 
-    const localBin = path.join(ROOT, 'node_modules', '.bin', 'tsc');
-    if (fs.existsSync(localBin)) return localBin;
-
-    let cur = path.resolve(REAL_ROOT);
-    for (let i = 0; i < 6; i++) {
-        const sib = path.join(cur, 'uniweave-web', 'frontend', 'node_modules', '.bin', 'tsc');
-        if (fs.existsSync(sib)) return sib;
-        const parent = path.dirname(cur);
-        if (parent === cur) break;
-        cur = parent;
-    }
     return null;
 }
 
-// 1. Verify package.json wires "types": "types/py2dmol.embed.d.ts" and file exists
+function stripTsComments(src) {
+    return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+}
+
+function extractInterfaceBody(text, ifaceName) {
+    const clean = stripTsComments(text);
+    const re = new RegExp(`export\\s+interface\\s+${ifaceName}\\b[^\\{]*\\{`, 'm');
+    const m = re.exec(clean);
+    assert(m, `missing export interface ${ifaceName} in types/py2dmol.embed.d.ts`);
+    let i = m.index + m[0].length;
+    let depth = 1;
+    while (i < clean.length && depth > 0) {
+        const ch = clean[i];
+        if (ch === '{') depth++;
+        else if (ch === '}') depth--;
+        i++;
+    }
+    assert.strictEqual(depth, 0, `unbalanced braces in interface ${ifaceName}`);
+    return clean.slice(m.index + m[0].length, i - 1);
+}
+
+function parseInterfaceMembers(body) {
+    const members = new Map();
+    let depth = 0;
+    for (const rawLine of body.split('\n')) {
+        const line = rawLine.trim();
+        if (depth === 0 && line) {
+            const m = line.match(/^(?:readonly\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s*(\??)\s*([(<:])(.*)$/);
+            if (m) {
+                const isFnType = m[3] === '(' || m[3] === '<' || /^\s*\([^)]*\)\s*=>/.test(m[4]);
+                members.set(m[1], {
+                    optional: m[2] === '?',
+                    kind: isFnType ? 'method' : 'prop',
+                });
+            }
+        }
+        for (let i = 0; i < line.length; i++) {
+            const ch = line[i];
+            if (ch === '{' || ch === '(') depth++;
+            else if (ch === '}' || ch === ')') depth = Math.max(0, depth - 1);
+        }
+    }
+    return members;
+}
+
+// 1. Verify package.json wires "types": "types/py2dmol.embed.d.ts" and interface bodies declare the public contract
 const pkgPath = path.join(ROOT, 'package.json');
 const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
 assert.strictEqual(pkg.types, 'types/py2dmol.embed.d.ts', 'package.json must declare "types": "types/py2dmol.embed.d.ts"');
@@ -45,44 +83,58 @@ assert.strictEqual(pkg.types, 'types/py2dmol.embed.d.ts', 'package.json must dec
 const dtsPath = path.join(ROOT, pkg.types);
 assert(fs.existsSync(dtsPath), `missing declaration file: ${pkg.types}`);
 const dtsText = fs.readFileSync(dtsPath, 'utf8');
-for (const sym of [
-    'show', 'showAsync', 'mountGridAsync', 'syncCameras',
-    'setClipSlab', 'setClipFade', 'getCamera', 'setCamera',
-    'exportCameraJSON', 'importCameraJSON', 'batch', 'dispose',
+assert(!dtsText.includes('\u2014'), `${pkg.types} must not contain U+2014 em-dash`);
+
+const globalMembers = parseInterfaceMembers(extractInterfaceBody(dtsText, 'Py2DmolGlobal'));
+const viewerMembers = parseInterfaceMembers(extractInterfaceBody(dtsText, 'Py2DmolViewer'));
+const gpuMembers = parseInterfaceMembers(extractInterfaceBody(dtsText, 'Py2DmolCartoonGPU'));
+const showOptsMembers = parseInterfaceMembers(extractInterfaceBody(dtsText, 'Py2DmolShowOptions'));
+const prewarmOptsMembers = parseInterfaceMembers(extractInterfaceBody(dtsText, 'Py2DmolPrewarmGLOptions'));
+
+for (const name of ['show', 'showAsync', 'mountGridAsync', 'syncCameras']) {
+    assert(globalMembers.has(name) && globalMembers.get(name).kind === 'method', `${pkg.types} Py2DmolGlobal missing method ${name}`);
+}
+for (const name of [
     'hasObject', 'getObjectNames', 'getActiveObjectName', 'setActiveObject',
     'removeObject', 'clearAllObjects', 'getObjectFrameCount', 'getObjectFrame',
     'getObjectExtent', 'getObjectCenter', 'getViewCenter', 'getObjectStyle',
-    'setStyleForObject', 'clearObjectRotation', 'clearObjectColors', 'updateFrameInPlace',
-    'clearContacts', 'setObjectOpacity', 'prewarmGL', 'Py2DmolPrewarmGLOptions',
-    'signal?: AbortSignal', '[number | null, number | null, number]',
+    'setStyleForObject', 'clearObjectRotation', 'clearObjectColors', 'clearContacts',
+    'setObjectOpacity', 'addObject', 'addFrame', 'replaceFrame', 'updateFrameInPlace',
+    'setFrame', 'showObjects', 'setShownObjects', 'drawnObjects', 'batch', 'render',
+    'noteMotion', 'setClipSlab', 'setClipFade', 'clipSlabOn', 'clipTo',
+    'validCamera', 'getCamera', 'setCamera', 'exportCameraJSON', 'importCameraJSON',
+    'onCameraChange', 'dispose',
 ]) {
-    assert(dtsText.includes(sym), `${pkg.types} missing required declaration: ${sym}`);
+    assert(viewerMembers.has(name) && viewerMembers.get(name).kind === 'method', `${pkg.types} Py2DmolViewer missing method ${name}`);
 }
-assert(!dtsText.includes('\u2014'), `${pkg.types} must not contain U+2014 em-dash`);
+for (const name of ['available', 'hasGL', 'prewarmGL', 'isConstrained', 'occStats']) {
+    assert(gpuMembers.has(name) && gpuMembers.get(name).kind === 'method', `${pkg.types} Py2DmolCartoonGPU missing method ${name}`);
+}
+assert(showOptsMembers.has('signal'), `${pkg.types} Py2DmolShowOptions missing signal`);
+assert(prewarmOptsMembers.has('prewarm'), `${pkg.types} Py2DmolPrewarmGLOptions missing prewarm`);
+assert(
+    /export\s+type\s+Py2DmolClipTuple\s*=\s*\[\s*number\s*\|\s*null\s*,\s*number\s*\|\s*null\s*,\s*number\s*\]\s*;/.test(stripTsComments(dtsText)),
+    `${pkg.types} missing Py2DmolClipTuple declaration`
+);
 
-// 2. Compile downstream TS fixture strictly against types/py2dmol.embed.d.ts
+// 2. Compile downstream TS fixture strictly against types/py2dmol.embed.d.ts (mandatory, no silent skip)
 const fixturePath = path.join(ROOT, 'tests', 'fixtures', 'host_interface_check.ts');
 assert(fs.existsSync(fixturePath), 'missing tests/fixtures/host_interface_check.ts');
 
 const tscBin = findTsc();
-if (tscBin) {
-    execFileSync(tscBin, [
-        '--noEmit',
-        '--strict',
-        '--target', 'ES2022',
-        '--module', 'ESNext',
-        '--moduleResolution', 'bundler',
-        '--lib', 'ES2022,DOM',
-        '--skipLibCheck',
-        fixturePath,
-    ], { cwd: ROOT, stdio: 'inherit' });
-    console.log(`PASS tsc strict compile (${tscBin})`);
-} else {
-    if (process.env.PY2DMOL_REQUIRE_TSC === '1') {
-        throw new Error('tsc binary not found (set TSC_BIN or install typescript)');
-    }
-    console.log('SKIP tsc compile: tsc binary not installed in this environment');
+if (!tscBin) {
+    throw new Error('tsc binary not found (run: npm ci)');
 }
+execFileSync(tscBin, [
+    '--noEmit',
+    '--strict',
+    '--target', 'ES2022',
+    '--module', 'ESNext',
+    '--moduleResolution', 'bundler',
+    '--lib', 'ES2022,DOM',
+    fixturePath,
+], { cwd: ROOT, stdio: 'inherit' });
+console.log(`PASS tsc strict compile (${tscBin})`);
 
 // 3. Verify staged embed bundle exposes the declared global & prototype host APIs
 const bundlePath = path.join(ROOT, 'py2Dmol', 'resources', 'bundles', 'py2Dmol.embed.min.js');
@@ -304,6 +356,8 @@ assert(vc && typeof vc.x === 'number' && typeof vc.y === 'number' && typeof vc.z
 
 // Style, rotation, color, contact, and opacity helpers
 assert.strictEqual(viewer.getObjectStyle('structure'), null);
+assert.strictEqual(viewer.setStyleForObject('missing', 'tube'), false);
+assert.strictEqual(viewer.setStyleForObject('structure', 'invalid-style'), false);
 assert.strictEqual(viewer.setStyleForObject('structure', 'tube'), true);
 assert.strictEqual(viewer.getObjectStyle('structure'), 'tube');
 assert.strictEqual(viewer.setStyleForObject('structure', 'tube'), false);
@@ -372,9 +426,28 @@ viewer.addObject('partner');
 viewer.addFrame(frameB, 'partner');
 assert.deepStrictEqual(Array.from(viewer.getObjectNames()), ['structure', 'partner']);
 assert.strictEqual(viewer.getActiveObjectName(), 'partner');
+// Runtime member parity checks for all declared Py2DmolGlobal & Py2DmolViewer methods
+for (const [m, meta] of globalMembers) {
+    if (meta.kind === 'method') {
+        assert.strictEqual(typeof sb.window.py2Dmol[m], 'function', `py2Dmol.${m} missing at runtime`);
+        assert.strictEqual(sb.window.py2DmolUW[m], sb.window.py2Dmol[m], `py2DmolUW.${m} mismatch`);
+    }
+}
+for (const [m, meta] of viewerMembers) {
+    if (meta.kind === 'method') {
+        assert.strictEqual(typeof viewer[m], 'function', `Py2DmolViewer.${m} missing at runtime`);
+    }
+}
+
+// Switch active object to 'partner' and verify frame/coords actually switch
 assert.strictEqual(viewer.setActiveObject('missing'), false);
 assert.strictEqual(viewer.setActiveObject('structure', { frame: 0, skipRender: true }), true);
 assert.strictEqual(viewer.getActiveObjectName(), 'structure');
+assert.strictEqual(viewer.coords.length, 4);
+assert.strictEqual(viewer.setActiveObject('partner', { frame: 0, skipRender: true }), true);
+assert.strictEqual(viewer.getActiveObjectName(), 'partner');
+assert.strictEqual(viewer.coords.length, 2);
+assert.strictEqual(viewer.coords[0].x, 10);
 assert.strictEqual(viewer.getObjectFrame('partner', 0), frameB, 'getObjectFrame must return exact frame reference for non-active object');
 
 viewer.setShownObjects(['structure', 'partner'], true);
@@ -384,17 +457,36 @@ viewer.setContacts([[0, 1, 1.0]], 'structure');
 assert.strictEqual(viewer.clearContacts('structure', { skipRender: true }), true);
 assert.strictEqual(viewer.objectsData.structure.contacts, null);
 
+// Removing the active object while another remains must switch active object, reload coords, and update shownObjects
 assert.strictEqual(viewer.removeObject('partner', { skipRender: true }), true);
 assert.strictEqual(viewer.removeObject('partner'), false);
 assert.strictEqual(viewer.hasObject('partner'), false);
 assert.deepStrictEqual(Array.from(viewer.getObjectNames()), ['structure']);
+assert.strictEqual(viewer.getActiveObjectName(), 'structure');
+assert.strictEqual(viewer.coords.length, 4);
+assert.deepStrictEqual(Array.from(viewer.drawnObjects()), ['structure']);
 assert.strictEqual(viewer.drawnOpacity(), null, 'removing object must invalidate drawnOpacity cache');
 assert.strictEqual(viewer.removeObject('structure'), true);
 assert.deepStrictEqual(Array.from(viewer.getObjectNames()), []);
 assert.strictEqual(viewer.getActiveObjectName(), null);
 
-viewer.dispose();
-assert.strictEqual(typeof sb.window.py2dmolCartoonGPU.prewarmGL, 'function', 'py2dmolCartoonGPU must expose prewarmGL');
+let gpuReleaseCalls = 0;
+const origReleaseOwner = sb.window.py2dmolCartoonGPU.releaseOwner;
+sb.window.py2dmolCartoonGPU.releaseOwner = function (owner) {
+    if (owner === viewer) gpuReleaseCalls++;
+    return origReleaseOwner.apply(this, arguments);
+};
+try {
+    viewer.dispose();
+} finally {
+    sb.window.py2dmolCartoonGPU.releaseOwner = origReleaseOwner;
+}
+assert(gpuReleaseCalls >= 1, 'viewer.dispose() must call py2dmolCartoonGPU.releaseOwner(viewer)');
+for (const [m, meta] of gpuMembers) {
+    if (meta.kind === 'method') {
+        assert.strictEqual(typeof sb.window.py2dmolCartoonGPU[m], 'function', `py2dmolCartoonGPU.${m} missing at runtime`);
+    }
+}
 const occ = sb.window.py2dmolCartoonGPU.occStats();
 assert.strictEqual(typeof occ.groupFrames, 'number', 'occStats must expose groupFrames');
 assert.strictEqual(typeof occ.groupPanes, 'number', 'occStats must expose groupPanes');

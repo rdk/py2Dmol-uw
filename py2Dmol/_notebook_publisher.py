@@ -7,6 +7,8 @@ for ``src/parts/ui.js``.
 """
 
 import copy
+import html
+import json
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
@@ -19,6 +21,22 @@ OP_METADATA_PATCH = "metadata-patch"
 
 WIRE_OP_INCREMENTAL = "incrementalStateUpdate"
 WIRE_OP_REPLACE_FRAME = "replaceFrame"
+
+
+def encode_script_json(
+    value: Any, *, separators: Optional[Tuple[str, str]] = (",", ":")
+) -> str:
+    """Serialize a JSON value safely for direct embedding inside an inline <script> tag."""
+    raw = (
+        json.dumps(value)
+        if separators is None
+        else json.dumps(value, separators=separators)
+    )
+    return (
+        raw.replace("<", "\\u003c")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
 
 
 def collect_object_metadata(obj: Dict[str, Any]) -> Dict[str, Any]:
@@ -108,11 +126,9 @@ class NotebookPublisher:
         self._last_op: Optional[PublishOperation] = None
 
     @staticmethod
-    def encode_payload_json(payload: Dict[str, Any]) -> str:
-        """Encode a wire JSON dict safely for embedding inside a ``<script>`` tag."""
-        import json
-
-        return json.dumps(payload, separators=(",", ":")).replace("<", "\\u003c")
+    def encode_payload_json(payload: Any) -> str:
+        """Encode a wire JSON value safely for embedding inside a ``<script>`` tag."""
+        return encode_script_json(payload)
 
     def live_post_js(self, wire_op: str, args_js: str) -> str:
         """Return JS snippet forwarding a live update over ``BroadcastChannel``."""
@@ -402,7 +418,7 @@ class NotebookPublisher:
             f"const f=p.frames||p.new_frames||{{}};"
             f"const m=p.meta||p.changed_meta||{{}};"
             f"const vw=p.viewer||null;"
-            f'const vid="{viewer_id}";'
+            f"const vid={self.encode_payload_json(viewer_id)};"
             + self.live_post_js(WIRE_OP_INCREMENTAL, "[f,m,vw]")
             + "if(window.py2dmol_viewers&&window.py2dmol_viewers[vid])"
             "{window.py2dmol_viewers[vid].handleIncrementalStateUpdate(f,m,p.seq,vw);}"
@@ -471,10 +487,10 @@ class NotebookPublisher:
         update_js = (
             "(function(){"
             f"const p={payload_json};"
-            f'const obj=p.object||"{object_name}";'
+            f"const obj=p.object||{self.encode_payload_json(object_name)};"
             "const f=p.frame||{};"
             "const m=p.meta||{};"
-            f'const vid="{viewer_id}";'
+            f"const vid={self.encode_payload_json(viewer_id)};"
             + self.live_post_js(WIRE_OP_REPLACE_FRAME, "[f,m,obj]")
             + "if(window.py2dmol_viewers&&window.py2dmol_viewers[vid])"
             "{window.py2dmol_viewers[vid].handleReplaceFrame(f,m,obj,p.seq);}"
@@ -528,8 +544,9 @@ class NotebookPublisher:
         else:
             seq_attr = f' data-seq="{seq}"' if seq is not None else ""
             if payload_json:
+                vid_attr = html.escape(str(viewer_id), quote=True)
                 mailbox_html = (
-                    f'<script id="py2dmol_live_{viewer_id}" type="application/json"'
+                    f'<script id="py2dmol_live_{vid_attr}" type="application/json"'
                     f'{seq_attr} style="display:none">{payload_json}</script>'
                     f"{html_content}"
                 )

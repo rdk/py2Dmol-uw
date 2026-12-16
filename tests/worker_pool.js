@@ -94,14 +94,15 @@ function loadEnv(workerMode) {
             Float32Array, Float64Array, ArrayBuffer, DataView, JSON, TextDecoder,
             postMessage(msg, transferList) {
                 if (wSelf._dead) return;
+                const tfs = [];
                 if (Array.isArray(transferList)) {
                     for (const ab of transferList) {
-                        if (ab && typeof ab.byteLength === 'number') {
-                            try { Object.defineProperty(ab, 'byteLength', { value: 0 }); } catch (_) {}
-                        }
+                        assert(ab instanceof ArrayBuffer, 'Worker Transferable must be an ArrayBuffer');
+                        tfs.push(ab);
                     }
                 }
-                if (wSelf.onmessage) wSelf.onmessage({ data: msg });
+                const delivered = structuredClone(msg, tfs.length ? { transfer: tfs } : undefined);
+                if (wSelf.onmessage) wSelf.onmessage({ data: delivered });
             },
         };
         wRealm.self = wRealm;
@@ -109,32 +110,14 @@ function loadEnv(workerMode) {
 
         wSelf.postMessage = (msg, transferList) => {
             if (wSelf._dead) return;
-            // Verify zero-copy transferList contains valid ArrayBuffers and clone views for worker realm
-            const transferred = [];
+            const tfs = [];
             if (Array.isArray(transferList)) {
                 for (const ab of transferList) {
                     assert(ab instanceof ArrayBuffer, 'Transferable must be an ArrayBuffer');
-                    transferred.push(ab);
+                    tfs.push(ab);
                 }
             }
-            const clonePayload = (v) => {
-                if (ArrayBuffer.isView(v)) {
-                    const Ctor = v.constructor;
-                    const copy = new Ctor(v.length);
-                    copy.set(v);
-                    if (transferred.includes(v.buffer)) {
-                        try { Object.defineProperty(v.buffer, 'byteLength', { value: 0 }); } catch (_) {}
-                    }
-                    return copy;
-                }
-                if (v && typeof v === 'object' && !Array.isArray(v)) {
-                    const o = {};
-                    for (const k of Object.keys(v)) o[k] = clonePayload(v[k]);
-                    return o;
-                }
-                return v;
-            };
-            const cloned = clonePayload(msg);
+            const cloned = structuredClone(msg, tfs.length ? { transfer: tfs } : undefined);
             setTimeout(() => {
                 if (!wSelf._dead && typeof wRealm.onmessage === 'function') {
                     wRealm.onmessage({ data: cloned });
@@ -316,7 +299,7 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
     const envOk = loadEnv('ok');
     assert.strictEqual(envOk.py2dmolWorkers.isSupported(), true, 'Worker pool should report supported');
     envOk.py2dmolWorkers.prewarm(2);
-    const wRes = await envOk.py2dmolWorkers.parseTextAsync(cifText, { format: 'cif', useBiounit: false, fast: true });
+    const wRes = await envOk.py2dmolWorkers.parseTextAsync(cifText, { biounit: false, verifyTransfer: true });
     assert(Array.isArray(wRes) && wRes.length === 1, 'Expected 1 unpacked worker frame');
     const parsedMain = envOk.parseCIF(cifText);
     const mArr = parsedMain.models || parsedMain.frames;
@@ -333,6 +316,14 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
         assert.strictEqual(wf.residue_numbers[i], mRes.residue_numbers[i], 'resNum mismatch at ' + i);
         assert.strictEqual(wf.position_elements[i], mRes.position_elements[i], 'atom element mismatch at ' + i);
     }
+    assert.deepStrictEqual(Array.from(wf.position_names || []), Array.from(mRes.position_names || []), 'position_names mismatch');
+    assert.strictEqual(!!wf.plddts, !!mRes.plddts, 'plddts presence mismatch');
+    if (wf.plddts && mRes.plddts) {
+        assert.strictEqual(wf.plddts.length, mRes.plddts.length, 'plddts length mismatch');
+        for (let i = 0; i < wf.plddts.length; i++) {
+            assert(Math.abs(wf.plddts[i] - mRes.plddts[i]) < 1e-6, 'plddt mismatch at ' + i);
+        }
+    }
     const expectedPairs = new Set();
     for (const [a, b] of (mRes.bonds || [])) {
         expectedPairs.add(Math.min(a, b) + '-' + Math.max(a, b));
@@ -348,6 +339,34 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
             assert(Math.abs(wf.sidechains.coef[k] - mRes.sidechains.coef[k]) < 1e-6, 'sidechain coef mismatch');
         }
     }
+    assert.strictEqual(envOk.py2dmolWorkers.getStats().lastZeroCopyVerified, true, 'Expected CIF worker Transferable handoff verified');
+
+    // Multi-model CIF worker parity check
+    const cif2Models = [
+        'data_MULTI_MODEL', '#', 'loop_',
+        '_atom_site.group_PDB', '_atom_site.id', '_atom_site.type_symbol', '_atom_site.label_atom_id',
+        '_atom_site.label_comp_id', '_atom_site.label_asym_id', '_atom_site.label_seq_id',
+        '_atom_site.Cartn_x', '_atom_site.Cartn_y', '_atom_site.Cartn_z', '_atom_site.B_iso_or_equiv',
+        '_atom_site.pdbx_PDB_model_num',
+        'ATOM 1 C CA ALA A 1 0.0 0.0 0.0 80.0 1',
+        'ATOM 2 C CA GLY A 2 3.8 0.0 0.0 85.0 1',
+        'ATOM 3 C CA SER A 3 7.6 1.0 0.0 90.0 1',
+        'ATOM 4 C CA VAL A 4 11.4 0.0 0.0 92.0 1',
+        'ATOM 5 C CA ALA A 1 0.0 5.0 0.0 75.0 2',
+        'ATOM 6 C CA GLY A 2 3.8 5.0 0.0 78.0 2',
+        'ATOM 7 C CA SER A 3 7.6 6.0 0.0 82.0 2',
+        'ATOM 8 C CA VAL A 4 11.4 5.0 0.0 88.0 2',
+    ].join('\n') + '\n';
+    const wMulti2 = await envOk.py2dmolWorkers.parseTextAsync(cif2Models, { biounit: false });
+    const parsedMulti2 = envOk.parseCIF(cif2Models);
+    const mMulti2Arr = parsedMulti2.models || parsedMulti2.frames;
+    assert.strictEqual(wMulti2.length, 2, 'Worker must preserve all models in multi-model CIF');
+    for (let mi = 0; mi < 2; mi++) {
+        const mRef = envOk.convertParsedToFrameData(mMulti2Arr[mi], null, parsedMulti2.chemCompMap, false, null, parsedMulti2.structConn, parsedMulti2.chemCompBondMap);
+        assert.strictEqual(wMulti2[mi].coords.length, mRef.coords.length, `model ${mi} coord count mismatch`);
+        assert(Math.abs(wMulti2[mi].coords[0][1] - mRef.coords[0][1]) < 1e-6, `model ${mi} y-offset mismatch`);
+        assert.deepStrictEqual(Array.from(wMulti2[mi].position_names), Array.from(mRef.position_names));
+    }
     console.log('PASS worker parseAndConvert parity matches main thread field-for-field');
     passed++;
 
@@ -358,6 +377,8 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
     // 2. BinaryCIF live worker parseAndConvertBCIF parity check (including 1FBL assembly + disulfides)
     {
         const bcifRaw = new envOk.Uint8Array(readBcifFixture('1cbs_full.bcif'));
+        const bcifLen = bcifRaw.byteLength;
+        const bcifFirst = bcifRaw[0];
         const beforeFallbacks = envOk.py2dmolWorkers.getStats().fallbackCount;
         const wBcif = await envOk.py2dmolWorkers.parseTextAsync(bcifRaw, { biounit: true });
         const afterFallbacks = envOk.py2dmolWorkers.getStats().fallbackCount;
@@ -366,7 +387,11 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
         assert.strictEqual(wBcif.length, 1);
         assert.strictEqual(wBcif[0].coords.length, mainBcif.length ? mainBcif[0].coords.length : 0);
         assert.deepStrictEqual(Array.from(wBcif[0].residue_numbers), Array.from(mainBcif[0].residue_numbers));
-        assert.strictEqual(bcifRaw.byteLength > 0, true, 'Caller BCIF buffer must not be detached');
+        assert.strictEqual(
+            bcifRaw.byteLength === bcifLen && bcifRaw.buffer.byteLength === bcifLen && bcifRaw[0] === bcifFirst,
+            true,
+            'Caller BCIF buffer must not be detached'
+        );
 
         // A1/PF11/L6: multi-op BinaryCIF assembly (1fbl.bcif.gz) runs on direct path + worker with disulfide parity
         const fblGz = path.join(__dirname, 'fixtures', 'loaders', '1fbl.bcif.gz');
@@ -443,13 +468,18 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
         envHang.py2dmolWorkers.terminate();
         await assert.rejects(() => pend, /worker-terminated/);
 
-        // Spawn fresh worker on envHang after resetStats(), simulate crash via runTask + error
+        // Spawn fresh worker on envHang after resetStats(), simulate crash via runTask + _triggerCrash
         let hung = false;
+        let lastWorker = null;
         const origWorker = envHang.Worker;
         envHang.Worker = function HangingWorker(url) {
             const w = new origWorker(url);
+            lastWorker = w;
             const origPost = w.postMessage;
             w.postMessage = (m, t) => {
+                if (m && m.cmd === 'hangForever') {
+                    return;
+                }
                 if (hung && m && m.cmd === 'buildSurface') {
                     // hang silently
                     return;
@@ -476,6 +506,17 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
         }, {}), /deterministic-boom/);
         assert.strictEqual(envHang.py2dmolWorkers.getStats().fallbackCount, 0, 'M5: deterministic error must NOT fall back to main thread');
 
+        // Post-completion worker crash test: must reject task, evict slot, keep workerBlocked=false, and recover on next task
+        const crashTask = envHang.py2dmolWorkers.runTask('hangForever', {}, [], 5000);
+        await new Promise((r) => setTimeout(r, 5));
+        assert(lastWorker, 'expected active worker before simulated crash');
+        lastWorker._triggerCrash();
+        await assert.rejects(() => crashTask, /worker-error|later-crash/);
+        assert.strictEqual(lastWorker._dead, true, 'crashed worker slot must be evicted/terminated');
+        assert.strictEqual(envHang.py2dmolWorkers.getStats().workerBlocked, false, 'post-completion crash must not trip workerBlocked');
+        const recoveredPing = await envHang.py2dmolWorkers.runTask('ping', {});
+        assert.strictEqual(recoveredPing && recoveredPing.ok, true, 'pool must recover with replacement worker after crash');
+
         // Timeout test
         hung = true;
         await assert.rejects(() => envHang.py2dmolWorkers.buildSurfaceAsync({
@@ -486,7 +527,7 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
         }, { workerTimeoutMs: 40 }), /worker-timeout/);
         assert.strictEqual(envHang.py2dmolWorkers.getStats().workerBlocked, false, 'M5: resetStats + post-completion crash/timeout preserves supported status');
         envHang.py2dmolWorkers.terminate();
-        console.log('PASS M5 terminate rejection, resetStats/everCompleted guard, deterministic error & timeout');
+        console.log('PASS M5 terminate rejection, resetStats/everCompleted guard, deterministic error, crash eviction & timeout');
         passed++;
     }
 
@@ -729,21 +770,15 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
         passed++;
     }
 
-    // 9. Empty valid CIF returns [] without main fallback, and cacheMiss deletes knownProjectionKeys
+    // 9. Empty valid CIF rejects deterministically ('empty') without main fallback, and cacheMiss deletes knownProjectionKeys
     {
         const envEmpty = loadEnv('ok');
         const OrigWE = envEmpty.Worker;
         let cacheOnlyQueries = 0;
-        envEmpty.Worker = function EmptyCifWorker(url) {
+        envEmpty.Worker = function SpyWorker(url) {
             const w = new OrigWE(url);
             const origPost = w.postMessage;
             w.postMessage = (m, t) => {
-                if (m && m.cmd === 'parseAndConvert') {
-                    setTimeout(() => {
-                        if (w.onmessage) w.onmessage({ data: { id: m.id, ok: true, frames: [], needMainThread: false } });
-                    }, 0);
-                    return;
-                }
                 if (m && m.cmd === 'projectToSurface' && !m.surfPositions) {
                     cacheOnlyQueries++;
                 }
@@ -752,9 +787,11 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
             return w;
         };
         let emptyFallbackCalled = 0;
-        const emptyRes = await envEmpty.py2dmolWorkers.parseTextAsync('data_empty\n', { format: 'cif' }, () => { emptyFallbackCalled++; return ['fallback']; });
-        assert.strictEqual(Array.from(emptyRes).length, 0, 'empty valid CIF returns [] cleanly');
-        assert.strictEqual(emptyFallbackCalled, 0, 'empty valid CIF does not trigger main-thread fallback');
+        await assert.rejects(
+            () => envEmpty.py2dmolWorkers.parseTextAsync('data_empty\n', { biounit: false }, () => { emptyFallbackCalled++; return ['fallback']; }),
+            /empty/
+        );
+        assert.strictEqual(emptyFallbackCalled, 0, 'empty valid CIF deterministic error does not trigger main-thread fallback');
 
         const sp = new Float32Array([0, 0, 0]);
         const cp = new Float32Array([0, 0, 0, 5, 0, 0]);
@@ -767,7 +804,7 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
         assert.strictEqual(miss2, null);
         assert.strictEqual(cacheOnlyQueries, beforeSecondNoGeom, 'cacheMiss clears knownProjectionKeys so geometryless retry skips worker round-trip');
         envEmpty.py2dmolWorkers.terminate();
-        console.log('PASS empty CIF fast-path & cacheMiss knownProjectionKeys cleanup');
+        console.log('PASS empty CIF deterministic error & cacheMiss knownProjectionKeys cleanup');
         passed++;
     }
 
@@ -867,8 +904,7 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
         ac1.abort();
         await assert.rejects(() => pSlow1, (e) => e && e.name === 'AbortError');
         assert.strictEqual(fbOnAbort, 0, 'Aborted worker parse must not fall back to main thread');
-        assert(createdWorkers.some((w) => w._dead), 'Cancelling active worker parse must terminate the busy worker (PF18)');
-        assert(envAbort.py2dmolWorkers.getStats().workersCreated >= workersBeforeAbort, 'Worker slot freed/replaced');
+        assert.strictEqual(createdWorkers.filter((w) => w._dead).length, 1, 'Cancelling active worker parse must terminate only the busy worker (PF18)');
         assert.strictEqual(sig1.counts().adds, 1);
         assert.strictEqual(sig1.counts().removes, 1);
 
@@ -877,6 +913,7 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
         const sigFast = trackedSignal(acFast);
         const fastRes = await envAbort.py2dmolWorkers.parseTextAsync(cifText, { format: 'cif', signal: sigFast });
         const fastElapsedMs = Date.now() - tCancel0;
+        assert.strictEqual(envAbort.py2dmolWorkers.getStats().workersCreated, workersBeforeAbort + 1, 'Expected exactly one replacement worker for aborted slot');
         assert(Array.isArray(fastRes) && fastRes.length === 1, 'Subsequent fast parse succeeds while sibling slow worker is still busy');
         assert(fastElapsedMs < 350, `Subsequent load should not be blocked behind cancelled 800ms parse (took ${fastElapsedMs}ms)`);
         assert.strictEqual(sigFast.counts().adds, 1);

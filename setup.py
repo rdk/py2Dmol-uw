@@ -5,7 +5,7 @@ from setuptools import setup, find_packages
 
 # ...read out of the package rather than retyped here. Importing it would pull
 # in numpy and IPython before they are installed, so this reads the line.
-_init = Path(__file__).parent.joinpath('py2Dmol', '__init__.py').read_text()
+_init = Path(__file__).parent.joinpath('py2Dmol', '__init__.py').read_text(encoding='utf-8')
 VERSION = re.search(r'^__version__ = "([^"]+)"', _init, re.M).group(1)
 
 setup(
@@ -64,7 +64,7 @@ setup(
         'Programming Language :: Python :: 3',
         'Operating System :: OS Independent',
     ],
-    python_requires='>=3.6',
+    python_requires='>=3.9',
     install_requires=[
         'numpy',
         'ipython',

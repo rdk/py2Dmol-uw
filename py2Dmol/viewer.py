@@ -9,9 +9,12 @@ AI Context: MAIN PYTHON INTERFACE
 - Implements the "Live Mode" communication bridge (Python -> JS).
 """
 import copy
+import html
 import json
 import os
 import re
+import urllib.error
+import urllib.request
 import uuid
 import importlib.resources
 from typing import Optional, Dict, Any
@@ -61,6 +64,7 @@ from ._notebook_publisher import (
     WIRE_OP_INCREMENTAL as OP_INCREMENTAL_UPDATE,
     WIRE_OP_REPLACE_FRAME as OP_REPLACE_FRAME,
     collect_object_metadata as _collect_object_metadata,
+    encode_script_json as _encode_script_json,
     page_shows_start_of as _snapshot_page_shows_start_of,
 )
 
@@ -253,7 +257,7 @@ def _resource_text(relpath):
     tests/packaging.py both scan for these calls to check that what the notebook
     inlines is what setup.py ships.
     """
-    return importlib.resources.files(py2dmol_resources).joinpath(relpath).read_text()
+    return importlib.resources.files(py2dmol_resources).joinpath(relpath).read_text(encoding='utf-8')
 
 
 # --- PLUGINS (docs/PLUGINS.md) ---------------------------------------------
@@ -429,7 +433,7 @@ CRYSTAL_ADDITIVES = {
 # for the key it holds.
 def _lend_js(key):
     """Answer askers, and announce on arrival for anyone who asked too early."""
-    k = json.dumps(key)
+    k = _encode_script_json(key, separators=None)
     return (
         "(function(){var K=" + k + ";window.__py2dmolLibKey=K;"
         "var c=new BroadcastChannel('py2dmol_lib');"
@@ -448,7 +452,7 @@ def _borrow_js(key):
     turns one lender into as many as there are live viewers. It cannot help
     when NO frame has the library; nothing can, which is why this is opt-in.
     """
-    k = json.dumps(key)
+    k = _encode_script_json(key, separators=None)
     return (
         "<script>(function(){var K=" + k + ";"
         "if(typeof initializePy2DmolViewer==='function')return;"
@@ -500,7 +504,7 @@ def _lender_on_page(key):
     except Exception:
         return None
     js = (
-        "(async () => { const K = " + json.dumps(key) + ";"
+        "(async () => { const K = " + _encode_script_json(key, separators=None) + ";"
         " const c = new BroadcastChannel('py2dmol_lib');"
         " const seen = await new Promise((res) => {"
         "   const t = setTimeout(() => res(false), 300);"
@@ -563,7 +567,7 @@ def _missing_library_js(head):
         return ''
     return ("<script>if(typeof initializePy2DmolViewer!=='function'){"
             "document.body.insertAdjacentHTML('afterbegin',"
-            + json.dumps(
+            + _encode_script_json(
                 '<p style="font:14px/1.6 system-ui,sans-serif;color:#b91c1c;'
                 'margin:12px;padding:10px;border:1px solid #fca5a5;'
                 'border-radius:8px;background:#fef2f2">'
@@ -572,7 +576,8 @@ def _missing_library_js(head):
                 'and the script it names is not reachable. The name carries the '
                 'bundle&#39;s content hash, so a rebuilt library is a missing file '
                 'rather than a wrong drawing: put that file beside this one, or '
-                're-export the page.</p>')
+                're-export the page.</p>',
+                separators=None)
             + ");}</script>\n")
 
 
@@ -606,9 +611,13 @@ _EXPORT_BUNDLE = "bundles/py2Dmol.notebook.min.js"
 
 
 def _html_escape(text):
-    """For the <title> only - everything else on the page is JSON or markup."""
-    return (str(text).replace('&', '&amp;').replace('<', '&lt;')
-            .replace('>', '&gt;'))
+    """Escape HTML text and attribute characters."""
+    return html.escape(str(text), quote=True)
+
+
+def _js_single_quoted(text):
+    """Return a safe single-quoted JS string literal for inline <script> blocks."""
+    return "'" + _encode_script_json(str(text), separators=None)[1:-1].replace("'", "\\'") + "'"
 
 
 def _share_key(bundle):
@@ -1361,6 +1370,9 @@ class view:
         html_template = _resource_text('viewer.html')
 
         viewer_id = self.config["viewer_id"]
+        vid_attr = html.escape(str(viewer_id), quote=True)
+        vid_sq = _js_single_quoted(viewer_id)
+        vid_dq = _encode_script_json(str(viewer_id), separators=None)
 
         if not getattr(self, "_heatmap_asked", False) and self._any_frame_has_map():
             self.config.setdefault("heatmap", {})["enabled"] = True
@@ -1376,23 +1388,23 @@ class view:
 
         config_script = f"""<script>
 window.py2dmol_configs = window.py2dmol_configs || {{}};
-window.py2dmol_configs['{viewer_id}'] = {json.dumps(self.config)};
+window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=None)};
 </script>"""
 
         data_script = ""
 
         if static_data and isinstance(static_data, list):
             serialized_objects = _project_static_objects(static_data)
-            data_json = json.dumps(serialized_objects, separators=(',', ':'))
+            data_json = _encode_script_json(serialized_objects, separators=(',', ':'))
 
-            data_script = f'''<script id="static-data-{viewer_id}">
+            data_script = f'''<script id="static-data-{vid_attr}">
           window.py2dmol_staticData = window.py2dmol_staticData || {{}};
-          window.py2dmol_staticData['{viewer_id}'] = {data_json};
+          window.py2dmol_staticData[{vid_sq}] = {data_json};
         </script>'''
         else:
-            data_script = f'''<script id="protein-data-{viewer_id}">
+            data_script = f'''<script id="protein-data-{vid_attr}">
           window.py2dmol_proteinData = window.py2dmol_proteinData || {{}};
-          window.py2dmol_proteinData['{viewer_id}'] = {{ "coords": [], "plddts": [], "chains": [], "position_types": [], "pae": null }};
+          window.py2dmol_proteinData[{vid_sq}] = {{ "coords": [], "plddts": [], "chains": [], "position_types": [], "pae": null }};
         </script>'''
 
         # ...AND THE PLUGINS' PAYLOADS, a sibling of py2dmol_configs, read by the
@@ -1403,10 +1415,10 @@ window.py2dmol_configs['{viewer_id}'] = {json.dumps(self.config)};
         # script element it sits in.
         plugin_script = ""
         if self._plugins:
-            pj = json.dumps(self._plugins, separators=(',', ':')).replace('<', '\\u003c')
+            pj = _encode_script_json(self._plugins, separators=(',', ':'))
             plugin_script = (
                 "<script>window.py2dmol_plugins = window.py2dmol_plugins || {};\n"
-                "window.py2dmol_plugins['" + viewer_id + "'] = " + pj + ";</script>")
+                "window.py2dmol_plugins[" + vid_sq + "] = " + pj + ";</script>")
 
         # Build injection scripts for config and data
         injection_scripts = config_script + "\n" + data_script
@@ -1442,16 +1454,16 @@ window.py2dmol_configs['{viewer_id}'] = {json.dumps(self.config)};
 
         # Standard div approach
         container_html = f"""
-        <div id="{viewer_id}" style="position: relative; display: inline-block; line-height: 0;">
+        <div id="{vid_attr}" style="position: relative; display: inline-block; line-height: 0;">
             {final_html}
         </div>
         <script>
             (function() {{
-                const container = document.getElementById("{viewer_id}");
+                const container = document.getElementById({vid_dq});
 
                 function init() {{
                     if (container && typeof initializePy2DmolViewer === 'function') {{
-                        initializePy2DmolViewer(container, '{viewer_id}');
+                        initializePy2DmolViewer(container, {vid_sq});
                     }} else {{
                         console.error("py2dmol: Failed to initialize viewer (container or function missing).");
                     }}
@@ -4345,7 +4357,7 @@ window.py2dmol_configs['{viewer_id}'] = {json.dumps(self.config)};
                 body = self._display_viewer(static_data=self.objects,
                                             include_libs=False, mark_sent=not was_live)
                 src = self._bundle_filename() if bundle == 'external' else bundle
-                head = '<script src="' + src + '"></script>\n'
+                head = '<script src="' + html.escape(str(src), quote=True) + '"></script>\n'
         finally:
             self._share_library, self._is_live = was_sharing, was_live
             if was_live:
