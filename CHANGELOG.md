@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.2.1 (2026-12-16)
+
+Restores cold-load shader-compile overlap in WebGL2 prewarming after `v3.2.0`.
+
+### Fixed
+
+- **Deferred prewarm `LINK_STATUS` check with single batch `gl.flush()` (`src/cartoon/paintgl.js`).** `prewarmAppProgs()` now compiles, attaches, and links the requested program batch and emits a single non-blocking `gl.flush()`, deferring `gl.getProgramParameter(p, gl.LINK_STATUS)` and shader detach/delete until `flushDeferredProgChecks()` at the top of `ensureCartoonProgs()`, `ensureTubeProg()`, `ensureOccProgs()`, and `ensureCopyProg()`. This lets ANGLE finish shader linking in parallel with structure parsing and ribbon meshing while preserving `GL-6` fail-closed guards and SwiftShader clean fallback (`tests/gpu_state.js`).
+
 ## 3.2.0 (2026-12-16)
 
 Systemic backlog remediation and architectural hardening across GL/DirectGroup ownership, surface/worker lifecycles, viewer/object/frame state, parsing parity, Python/notebook publishing, and the typed host embedding contract (Waves 0-5).

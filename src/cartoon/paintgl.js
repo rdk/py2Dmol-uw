@@ -3804,6 +3804,7 @@ function detectSoftwareGL(g) {
 
 let stationProgAttempted = false;
 let occExtChecked = false;
+let deferredProgChecks = [];
 
 function linkProgs(specs, allowFail = false) {
     if (!gl || !specs.length) return allowFail ? { prog: null, progs: [], error: 'no gl' } : [];
@@ -3859,6 +3860,54 @@ function linkProgs(specs, allowFail = false) {
     return progs;
 }
 
+function clearDeferredProgRef(target, p) {
+    if (target === 'prog3' && prog3 === p) prog3 = null;
+    else if (target === 'progInk' && progInk === p) progInk = null;
+    else if (target === 'prog3Clean' && prog3Clean === p) prog3Clean = null;
+    else if (target === 'progInkClean' && progInkClean === p) progInkClean = null;
+    else if (target === 'progTube' && progTube === p) progTube = null;
+    else if (target === 'ao' && progAO === p) progAO = null;
+    else if (target === 'blur' && progBlur === p) progBlur = null;
+    else if (target === 'copy' && progCopy === p) progCopy = null;
+}
+
+function flushDeferredProgChecks() {
+    if (!deferredProgChecks.length || !gl) return;
+    const batch = deferredProgChecks;
+    deferredProgChecks = [];
+    let cleanFailed = false;
+    for (let i = 0; i < batch.length; i++) {
+        const item = batch[i];
+        const p = item.prog;
+        let err = null;
+        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+            for (const sh of item.shs) {
+                if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+                    err = item.name + ': ' + gl.getShaderInfoLog(sh);
+                    break;
+                }
+            }
+            if (!err) err = item.name + ': ' + (gl.getProgramInfoLog(p) || 'link failed with no log');
+        }
+        for (const sh of item.shs) {
+            try { gl.detachShader(p, sh); gl.deleteShader(sh); } catch (_) {}
+        }
+        if (err) {
+            try { gl.deleteProgram(p); } catch (_) {}
+            clearDeferredProgRef(item.target, p);
+            if (item.isClean) cleanFailed = true;
+            if (typeof console !== 'undefined' && console.warn) {
+                console.warn('prewarmed WebGL program link failed:', err);
+            }
+        }
+    }
+    if (cleanFailed) {
+        cleanProgsFailed = true;
+        if (prog3Clean) { try { gl.deleteProgram(prog3Clean); } catch (_) {} prog3Clean = null; }
+        if (progInkClean) { try { gl.deleteProgram(progInkClean); } catch (_) {} progInkClean = null; }
+    }
+}
+
 function ensureLegacyProg() {
     if (prog || !gl) return prog;
     [prog] = linkProgs([['prog', VS, FS]]);
@@ -3871,6 +3920,7 @@ function ensureLegacyProg() {
 
 function ensureCartoonProgs(needInk, clean) {
     if (!gl) return;
+    flushDeferredProgChecks();
     const useClean = !!(clean && softwareGL && !cleanProgsFailed);
     const specs = [];
     const targets = [];
@@ -3929,7 +3979,9 @@ function buildTubeFS(allowConsDepth = true) {
 }
 
 function ensureTubeProg() {
-    if (progTube || !gl) return progTube;
+    if (!gl) return progTube;
+    flushDeferredProgChecks();
+    if (progTube) return progTube;
     const consDepth = !!gl.getExtension('EXT_conservative_depth');
     if (consDepth) {
         const out = linkProgs([['progTube', VSTUBE, buildTubeFS(true)]], true);
@@ -3947,6 +3999,7 @@ function ensureTubeProg() {
 
 function ensureOccProgs(needCopy) {
     if (!gl) return;
+    flushDeferredProgChecks();
     const specs = [];
     const targets = [];
     if (!progAO) { specs.push(['progAO', VSQUAD, FSAO]); targets.push('ao'); }
@@ -3962,7 +4015,9 @@ function ensureOccProgs(needCopy) {
 }
 
 function ensureCopyProg() {
-    if (progCopy || !gl) return progCopy;
+    if (!gl) return progCopy;
+    flushDeferredProgChecks();
+    if (progCopy) return progCopy;
     [progCopy] = linkProgs([['progCopy', VSQUAD, FSCOPY]]);
     return progCopy;
 }
@@ -4000,13 +4055,18 @@ function prewarmAppProgs(opts) {
         }
     }
     if (!specs.length) return;
-    const res = linkProgs(specs, true);
-    if (res.error) {
-        if (useClean) cleanProgsFailed = true;
-    }
-    for (let i = 0; i < targets.length; i++) {
-        const p = res.progs[i];
-        if (!p) continue;
+    for (let i = 0; i < specs.length; i++) {
+        const [name, vsSrc, fsSrc] = specs[i];
+        const p = gl.createProgram();
+        const shs = [];
+        const vs = gl.createShader(gl.VERTEX_SHADER);
+        gl.shaderSource(vs, vsSrc); gl.compileShader(vs);
+        gl.attachShader(p, vs); shs.push(vs);
+        const fs = gl.createShader(gl.FRAGMENT_SHADER);
+        gl.shaderSource(fs, fsSrc); gl.compileShader(fs);
+        gl.attachShader(p, fs); shs.push(fs);
+        gl.linkProgram(p);
+        deferredProgChecks.push({ name, prog: p, shs, target: targets[i], isClean: useClean });
         const t = targets[i];
         if (t === 'prog3') prog3 = p;
         else if (t === 'progInk') progInk = p;
@@ -4017,6 +4077,7 @@ function prewarmAppProgs(opts) {
         else if (t === 'blur') progBlur = p;
         else progCopy = p;
     }
+    if (typeof gl.flush === 'function') gl.flush();
 }
 
 function initGL(cv, opts) {
@@ -4035,6 +4096,7 @@ function initGL(cv, opts) {
     bufVaoMap.clear();
     prog = null; buf = null; locPos = -1; locZ = -1; locCol = -1;
     prog3 = null; prog3Clean = null; cleanProgsFailed = false; progInk = null; progInkClean = null; progTube = null; progAO = null; aoLocs = null; progBlur = null; progCopy = null;
+    deferredProgChecks = [];
     appShrinkFrames = 0; appShrinkMaxW = 0; appShrinkMaxH = 0;
     occShrinkFrames = 0; occShrinkMaxW = 0; occShrinkMaxH = 0;
     pendingExportRestore = null;
@@ -16439,6 +16501,7 @@ function clearGL() {
     zFbo = null; zTex = null; zRb = null; aoFbo = null; aoTex = null; aoFbo2 = null; aoTex2 = null; cTex = null; gFbo = null;
     residentStations = null;
     prog = null; prog3 = null; prog3Clean = null; cleanProgsFailed = false; progStations = null; progInk = null; progInkClean = null; progTube = null; progAO = null; aoLocs = null; progBlur = null; progCopy = null;
+    deferredProgChecks = [];
     stationLinkError = null; stationProgAttempted = false; occExtChecked = false; occOk = false;
     spareTube = null; activeTubeEntry = null; tubeCacheClear(); tubeLive = null; tubeSig = null; tubeOwner = null; tubeCount = 0;
     lastFillBytes = 0; lastEdgeBytes = 0; appOwner = null; appPalSig = ''; appResized = false; visStamp = ''; visStateStamp = '';

@@ -921,4 +921,84 @@ function mkTestMesh(vertCount) {
     }
 }
 
+// 24. Prewarm defers LINK_STATUS check until first draw and emits one batch gl.flush()
+{
+    const H = loadMockGL();
+    const segs = H.bbSegs(0, 9);
+    const cols = segs.map(() => ({ r: 100, g: 160, b: 220 }));
+    const A = H.mkRenderer(H.helix(10), segs);
+
+    H.log.length = 0;
+    assert.strictEqual(H.G.prewarmGL({ minW: 512, minH: 512, prewarm: 'cartoon' }), true);
+    const preLinkCalls = H.log.filter((e) => e[0] === 'linkProgram');
+    const preFlushCalls = H.log.filter((e) => e[0] === 'flush');
+    const preParamCalls = H.log.filter((e) => e[0] === 'getProgramParameter');
+    assert.strictEqual(preLinkCalls.length, 2, 'prewarm should link prog3 and progInk');
+    assert.strictEqual(preFlushCalls.length, 1, 'prewarm should emit one batch gl.flush()');
+    assert.strictEqual(preParamCalls.length, 0, 'prewarm must defer getProgramParameter(LINK_STATUS)');
+
+    H.log.length = 0;
+    assert.strictEqual(H.G.render(A, A.ctx, 400, 300, cols), true);
+    const firstCheckIdx = H.log.findIndex((e) => e[0] === 'getProgramParameter');
+    const firstUseIdx = H.log.findIndex((e) => e[0] === 'useProgram');
+    const firstDrawIdx = H.log.findIndex((e) => e[0] === 'drawElementsInstanced');
+    const firstCheckCount = H.log.filter((e) => e[0] === 'getProgramParameter').length;
+    const detachCount = H.log.filter((e) => e[0] === 'detachShader').length;
+    const delShaderCount = H.log.filter((e) => e[0] === 'deleteShader').length;
+    assert(firstCheckIdx >= 0 && firstUseIdx > firstCheckIdx && firstDrawIdx > firstUseIdx,
+        'first render must flush deferred LINK_STATUS checks before useProgram/draw');
+    assert.strictEqual(firstCheckCount, 2, 'first render should check both deferred programs');
+    assert.strictEqual(detachCount, 4, 'first render should detach all 4 prewarmed shaders');
+    assert.strictEqual(delShaderCount, 4, 'first render should delete all 4 prewarmed shaders');
+
+    H.log.length = 0;
+    assert.strictEqual(H.G.render(A, A.ctx, 400, 300, cols), true);
+    assert.strictEqual(H.log.filter((e) => e[0] === 'getProgramParameter').length, 0,
+        'second render must emit zero getProgramParameter calls');
+
+    // Deferred prewarm failure still obeys GL-6 (zero draws on unlinked program)
+    const HFail = loadMockGL({ linkFail: true });
+    const segsFail = HFail.bbSegs(0, 9);
+    const AFail = HFail.mkRenderer(HFail.helix(10), segsFail);
+    const colsFail = segsFail.map(() => ({ r: 100, g: 100, b: 100 }));
+    assert.strictEqual(HFail.G.prewarmGL({ minW: 512, minH: 512, prewarm: 'cartoon' }), true);
+    HFail.log.length = 0;
+    assert.strictEqual(HFail.G.render(AFail, AFail.ctx, 400, 300, colsFail), false,
+        'GL-6: deferred prewarm link failure must fail cleanly on first render');
+    assert.strictEqual(drawsIn(HFail.log).length, 0,
+        'GL-6: deferred prewarm link failure must emit zero draw calls');
+
+    // Deferred SwiftShader clean prewarm failure falls back to full cartoon shader
+    let cleanFailHits = 0;
+    const HClean = loadMockGL({
+        rendererName: 'Google SwiftShader',
+        linkFail: (_prog, shaders) => {
+            for (const s of shaders) {
+                const src = s.src || '';
+                if (/in vec3 vCol;/.test(src) && !/clipped\(vZv, vFade\)/.test(src)) {
+                    cleanFailHits++;
+                    return true;
+                }
+            }
+            return false;
+        },
+    });
+    const segsClean = HClean.bbSegs(0, 9);
+    const AClean = HClean.mkRenderer(HClean.helix(10), segsClean, { outlineMode: 'none' });
+    const colsClean = segsClean.map(() => ({ r: 120, g: 180, b: 90 }));
+    // Frame 0 triggers deferred detectSoftwareGL(gl) -> softwareGL = true
+    assert.strictEqual(HClean.G.render(AClean, AClean.ctx, 400, 300, colsClean), true);
+    HClean.log.length = 0;
+    assert.strictEqual(HClean.G.prewarmGL({ minW: 512, minH: 512, prewarm: 'cartoon', clean: true }), true);
+    assert.strictEqual(HClean.log.filter((e) => e[0] === 'getProgramParameter').length, 0,
+        'SwiftShader clean prewarm must defer LINK_STATUS check');
+    HClean.log.length = 0;
+    assert.strictEqual(HClean.G.render(AClean, AClean.ctx, 400, 300, colsClean), true,
+        'SwiftShader clean prewarm failure must fall back to full cartoon shader cleanly');
+    assert(cleanFailHits >= 1, `expected cleanFailHits >= 1, got ${cleanFailHits}`);
+    assert(HClean.log.filter((e) => e[0] === 'getProgramParameter').length >= 1,
+        'render after clean prewarm must flush deferred LINK_STATUS check');
+    assert(drawsIn(HClean.log).length >= 1, 'fallback draw after failed clean prewarm must succeed');
+}
+
 console.log('gpu_state: ALL PASSED');

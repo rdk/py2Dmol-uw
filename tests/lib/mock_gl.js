@@ -115,6 +115,7 @@ module.exports = function loadMockGL(treeOrOpts, maybeOpts) {
             log.push(['attachShader', prog && prog.id, sh && sh.id]);
         };
         t.getProgramParameter = (prog, pname) => {
+            log.push(['getProgramParameter', prog && prog.id, pname]);
             if (pname === KNOWN.LINK_STATUS && opts.linkFail) {
                 if (typeof opts.linkFail === 'function') return !opts.linkFail(prog, (prog && prog.shaders) || []);
                 return false;
