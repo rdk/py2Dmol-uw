@@ -670,6 +670,47 @@ assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(2200), 2560
     assert(!gridShared[1]._disposed);
     gridShared[1].dispose();
 
+    // Per-item AbortSignal aborted after parse settles must still block mounting that item
+    {
+        const workers = sb.window.py2dmolWorkers || (sb.window.py2dmolWorkers = {});
+        const origParseTextAsync = workers.parseTextAsync;
+        const itemCtrlA = new sb.AbortController();
+        let releaseItemB = null;
+        let callIdx = 0;
+        workers.parseTextAsync = (payload, opts, fallback) => {
+            const cur = callIdx++;
+            if (cur === 0) {
+                return Promise.resolve().then(() => fallback(payload, opts));
+            }
+            return new Promise((resolve) => {
+                releaseItemB = () => resolve(fallback(payload, opts));
+            });
+        };
+        try {
+            const pGridAbort = sb.window.py2Dmol.mountGridAsync(
+                [
+                    { target: hostElA, text: cifA, options: { signal: itemCtrlA.signal } },
+                    { target: hostGridB, text: cifSingleB },
+                ],
+                { controls: false, play: false, orient: false }
+            );
+            await new Promise((r) => setTimeout(r, 10));
+            itemCtrlA.abort('item-A cancelled post-parse');
+            assert.strictEqual(typeof releaseItemB, 'function', 'item B parser started cleanly');
+            releaseItemB();
+            await assert.rejects(
+                () => pGridAbort,
+                (err) => err && err.name === 'AbortError'
+            );
+            assert.strictEqual(sb.window.py2Dmol.getViewer(hostElA), null,
+                'aborted grid item A must not remain mounted');
+            assert.strictEqual(sb.window.py2Dmol.getViewer(hostGridB), null,
+                'aborted grid must not leave item B mounted');
+        } finally {
+            workers.parseTextAsync = origParseTextAsync;
+        }
+    }
+
     console.log('host_interface: ok');
 })().catch((err) => {
     console.error(err);

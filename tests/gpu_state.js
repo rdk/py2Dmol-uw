@@ -1062,4 +1062,64 @@ function mkTestMesh(vertCount) {
     assert(drawsIn(HClean.log).length >= 1, 'fallback draw after failed clean prewarm must succeed');
 }
 
+// 25. Translucent surfaces without opaque depth keep depthMask=true during DEPTH_BUFFER_BIT clear, and responsive panes cap FBO memory
+{
+    const HMask = loadMockGL({ layers: true });
+    const mesh2 = mkTestMesh(4);
+    const vTrans = HMask.mkRenderer(HMask.helix(8), [], {
+        _surfaceLayers: new Map([
+            ['s0', { id: 's0', enabled: true, opacity: 0.5, style: 'solid', colorMode: 'solid', solidColor: [0.6, 0.7, 0.8], mesh: mesh2 }],
+            ['s1', { id: 's1', enabled: true, opacity: 0.4, style: 'fresnel', colorMode: 'solid', solidColor: [0.8, 0.5, 0.5], mesh: mesh2 }],
+        ]),
+    });
+    vTrans.canvas.width = 320;
+    vTrans.canvas.height = 240;
+    HMask.log.length = 0;
+    assert.strictEqual(HMask.Layers.renderStandalone(vTrans, vTrans.ctx, 320, 240), true,
+        'standalone multi-translucent surface render succeeds');
+    const maskGl = HMask.state.contexts[0];
+    let curDepthMask = true;
+    const clearMasks = [];
+    for (const ev of HMask.log) {
+        if (ev[0] === 'depthMask') curDepthMask = !!ev[1];
+        if (ev[0] === 'clear' && ((ev[1] | 0) & maskGl.DEPTH_BUFFER_BIT)) {
+            clearMasks.push(curDepthMask);
+        }
+    }
+    assert(clearMasks.length >= 2, `expected >= 2 depth clears across two translucent surfaces, got ${clearMasks.length}`);
+    assert(clearMasks.every((m) => m === true), `depthMask must be true on every DEPTH_BUFFER_BIT clear, got ${JSON.stringify(clearMasks)}`);
+    HMask.G.releaseOwner(vTrans);
+    HMask.Layers.releaseOwner(vTrans);
+
+    // 8 responsive 4x MSAA panes (2001..2008 x 1500) must reuse quantized/compatible FBOs under byte pressure
+    const HResp = loadMockGL({ layers: true });
+    const segsR = HResp.bbSegs(0, 9);
+    const colsR = segsR.map(() => ({ r: 100, g: 160, b: 220 }));
+    const meshR = mkTestMesh(4);
+    const respViewers = [];
+    for (let i = 0; i < 8; i++) {
+        const vw = 2001 + i;
+        const vh = 1500;
+        const v = HResp.mkRenderer(HResp.helix(10, i * 0.1), segsR, {
+            _surfaceLayers: new Map([
+                ['s0', { id: 's0', enabled: true, opacity: 0.5, style: 'solid', colorMode: 'solid', solidColor: [0.6, 0.7, 0.8], mesh: meshR }],
+            ]),
+        });
+        v.canvas.width = vw;
+        v.canvas.height = vh;
+        v.canvas.clientWidth = vw;
+        v.canvas.clientHeight = vh;
+        respViewers.push(v);
+    }
+    for (let c = 0; c < 2; c++) {
+        for (const v of respViewers) {
+            assert.strictEqual(HResp.G.render(v, v.ctx, v.canvas.width, v.canvas.height, colsR), true);
+        }
+    }
+    const respStats = HResp.Layers.stats();
+    assert(respStats.fboCount <= 3, `responsive 2001..2008 panes must coalesce FBO buckets, got fboCount=${respStats.fboCount}`);
+    assert(respStats.fboBytes <= 384 * 1024 * 1024, `expected fboBytes <= 384 MiB, got ${respStats.fboBytes}`);
+    assert(respStats.peakFboBytes <= 384 * 1024 * 1024, `expected peakFboBytes <= 384 MiB, got ${respStats.peakFboBytes}`);
+}
+
 console.log('gpu_state: ALL PASSED');

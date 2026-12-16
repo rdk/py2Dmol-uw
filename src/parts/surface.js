@@ -2152,8 +2152,10 @@ function _lookupSurfaceSlot(renderer, idOrArg, explicitId) {
             const mesher = _mesher();
             const noWorker = !!(rawOpts && rawOpts.sync);
             let acqLease = null;
+            let settled = false;
+            let workPromise = null;
 
-            const workPromise = (async () => {
+            workPromise = (async () => {
                 let mesh = null;
                 try {
                     const acq = SURFACE_MESH_CACHE.acquire({
@@ -2207,10 +2209,13 @@ function _lookupSurfaceSlot(renderer, idOrArg, explicitId) {
                     if (typeof resolved.releaseTransient === 'function') resolved.releaseTransient();
                     mesh = acq.hit ? acq.mesh : (acq.synchronous ? acq.mesh : await acq.promise);
                 } catch (err) {
+                    settled = true;
                     if (typeof resolved.releaseTransient === 'function') resolved.releaseTransient();
                     if (this._surfaceInFlightGens.get(id) === gen) {
                         this._surfaceInFlightGens.set(id, 0);
-                        if (this._surfaceInFlightPromises) this._surfaceInFlightPromises.delete(id);
+                        if (this._surfaceInFlightPromises && (!workPromise || this._surfaceInFlightPromises.get(id) === workPromise)) {
+                            this._surfaceInFlightPromises.delete(id);
+                        }
                     }
                     if (!this._disposed && gen === this._surfaceBuildGens.get(id) && slots.get(id) === st) {
                         SURFACE_MESH_CACHE.releaseLease(this, id, acqLease);
@@ -2235,9 +2240,12 @@ function _lookupSurfaceSlot(renderer, idOrArg, explicitId) {
                     throw err;
                 }
 
+                settled = true;
                 if (this._surfaceInFlightGens.get(id) === gen) {
                     this._surfaceInFlightGens.set(id, 0);
-                    if (this._surfaceInFlightPromises) this._surfaceInFlightPromises.delete(id);
+                    if (this._surfaceInFlightPromises && (!workPromise || this._surfaceInFlightPromises.get(id) === workPromise)) {
+                        this._surfaceInFlightPromises.delete(id);
+                    }
                     if (slots.get(id) === st) {
                         st.building = false;
                         st.pendingMeshKey = '';
@@ -2301,7 +2309,9 @@ function _lookupSurfaceSlot(renderer, idOrArg, explicitId) {
                 }
                 return mesh;
             })();
-            this._surfaceInFlightPromises.set(id, workPromise);
+            if (!settled) {
+                this._surfaceInFlightPromises.set(id, workPromise);
+            }
             return workPromise;
         },
 
@@ -2512,61 +2522,76 @@ function _lookupSurfaceSlot(renderer, idOrArg, explicitId) {
 
         _syncSurfaceForCurrentFrame() {
             if (this._disposed || !this._surfaceLayers || this._surfaceLayers.size === 0) return;
-            const curSync = _fillSyncTuple(this, _syncTupleScratch);
-            let pendingSlots = null;
-            for (const [slotId, st] of this._surfaceLayers) {
-                if (!st || !st.enabled || st.atomSource === 'explicit' || st.source === 'isosurface') continue;
-                const cur = this._surfaceBuildGens ? (this._surfaceBuildGens.get(slotId) || 0) : 0;
-                const fl = this._surfaceInFlightGens ? (this._surfaceInFlightGens.get(slotId) || 0) : 0;
-                if (fl && fl === cur) {
-                    if (st._pendingSync && _syncTupleEquals(st._pendingSync, curSync)) continue;
-                } else if (st.mesh && _syncTuplesMatch(st, curSync)) {
-                    continue;
+            try {
+                const curSync = _fillSyncTuple(this, _syncTupleScratch);
+                let pendingSlots = null;
+                for (const [slotId, st] of this._surfaceLayers) {
+                    if (!st || !st.enabled || st.atomSource === 'explicit' || st.source === 'isosurface') continue;
+                    const cur = this._surfaceBuildGens ? (this._surfaceBuildGens.get(slotId) || 0) : 0;
+                    const fl = this._surfaceInFlightGens ? (this._surfaceInFlightGens.get(slotId) || 0) : 0;
+                    if (fl && fl === cur) {
+                        if (st._pendingSync && _syncTupleEquals(st._pendingSync, curSync)) continue;
+                    } else if (st.mesh && _syncTuplesMatch(st, curSync)) {
+                        continue;
+                    }
+                    if (!pendingSlots) pendingSlots = [];
+                    pendingSlots.push([slotId, st]);
                 }
-                if (!pendingSlots) pendingSlots = [];
-                pendingSlots.push([slotId, st]);
-            }
-            // Early return BEFORE building/copying any resolved, aligned, or merged frame
-            if (!pendingSlots) return;
+                // Early return BEFORE building/copying any resolved, aligned, or merged frame
+                if (!pendingSlots) return;
 
-            for (let i = 0; i < pendingSlots.length; i++) {
-                const [slotId, st] = pendingSlots[i];
-                const resolved = _resolveGaussianSurfaceInput(this, st);
-                if (!resolved) {
-                    if (this._surfaceBuildGens) {
-                        this._surfaceBuildGens.set(slotId, (this._surfaceBuildGens.get(slotId) || 0) + 1);
-                    }
-                    if (this._surfaceInFlightGens) this._surfaceInFlightGens.set(slotId, 0);
-                    if (this._surfaceInFlightPromises) this._surfaceInFlightPromises.delete(slotId);
-                    SURFACE_MESH_CACHE.releaseLease(this, slotId);
-                    const hadMesh = !!st.mesh;
-                    st.mesh = null;
-                    st.meshKey = '';
-                    st.pendingMeshKey = '';
-                    st.building = false;
-                    st._pendingSync = null;
-                    if (hadMesh) st.version = (st.version || 0) + 1;
-                    _applySyncTuple(st, curSync);
-                    const layers = (typeof window !== 'undefined') ? window.py2dmolLayers : null;
-                    if (hadMesh && layers && typeof layers.releaseSurface === 'function') {
-                        layers.releaseSurface(this, slotId);
-                    }
-                    continue;
-                }
-                if (st.meshKey === resolved.key && st.mesh) {
-                    if (typeof resolved.releaseTransient === 'function') resolved.releaseTransient();
-                    _applySyncTuple(st, curSync);
-                    continue;
-                }
-                void this.setSurface(slotId, st, resolved).catch(() => {
-                    if (this._surfaceLayers && this._surfaceLayers.get(slotId) === st) {
-                        st._syncObj = null;
-                        st._syncShownSig = '';
-                        st._syncCoordsRef = null;
-                        st._syncCoordsVer = -1;
+                for (let i = 0; i < pendingSlots.length; i++) {
+                    const [slotId, st] = pendingSlots[i];
+                    const resolved = _resolveGaussianSurfaceInput(this, st);
+                    if (!resolved) {
+                        if (this._surfaceBuildGens) {
+                            this._surfaceBuildGens.set(slotId, (this._surfaceBuildGens.get(slotId) || 0) + 1);
+                        }
+                        if (this._surfaceInFlightGens) this._surfaceInFlightGens.set(slotId, 0);
+                        if (this._surfaceInFlightPromises) this._surfaceInFlightPromises.delete(slotId);
+                        SURFACE_MESH_CACHE.releaseLease(this, slotId);
+                        const hadMesh = !!st.mesh;
+                        st.mesh = null;
+                        st.meshKey = '';
+                        st.pendingMeshKey = '';
+                        st.building = false;
                         st._pendingSync = null;
+                        if (hadMesh) st.version = (st.version || 0) + 1;
+                        _applySyncTuple(st, curSync);
+                        const layers = (typeof window !== 'undefined') ? window.py2dmolLayers : null;
+                        if (hadMesh && layers && typeof layers.releaseSurface === 'function') {
+                            layers.releaseSurface(this, slotId);
+                        }
+                        continue;
                     }
-                });
+                    if (st.meshKey === resolved.key && st.mesh) {
+                        if (typeof resolved.releaseTransient === 'function') resolved.releaseTransient();
+                        const curG = this._surfaceBuildGens ? (this._surfaceBuildGens.get(slotId) || 0) : 0;
+                        const flG = this._surfaceInFlightGens ? (this._surfaceInFlightGens.get(slotId) || 0) : 0;
+                        if (flG && flG === curG) {
+                            this._surfaceBuildGens.set(slotId, curG + 1);
+                            this._surfaceInFlightGens.set(slotId, 0);
+                            if (this._surfaceInFlightPromises) this._surfaceInFlightPromises.delete(slotId);
+                            st.building = false;
+                            st.pendingMeshKey = '';
+                            st._pendingSync = null;
+                        }
+                        _applySyncTuple(st, curSync);
+                        continue;
+                    }
+                    void this.setSurface(slotId, st, resolved).catch(() => {
+                        if (this._surfaceLayers && this._surfaceLayers.get(slotId) === st) {
+                            st._syncObj = null;
+                            st._syncShownSig = '';
+                            st._syncCoordsRef = null;
+                            st._syncCoordsVer = -1;
+                            st._pendingSync = null;
+                        }
+                    });
+                }
+            } finally {
+                _syncTupleScratch.obj = null;
+                _syncTupleScratch.coordsRef = null;
             }
         },
     },

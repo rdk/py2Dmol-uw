@@ -437,6 +437,79 @@ const py2Dmol = sb.window.py2Dmol;
     v.dispose();
 }
 
+// 3c. Right-click ignore, control-crossing pan/cleanup reset, touchcancel cleanup, and _inkSettleTimer disposal
+{
+    const el = sb.registerEl('host_gesture_hardening');
+    const v = py2Dmol.show(el, mkCif(6), { controls: false, rotate: false });
+    v._inertiaAllowed = () => false;
+    v.selectionEnabled = true;
+    sb.flushRaf();
+
+    // Right-click (button 2) must not enter drag state
+    sb.setNow(2200);
+    v.canvas.dispatch('mousedown', {
+        button: 2, clientX: 100, clientY: 100,
+        shiftKey: false, ctrlKey: false, metaKey: false, altKey: false,
+        target: v.canvas, preventDefault() {},
+    });
+    assert.strictEqual(v.isDragging, false, 'right-click mousedown must not start drag');
+
+    // Moving onto a DOM control clears isPanning and _activeDragCleanup
+    sb.setNow(2210);
+    v.canvas.dispatch('mousedown', {
+        button: 1, clientX: 100, clientY: 100,
+        shiftKey: false, ctrlKey: false, metaKey: false, altKey: false,
+        target: v.canvas, preventDefault() {},
+    });
+    assert.strictEqual(v.isPanning, true, 'middle-click starts pan');
+    sb.setNow(2220);
+    sb.emitWindowEvent('mousemove', { clientX: 112, clientY: 100, buttons: 4, target: { tagName: 'INPUT' } });
+    assert.strictEqual(v.isDragging, false, 'control crossing ends drag');
+    assert.strictEqual(v.isPanning, false, 'control crossing resets isPanning');
+    assert.strictEqual(v._activeDragCleanup, null, 'control crossing clears _activeDragCleanup');
+
+    // touchcancel flushes coalesced drag render, clears dragging/panning, and zeros spin velocity
+    sb.setNow(2230);
+    v.canvas.dispatch('touchstart', {
+        touches: [{ clientX: 50, clientY: 50 }],
+        target: v.canvas, preventDefault() {},
+    });
+    sb.setNow(2238);
+    v.canvas.dispatch('touchmove', {
+        touches: [{ clientX: 90, clientY: 50 }],
+        target: v.canvas, preventDefault() {},
+    });
+    sb.setNow(2242);
+    v.canvas.dispatch('touchmove', {
+        touches: [{ clientX: 120, clientY: 50 }],
+        target: v.canvas, preventDefault() {},
+    });
+    v.spinVelocityX = 9;
+    v.spinVelocityY = 4;
+    v.canvas.dispatch('touchcancel', { touches: [], target: v.canvas });
+    assert.strictEqual(v.isDragging, false, 'touchcancel resets isDragging');
+    assert.strictEqual(v.isPanning, false, 'touchcancel resets isPanning');
+    assert.strictEqual(v.spinVelocityX, 0, 'touchcancel zeros spinVelocityX');
+    assert.strictEqual(v.spinVelocityY, 0, 'touchcancel zeros spinVelocityY');
+    assert.strictEqual(v._dragNeedsFlush, false, 'touchcancel flushes pending drag render');
+    sb.flushRaf();
+
+    // _onDispose returns working unsubscribe handle, and dispose cancels _inkSettleTimer
+    let extraCleanupCalls = 0;
+    const unsubDisposeHook = v._onDispose(() => { extraCleanupCalls++; });
+    assert.strictEqual(typeof unsubDisposeHook, 'function', '_onDispose returns unsubscribe function');
+    unsubDisposeHook();
+    v.isDragging = true;
+    v._inkSkipped = true;
+    v._scheduleSettle();
+    assert(v._inkSettleTimer !== null, '_scheduleSettle arms _inkSettleTimer');
+    v.dispose();
+    assert.strictEqual(extraCleanupCalls, 0, 'unsubscribed _onDispose callback does not run on dispose');
+    assert.strictEqual(v._inkSettleTimer, null, 'dispose cancels active _inkSettleTimer');
+    v._scheduleSettle();
+    assert.strictEqual(v._inkSettleTimer, null, '_scheduleSettle is a no-op after dispose');
+}
+
 // 4. VIEW-8 + VIEW-11: zero visibility/selection leak across clearAllObjects/removeObject/load; merged load preserves partner
 {
     const el = sb.registerEl('host_clear');

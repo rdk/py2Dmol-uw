@@ -187,14 +187,14 @@ fi
 BUNDLE_PATH="$ROOT/py2Dmol/resources/bundles/py2Dmol.embed.min.js"
 BUNDLE_ARGS=()
 BUILD_SRC_ARGS=()
-if python3 "$ROOT/tools/bundle.py" check >/dev/null 2>&1 && [ -f "$BUNDLE_PATH" ]; then
+if python3 "$ROOT/tools/bundle.py" verify --fast >/dev/null 2>&1 && [ -f "$BUNDLE_PATH" ]; then
   BUNDLE_SHA="$(python3 -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$BUNDLE_PATH")"
   echo "[bench] repo=$ROOT bundle_sha256=$BUNDLE_SHA"
   BUNDLE_ARGS+=(--expect-bundle-sha256 "$BUNDLE_SHA")
   BUILD_SRC_ARGS+=(--build-from-source never)
 else
-  echo "[bench] repo=$ROOT (source-only tree per Q2; building isolated bundle from src/)"
-  BUILD_SRC_ARGS+=(--build-from-source auto)
+  echo "[bench] repo=$ROOT (source-only or unbundled tree; building isolated bundle from src/)"
+  BUILD_SRC_ARGS+=(--build-from-source always)
 fi
 
 LEDGER_FILE="$BENCH_DIR/history/benchmarks.jsonl"

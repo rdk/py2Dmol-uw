@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.2.4 (2026-12-16)
+
+Resolves WebGL2 translucent surface depth-clear and FBO pool byte-budget issues, camera synchronization feedback/silent flight leaks, timer/gesture disposal bugs, surface generation/promise bookkeeping races, grid cancellation edge cases, and stale-bundle benchmarking.
+
+### Fixed
+
+- **Translucent surface depth-clear mask & FBO pool byte pressure (`src/cartoon/paintgl_layers_surface.js`, `src/cartoon/paintgl_layers.js`, `AGENTS.md`).** Restores `gl.depthMask(true)` before `frontFbo`/`peelFbo` `DEPTH_BUFFER_BIT` clears and before leaving `drawSurface()`, preventing unmasked clears with `depthMask(false)`. Adds compatible-bucket reuse under byte pressure and a hard `HARD_MAX_FBO_POOL_BYTES` (`384 MiB`) eviction bound in `_evictBucketsExcept()`, removes released renderers from `fboCycleRenderers`, and updates `AGENTS.md` to reflect `MAX_FBO_BUCKETS = 8` (`tests/gpu_state.js`).
+- **`syncCameras()` key feedback, silent `flyToCamera()`, and cleanup accumulation (`src/parts/camera.js`, `src/parts/orient.js`).** Skips `_activeSyncKey` reuse when a follower resolves a distinct focal length or clamped clip slab so paint-only follower repaints never echo derived values back to the leader, suppresses camera change notifications during intermediate silent `flyToCamera()` frames, and stores the `_onDispose()` unsubscribe callback so repeated `syncCameras` teardowns do not accumulate closures (`tests/camera_state.js`).
+- **Disposal timer leak & interaction termination hardening (`src/core/mol.js`).** Returns an unsubscribe closure from `_onDispose(fn)`, cancels `_inkSettleTimer` and resets gesture flags in `dispose()`, ignores non-left/middle `mousedown` buttons, clears `isPanning` and `_activeDragCleanup` on control-crossing `handleMove`, and flushes/zeroes spin velocity cleanly on `touchend` and `touchcancel` (`tests/viewer_state.js`).
+- **Surface generation/promise races & grid item abort (`src/parts/surface.js`, `src/parts/embed.js`).** Avoids inserting already-settled synchronous surface builds into `_surfaceInFlightPromises`, invalidates pending Frame B builds when `_syncSurfaceForCurrentFrame()` returns to an already-matching Frame A mesh, clears `_syncTupleScratch` references after checks, preserves per-item `AbortSignal` checks through `mountGridAsync()`, and rolls back partial renderer state if `_mountFrames()` throws (`tests/surface_mesher.js`, `tests/host_interface.js`).
+- **Benchmark bundle freshness check (`tools/bench.sh`).** Switches the bundle preflight from `bundle.py check` to `bundle.py verify --fast` and builds from source (`--build-from-source always`) whenever bundles are stale or absent so source edits are never measured against outdated bundles.
+
 ## 3.2.3 (2026-12-16)
 
 Fixes canvas-target `mouseup` drag completion and avoids redundant GPU owner rebinding on cache/station hits.

@@ -863,7 +863,13 @@ function animateRotation(rotationAnimation) {
         }
     }
 
-    renderer.render(rotationAnimation.reason || 'orient-frame');
+    const prevSup = renderer._suppressCameraChange;
+    if (rotationAnimation.silent) renderer._suppressCameraChange = true;
+    try {
+        renderer.render(rotationAnimation.reason || 'orient-frame');
+    } finally {
+        renderer._suppressCameraChange = prevSup;
+    }
     rotationAnimation._rafId = requestAnimationFrame(() => animateRotation(rotationAnimation));
 }
 

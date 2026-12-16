@@ -51,6 +51,7 @@ const _layerPassScratch = {
 const MAX_FBO_BUCKETS = 8;
 const HARD_MAX_FBO_BUCKETS = 16;
 const MAX_FBO_POOL_BYTES = 256 * 1024 * 1024;
+const HARD_MAX_FBO_POOL_BYTES = 384 * 1024 * 1024;
 const fboPool = new Map();
 const fboByHandle = new WeakMap();
 const fboCycleRenderers = new Set();
@@ -87,6 +88,11 @@ function _bucketBytes(b) {
     return bytes;
 }
 
+function _estimateSceneFboBytes(w, h, wantMsaa) {
+    const px = Math.max(1, w | 0) * Math.max(1, h | 0);
+    return px * (wantMsaa ? 48 : 16);
+}
+
 function _currentFboBytes() {
     let total = 0;
     for (const b of fboPool.values()) total += _bucketBytes(b);
@@ -110,8 +116,8 @@ function _evictBucketsExcept(gl, keepKey) {
         fboPool.delete(victimKey);
         _deleteFboBucket(gl, victimB);
     }
-    // Pass 2: hard upper bound across extreme distinct bucket counts
-    while (fboPool.size > HARD_MAX_FBO_BUCKETS && fboPool.size > 1) {
+    // Pass 2: hard upper bound across extreme distinct bucket counts or active byte pressure
+    while ((fboPool.size > HARD_MAX_FBO_BUCKETS || _currentFboBytes() > HARD_MAX_FBO_POOL_BYTES) && fboPool.size > 1) {
         let evicted = false;
         for (const [k, oldB] of fboPool.entries()) {
             if (k === keepKey) continue;
@@ -252,18 +258,39 @@ function _ensureSceneFbo(gl, w, h, wantMsaa, B) {
     const maxDim = (B && typeof B.maxBackingDim === 'function') ? B.maxBackingDim() : 4096;
     const ew = Math.min(maxDim, Math.max(1, Math.round(w)));
     const eh = Math.min(maxDim, Math.max(1, Math.round(h)));
-    const exactKey = `${ew}x${eh}:${wantMsaa ? 1 : 0}`;
+    const msaaSuffix = wantMsaa ? ':1' : ':0';
+    const exactKey = `${ew}x${eh}${msaaSuffix}`;
     let bw = ew, bh = eh, key = exactKey;
     let b = fboPool.get(exactKey);
     if (!b) {
         const qw = _fboBucketDim(ew, B);
         const qh = _fboBucketDim(eh, B);
-        const qKey = `${qw}x${qh}:${wantMsaa ? 1 : 0}`;
+        const qKey = `${qw}x${qh}${msaaSuffix}`;
         const qb = qKey !== exactKey ? fboPool.get(qKey) : null;
+        const estBytes = _estimateSceneFboBytes(ew, eh, wantMsaa);
+        const underPressure =
+            fboPool.size >= MAX_FBO_BUCKETS ||
+            (fboPool.size > 0 && (_currentFboBytes() + estBytes) > MAX_FBO_POOL_BYTES);
         if (qb) {
             bw = qw; bh = qh; key = qKey; b = qb;
-        } else if (fboPool.size >= MAX_FBO_BUCKETS) {
-            bw = qw; bh = qh; key = qKey;
+        } else if (underPressure) {
+            let bestCand = null;
+            let bestPx = Infinity;
+            for (const cand of fboPool.values()) {
+                if (!cand || !cand.key || !cand.key.endsWith(msaaSuffix)) continue;
+                if (cand.w >= ew && cand.h >= eh && cand.w <= qw && cand.h <= qh) {
+                    const px = cand.w * cand.h;
+                    if (px < bestPx) {
+                        bestPx = px;
+                        bestCand = cand;
+                    }
+                }
+            }
+            if (bestCand) {
+                bw = bestCand.w; bh = bestCand.h; key = bestCand.key; b = bestCand;
+            } else {
+                bw = qw; bh = qh; key = qKey;
+            }
         }
     }
     if (b) {
@@ -822,6 +849,7 @@ window.py2dmolLayers = {
         const pts = _pts();
         if (pts) pts.releaseOwner(gl, canDel, renderer);
         activeOwners.delete(renderer);
+        fboCycleRenderers.delete(renderer);
         _cleanupEmptyFboPool(gl, canDel);
     },
 

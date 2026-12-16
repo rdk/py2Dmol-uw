@@ -2260,12 +2260,24 @@ function initializePy2DmolViewer(containerElement, viewerId) {
          * one line, beside the line that takes it.
          */
         _onDispose(fn) {
-            if (this._disposed) { try { fn(); } catch (_) {} return; }
-            (this._cleanups || (this._cleanups = [])).push(fn);
+            if (this._disposed) { try { fn(); } catch (_) {} return () => undefined; }
+            const cleanups = this._cleanups || (this._cleanups = []);
+            cleanups.push(fn);
+            return () => {
+                if (!this._cleanups) return;
+                const idx = this._cleanups.indexOf(fn);
+                if (idx >= 0) this._cleanups.splice(idx, 1);
+            };
         }
 
         dispose() {
             this._disposed = true;
+            this.isDragging = false;
+            this.isPanning = false;
+            this.isZooming = false;
+            this.spinVelocityX = 0;
+            this.spinVelocityY = 0;
+            this._inkSkipped = false;
             if (typeof window !== 'undefined' && window.py2dmolOrient && typeof window.py2dmolOrient.cancelOrient === 'function') {
                 try { window.py2dmolOrient.cancelOrient(this); } catch (_) {}
             }
@@ -2299,6 +2311,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             this.stopAnimation();
             if (this.zoomTimeout) { clearTimeout(this.zoomTimeout); this.zoomTimeout = null; }
             if (this._aoSettleTimer) { clearTimeout(this._aoSettleTimer); this._aoSettleTimer = null; }
+            if (this._inkSettleTimer) { clearTimeout(this._inkSettleTimer); this._inkSettleTimer = null; }
             if (this._unseenRO) { this._unseenRO.disconnect(); this._unseenRO = null; }
             if (Array.isArray(this._heatmapPool)) {
                 for (const slot of this._heatmapPool) {
@@ -2852,6 +2865,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
 
             onCanvas('mousedown', (e) => {
                 if (e.target !== this.canvas) return;
+                if (typeof e.button === 'number' && e.button !== 0 && e.button !== 1) return;
 
                 // PAN instead of rotate on the middle button, or Cmd/Ctrl with
                 // the left - the same two gestures PyMOL uses. preventDefault
@@ -2889,9 +2903,9 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                     // Stop canvas drag if interacting with controls
                     const tagName = e.target.tagName;
                     if (tagName === 'INPUT' || tagName === 'SELECT' || tagName === 'BUTTON') {
+                        cleanupDrag();
                         this.isDragging = false;
-                        window.removeEventListener('mousemove', handleMove);
-                        window.removeEventListener('mouseup', handleUp);
+                        this.isPanning = false;
                         return;
                     }
 
@@ -3258,9 +3272,6 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                         this.render('touchend: large molecule');
                     }
 
-                    // Restart animate loop after dragging ends (needed for inertia and auto-rotation)
-                    this.ensureAnimationLoop();
-
                     const now = performance.now();
                     const timeDelta = now - this.lastDragTime;
 
@@ -3269,6 +3280,11 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                         this.spinVelocityY = 0;
                     }
                     // Else, the velocity from the last touchmove is used by the animate loop
+
+                    // Restart animate loop after dragging ends only if inertia, play, or auto-rotation needs it
+                    if (this.autoRotate || this.isPlaying || Math.abs(this.spinVelocityX) > 1e-4 || Math.abs(this.spinVelocityY) > 1e-4) {
+                        this.ensureAnimationLoop();
+                    }
                 }
 
                 // Handle end of pinch
@@ -3276,33 +3292,31 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                     this.initialPinchDistance = 0;
                 }
 
-                // If all touches are up, reset dragging
+                // If all touches are up, reset remaining gesture flags
                 if (e.touches.length === 0) {
-                    const wasDragging = this.isDragging;
                     this.isDragging = false;
-
-                    // Clear shadow cache when dragging ends (shadows need recalculation)
-                    if (wasDragging) {
-                        this._invalidateShadowCache();
-                        this.lastShadowRotationMatrix = null; // Force recalculation
-                    }
-
-                    // Restart animation loop if it was stopped
-                    this.ensureAnimationLoop();
+                    this.isPanning = false;
                 }
             });
 
             onCanvas('touchcancel', (e) => {
                 // Handle touch cancellation (e.g., system gesture interference)
                 if (this.isDragging) {
+                    this._flushDragRender();
                     this.isDragging = false;
+                    this.isPanning = false;
+                    this.spinVelocityX = 0;
+                    this.spinVelocityY = 0;
 
                     // Clear shadow cache when dragging ends (shadows need recalculation)
                     this._invalidateShadowCache();
                     this.lastShadowRotationMatrix = null; // Force recalculation
 
-                    // Restart animation loop
-                    this.ensureAnimationLoop();
+                    if (this.autoRotate || this.isPlaying) {
+                        this.ensureAnimationLoop();
+                    }
+                } else {
+                    this.isPanning = false;
                 }
                 this.initialPinchDistance = 0;
             });
@@ -14553,8 +14567,11 @@ function initializePy2DmolViewer(containerElement, viewerId) {
          * until something unrelated redrew.
          */
         _scheduleSettle() {
+            if (this._disposed) return;
             clearTimeout(this._inkSettleTimer);
             this._inkSettleTimer = setTimeout(() => {
+                this._inkSettleTimer = null;
+                if (this._disposed) return;
                 if (this.isDragging || this.isZooming) {
                     this._scheduleSettle();
                     return;

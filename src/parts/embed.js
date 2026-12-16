@@ -379,7 +379,7 @@ async function mountGridAsync(items, options) {
             const parseMerged = itemSignal ? Object.assign({}, merged, { signal: itemSignal }) : merged;
             delete merged.signal;
             const payload = item.data !== undefined ? item.data : item.text;
-            return framesFromTextAsync(payload, parseMerged).then((frames) => ({ item, frames, merged }));
+            return framesFromTextAsync(payload, parseMerged).then((frames) => ({ item, frames, merged, itemSignal }));
         });
         const resolved = new Array(list.length);
         const pending = parsedTasks.map((p, idx) => p.then((val) => { resolved[idx] = val; }));
@@ -413,6 +413,10 @@ async function mountGridAsync(items, options) {
                     throw _abortedError('py2Dmol.mountGridAsync', globalSignal);
                 }
                 const entry = resolved[idx];
+                if (entry.itemSignal && entry.itemSignal.aborted) {
+                    cleanupMountedPartial();
+                    throw _abortedError('py2Dmol.mountGridAsync', entry.itemSignal);
+                }
                 const tgt = typeof entry.item.target === 'string'
                     ? document.getElementById(entry.item.target) : entry.item.target;
                 if (!tgt) throw new Error('py2Dmol.mountGridAsync: missing target at index ' + idx);
@@ -600,43 +604,52 @@ function _mountFrames(el, _requestedId, frames, opts) {
     if (releaseEmbedCss && typeof renderer._onDispose === 'function') {
         renderer._onDispose(releaseEmbedCss);
     }
-    attach(renderer);
-    // ...the Style panel only when asked; the play strip is part of the shell
-    // and the renderer hides it itself when there is nothing to play.
-    if (wantsChrome && !opts.controls) {
-        const col = el.querySelector('#rightPanelContainer');
-        if (col) col.hidden = true;
-    }
-    // Orient is wired by wireViewerUI, from viewer.html's markup and this
-    // shell's alike - it used to be wired HERE, on the reasoning that only
-    // index.html has an #objectSelect to ask which object. viewer.html has one
-    // too, so that was never the difference and the notebook was simply
-    // missing the button. Wiring it in both places fired the flight twice.
-    // CLICKING PICKS A RESIDUE, which the renderer keeps off by default and an
-    // embed wants on.
-    //
-    // The default is false for the NOTEBOOK's sake, and the reason is written
-    // beside it: viewer.py's page has no sequence strip and no selection panel,
-    // so a click there changed a selection with no way to see it, act on it or
-    // clear it. None of that holds here. The halo paints on the canvas itself,
-    // clicking the background clears, and select() and orient() are on the API
-    // - a picked residue is something an embed can both show and use.
-    //
-    // So the switch follows the same rule it always did: it belongs to whoever
-    // can show the result. That is now this entry point too.
-    renderer.selectionEnabled = opts.select !== false;
-    if (opts.render === false) {
-        renderer._batchDepth = (renderer._batchDepth || 0) + 1;
-        try {
-            loadFrames(renderer, frames, opts.name || 'structure', opts.orient !== false);
-        } finally {
-            renderer._batchDepth -= 1;
-            renderer._batchPendingReason = null;
+    try {
+        attach(renderer);
+        // ...the Style panel only when asked; the play strip is part of the shell
+        // and the renderer hides it itself when there is nothing to play.
+        if (wantsChrome && !opts.controls) {
+            const col = el.querySelector('#rightPanelContainer');
+            if (col) col.hidden = true;
         }
-    } else {
-        loadFrames(renderer, frames, opts.name || 'structure', opts.orient !== false);
+        // Orient is wired by wireViewerUI, from viewer.html's markup and this
+        // shell's alike - it used to be wired HERE, on the reasoning that only
+        // index.html has an #objectSelect to ask which object. viewer.html has one
+        // too, so that was never the difference and the notebook was simply
+        // missing the button. Wiring it in both places fired the flight twice.
+        // CLICKING PICKS A RESIDUE, which the renderer keeps off by default and an
+        // embed wants on.
+        //
+        // The default is false for the NOTEBOOK's sake, and the reason is written
+        // beside it: viewer.py's page has no sequence strip and no selection panel,
+        // so a click there changed a selection with no way to see it, act on it or
+        // clear it. None of that holds here. The halo paints on the canvas itself,
+        // clicking the background clears, and select() and orient() are on the API
+        // - a picked residue is something an embed can both show and use.
+        //
+        // So the switch follows the same rule it always did: it belongs to whoever
+        // can show the result. That is now this entry point too.
+        renderer.selectionEnabled = opts.select !== false;
+        if (opts.render === false) {
+            renderer._batchDepth = (renderer._batchDepth || 0) + 1;
+            try {
+                loadFrames(renderer, frames, opts.name || 'structure', opts.orient !== false);
+            } finally {
+                renderer._batchDepth -= 1;
+                renderer._batchPendingReason = null;
+            }
+        } else {
+            loadFrames(renderer, frames, opts.name || 'structure', opts.orient !== false);
+        }
+        return renderer;
+    } catch (err) {
+        try {
+            if (typeof renderer.dispose === 'function' && !renderer._disposed) {
+                renderer.dispose();
+            }
+        } catch (_) {}
+        throw err;
     }
-    return renderer;
 }
 
 // --- the optional chrome ----------------------------------------------------

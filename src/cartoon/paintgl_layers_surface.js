@@ -648,6 +648,7 @@ function drawSurface(gl, renderer, params, bucket, st, forceWireOnly, preCls, au
     } else {
         gl.bindFramebuffer(gl.FRAMEBUFFER, bucket.frontFbo);
         gl.clearDepth(1.0);
+        gl.depthMask(true);
         if (bucket.w > params.w || bucket.h > params.h) {
             gl.enable(gl.SCISSOR_TEST);
             gl.scissor(0, 0, params.w, params.h);
@@ -690,6 +691,7 @@ function drawSurface(gl, renderer, params, bucket, st, forceWireOnly, preCls, au
         gl.bindFramebuffer(gl.FRAMEBUFFER, bucket.peelFbo);
         gl.viewport(0, 0, params.w, params.h);
         gl.clearDepth(1.0);
+        gl.depthMask(true);
         if (bucket.w > params.w || bucket.h > params.h) {
             gl.enable(gl.SCISSOR_TEST);
             gl.scissor(0, 0, params.w, params.h);
@@ -771,6 +773,7 @@ function drawSurface(gl, renderer, params, bucket, st, forceWireOnly, preCls, au
     if (st.style === 'mesh') {
         _drawSurfaceWire(gl, rec, st, palTex, cm, shared);
     }
+    gl.depthMask(true);
 }
 
 function extentForSurfaces(renderer, cx, cy, cz) {

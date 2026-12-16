@@ -913,6 +913,63 @@ function makeMockRenderer() {
         stop2.dispose();
     }
 
+    // Regression checks: focal-length feedback isolation, silent flyToCamera frames, and _onDispose cleanup
+    {
+        const sLeader = makeMockRenderer();
+        const sFollower = makeMockRenderer();
+        sLeader.viewerState.extent = 25;
+        sLeader.viewerState.center = { x: 0, y: 0, z: 0 };
+        sLeader.viewerState.focalLength = 200;
+        sLeader.viewerState.ortho = 0.2;
+        sFollower.viewerState.extent = 25;
+        sFollower.viewerState.center = { x: 0, y: 0, z: 0 };
+        sFollower.viewerState.focalLength = 200;
+        sFollower.viewerState.ortho = 0.8;
+        sFollower.objectsData.prot.maxExtent = 60;
+        sFollower.objectsData.prot.stdDev = 35;
+
+        const stopFl = sandbox.window.py2Dmol.syncCameras([sLeader, sFollower], {
+            motion: false,
+            initialSync: true,
+            statusThrottleMs: 0,
+        });
+        assert(Math.abs(sFollower.getCamera().focalLength - 200) > 1,
+            'test setup: follower derives distinct effective focalLength');
+        sFollower.render('paint-only');
+        assert(Math.abs(sLeader.getCamera().focalLength - 200) < 1e-6,
+            `syncCameras must not push derived follower focalLength back to leader (got ${sLeader.getCamera().focalLength})`);
+        stopFl.dispose();
+
+        // Repeated syncCameras().dispose() must not accumulate _cleanups on long-lived viewers
+        const baseCleanups = (sLeader._cleanups || []).length;
+        for (let i = 0; i < 5; i++) {
+            const unsub = sandbox.window.py2Dmol.syncCameras([sLeader, sFollower], { motion: false });
+            unsub.dispose();
+        }
+        assert.strictEqual((sLeader._cleanups || []).length, baseCleanups,
+            'repeated syncCameras create/dispose cycles must not accumulate _cleanups');
+
+        // Silent animated flyToCamera must emit zero intermediate or final onCameraChange callbacks
+        rafQueue.length = 0;
+        nowMs = 6000;
+        const silentCamEvents = [];
+        const unsubCam = sLeader.onCameraChange((c, reason) => silentCamEvents.push({ c, reason }), { debounceMs: 0 });
+        sLeader.setCamera({ v: 1, rotation: [[0, 1, 0], [-1, 0, 0], [0, 0, 1]], zoom: 1.8 }, {
+            animate: true,
+            durationMs: 300,
+            silent: true,
+        });
+        nowMs = 6080;
+        if (rafQueue.length) rafQueue.shift()();
+        nowMs = 6160;
+        if (rafQueue.length) rafQueue.shift()();
+        nowMs = 6400;
+        while (rafQueue.length) rafQueue.shift()();
+        assert.strictEqual(silentCamEvents.length, 0,
+            `silent animated flyToCamera must emit 0 onCameraChange events (got ${silentCamEvents.length})`);
+        unsubCam();
+    }
+
     console.log('PASS onCameraChange silent suppression, M6/H5/L6 checks, worldToScreen & opt-in persistence');
     console.log('camera_state: ok');
 })();

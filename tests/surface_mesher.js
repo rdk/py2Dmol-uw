@@ -2171,6 +2171,71 @@ function makeRenderer(frames) {
                 cache.clear();
             }
 
+            // SURF-17: synchronous surface completion leaves _surfaceInFlightPromises empty,
+            // and returning A -> B -> A invalidates an obsolete in-flight Frame B generation
+            {
+                cache.clear();
+                const rSyncProm = makeRenderer([mkSmallFrame(120)]);
+                const syncProm = rSyncProm.setSurface({ preset: 'coarse', sync: true });
+                assert.strictEqual(
+                    rSyncProm._surfaceInFlightPromises ? rSyncProm._surfaceInFlightPromises.size : 0,
+                    0,
+                    'SURF-17: synchronous setSurface completion must not leak resolved promise into _surfaceInFlightPromises'
+                );
+                await syncProm;
+                rSyncProm.dispose();
+                cache.clear();
+
+                const frameA = mkSmallFrame(200);
+                const frameB = mkSmallFrame(240, 2);
+                const rRace = makeRenderer([frameA, frameB]);
+                const meshA = await rRace.setSurface({ preset: 'coarse', sync: true });
+                assert(meshA, 'SURF-17 setup: Frame A mesh built');
+                const meshAKey = rRace._surfaceLayers.get('default').meshKey;
+
+                let resolveDeferredB = null;
+                let deferredStarted = false;
+                sandbox.window.py2dmolWorkers = {
+                    isSupported: () => true,
+                    buildSurfaceAsync: () => {
+                        deferredStarted = true;
+                        return new Promise((resolve) => { resolveDeferredB = resolve; });
+                    },
+                };
+                try {
+                    rRace.currentFrame = 1;
+                    rRace.coords = frameB.coords;
+                    rRace._syncSurfaceForCurrentFrame();
+                    assert.strictEqual(deferredStarted, true, 'SURF-17 setup: Frame B started async surface build');
+                    const genB = rRace._surfaceBuildGens.get('default');
+
+                    // Switch back to Frame A while B is still pending
+                    rRace.currentFrame = 0;
+                    rRace.coords = frameA.coords;
+                    rRace._syncSurfaceForCurrentFrame();
+                    const genAfterReturn = rRace._surfaceBuildGens.get('default');
+                    assert(genAfterReturn > genB, 'SURF-17: returning to Frame A invalidates pending Frame B generation');
+                    assert.strictEqual(rRace._surfaceLayers.get('default').building, false,
+                        'SURF-17: returning to already-matching Frame A clears building flag');
+
+                    // Deferred B completes later; must NOT overwrite Frame A mesh or re-enable building
+                    const dummyB = mesher.buildGaussianSurface({
+                        coords: Float32Array.from([10, 0, 0, 13.8, 0, 0, 10, 3.8, 0]),
+                        owners: Int32Array.from([0, 1, 2]),
+                        chains: Int32Array.from([0, 0, 0]),
+                    }, { iso: 0.25, spacing: 1.5, sync: true });
+                    resolveDeferredB(dummyB);
+                    await new Promise((r) => setTimeout(r, 15));
+                    assert.strictEqual(rRace._surfaceLayers.get('default').meshKey, meshAKey,
+                        'SURF-17: obsolete Frame B completion must not replace Frame A mesh');
+                    assert.strictEqual(rRace._surfaceLayers.get('default').building, false);
+                } finally {
+                    delete sandbox.window.py2dmolWorkers;
+                    rRace.dispose();
+                    cache.clear();
+                }
+            }
+
             // SURF-14: scattered points smoothPasses: null -> 1 pass (matches omitted); smoothPasses: 0 -> 0 passes
             const sPts = [];
             const sVals = [];

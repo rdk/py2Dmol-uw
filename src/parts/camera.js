@@ -491,8 +491,12 @@ function _syncApplyCamera(renderer, cam, opts) {
     const renderReason = opts.silent ? 'camera-sync' : (opts.syncReason || opts.reason || 'camera-set');
     const prevSyncTok = renderer._activeSyncToken;
     const prevSyncKey = renderer._activeSyncKey;
+    const syncFocalOk = (!cam.focalLength && r.wholeScene)
+        || (cam.focalLength > 0 && r.focalLength > 0 && Math.abs(r.focalLength - cam.focalLength) < 1e-3);
+    const syncClipOk = !r.partial.clipExplicit || !r.clip || (r.clip[0] >= r.clip[1] + 0.5);
+    const canReuseSyncKey = !!(opts && opts._syncKey && syncFocalOk && syncClipOk);
     if (opts && opts._syncToken) renderer._activeSyncToken = opts._syncToken;
-    if (opts && opts._syncKey) renderer._activeSyncKey = opts._syncKey;
+    renderer._activeSyncKey = canReuseSyncKey ? opts._syncKey : null;
     try {
         if (typeof renderer.batch === 'function') {
             renderer.batch(() => {
@@ -751,7 +755,8 @@ function syncCameras(viewers, opts = {}) {
         }
 
         if (typeof src._onDispose === 'function') {
-            src._onDispose(() => removeMember(src));
+            const unsubDispose = src._onDispose(() => removeMember(src));
+            if (typeof unsubDispose === 'function') fns.push(unsubDispose);
         }
     }
 
