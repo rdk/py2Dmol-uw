@@ -97,7 +97,8 @@ function finishDragGesture(renderer, opts) {
 
     const now = performance.now();
     const timeDelta = now - renderer.lastDragTime;
-    if (!allowInertia || timeDelta > 100) {
+    if (!allowInertia || timeDelta > 100
+        || (Math.abs(renderer.spinVelocityX || 0) <= 1e-4 && Math.abs(renderer.spinVelocityY || 0) <= 1e-4)) {
         renderer.spinVelocityX = 0;
         renderer.spinVelocityY = 0;
         if (renderer._needsAOSettle && typeof renderer._scheduleAOSettle === 'function') {
@@ -219,7 +220,6 @@ window.py2dmolMolParts.push({
                     cancel: false,
                     flushRender: true,
                     allowInertia: true,
-                    forceEnsureLoop: true,
                 });
             };
 

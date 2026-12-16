@@ -309,6 +309,37 @@ def main():
                 const rotDiffAB = camA && camB ? rotDiff(camA.rotation, camB.rotation) : 999;
                 const rotDiffAC = camA && camC ? rotDiff(camA.rotation, camC.rotation) : 999;
 
+                // Measure live per-frame sync lag (0 phase lock) when dragging Pane B then Pane C
+                async function measurePaneMidDragLag(pane) {
+                    const pr = pane.canvas.getBoundingClientRect();
+                    const px = pr.left + pr.width * 0.5;
+                    const py = pr.top + pr.height * 0.5;
+                    let maxLag = 0;
+                    pane.canvas.dispatchEvent(new MouseEvent('mousedown', {
+                        bubbles: true, cancelable: true, clientX: px, clientY: py, button: 0,
+                    }));
+                    for (let f = 1; f <= 8; f++) {
+                        window.dispatchEvent(new MouseEvent('mousemove', {
+                            bubbles: true, cancelable: true, clientX: px + f * 6, clientY: py + 2,
+                        }));
+                        const ca = vs.cmpA.getCamera();
+                        const cb = vs.cmpB.getCamera();
+                        const cc = vs.cmpC.getCamera();
+                        if (ca && cb && cc) {
+                            maxLag = Math.max(maxLag, rotDiff(ca.rotation, cb.rotation), rotDiff(ca.rotation, cc.rotation));
+                        }
+                        await raf();
+                    }
+                    window.dispatchEvent(new MouseEvent('mouseup', {
+                        bubbles: true, cancelable: true, clientX: px + 48, clientY: py + 2,
+                    }));
+                    return maxLag;
+                }
+                const midDragLagB = await measurePaneMidDragLag(vs.cmpB);
+                const midDragLagC = await measurePaneMidDragLag(vs.cmpC);
+                vs.cmpC.spinVelocityX = 0;
+                vs.cmpC.spinVelocityY = 0;
+
                 // Switch Pane B immediately to propensity (must work offline without network wait)
                 const selB = document.getElementById('cmpSelectB');
                 selB.value = 'atom_table.apRawValids';
@@ -355,6 +386,8 @@ def main():
                     motion,
                     rotDiffAB,
                     rotDiffAC,
+                    midDragLagB,
+                    midDragLagC,
                     propStatus,
                     groupInk,
                     pockInk,
@@ -382,6 +415,9 @@ def main():
         assert mot == dur, f"Expected all drag renders to use motion tier, got motion={mot} vs during={dur}"
         assert p2_res["rotDiffAB"] < 1e-5 and p2_res["rotDiffAC"] < 1e-5, (
             f"Synced rotations diverged: AB={p2_res['rotDiffAB']} AC={p2_res['rotDiffAC']}"
+        )
+        assert p2_res["midDragLagB"] < 1e-4 and p2_res["midDragLagC"] < 1e-4, (
+            f"Mid-drag 1-frame phase lag detected: B={p2_res['midDragLagB']} C={p2_res['midDragLagC']}"
         )
         assert "Pane B=atom_table.apRawValids" in p2_res["propStatus"], (
             f"Propensity feature switch failed: {p2_res['propStatus']}"

@@ -209,25 +209,44 @@ const _linkAbortSignals = (signals, cleanups) => {
  * chrome, `orient` for the best view on load, `select` for click-to-pick.
  * Pass `false` to any of them to get the bare behaviour back.
  */
+function _isPreparsedFrameObject(input) {
+    return !!(input
+        && typeof input === 'object'
+        && !Array.isArray(input)
+        && !ArrayBuffer.isView(input)
+        && !(typeof ArrayBuffer !== 'undefined' && input instanceof ArrayBuffer)
+        && Array.isArray(input.coords));
+}
+
+function _normalizePreparsedFrames(input) {
+    if (_isPreparsedFrameObject(input)) {
+        return [Object.assign({}, input)];
+    }
+    if (Array.isArray(input) && input.length > 0 && input.every(_isPreparsedFrameObject)) {
+        return input.map((frame) => Object.assign({}, frame));
+    }
+    return null;
+}
+
 function _isValidStructureInput(input) {
     if (typeof input === 'string') return input.trim().length > 0;
     if (typeof isBinaryCifInput === 'function' && isBinaryCifInput(input)) {
         return (input.byteLength | 0) > 0;
     }
-    return false;
+    return !!_normalizePreparsedFrames(input);
 }
 
 function show(target, text, options) {
     const el = typeof target === 'string' ? document.getElementById(target) : target;
     if (!el) throw new Error('py2Dmol.show: no such element: ' + target);
     if (!_isValidStructureInput(text)) {
-        throw new Error('py2Dmol.show: needs the text of a PDB/mmCIF file or BinaryCIF bytes');
+        throw new Error('py2Dmol.show: needs the text of a PDB/mmCIF file, BinaryCIF bytes, or parsed frame data');
     }
     const opts = options || {};
     if (opts.async) return showAsync(el, text, opts);
 
     _claimMount(el);
-    const frames = framesFromText(text, opts);
+    const frames = _normalizePreparsedFrames(text) || framesFromText(text, opts);
     return _mountFrames(el, null, frames, opts);
 }
 
@@ -235,7 +254,7 @@ async function showAsync(target, text, options) {
     const el = typeof target === 'string' ? document.getElementById(target) : target;
     if (!el) throw new Error('py2Dmol.showAsync: no such element: ' + target);
     if (!_isValidStructureInput(text)) {
-        throw new Error('py2Dmol.showAsync: needs the text of a PDB/mmCIF file or BinaryCIF bytes');
+        throw new Error('py2Dmol.showAsync: needs the text of a PDB/mmCIF file, BinaryCIF bytes, or parsed frame data');
     }
     const opts = options || {};
     const callerSignal = opts.signal || null;
@@ -271,7 +290,8 @@ async function showAsync(target, text, options) {
     const combinedSignal = localAc ? localAc.signal : callerSignal;
     const parseOpts = combinedSignal ? Object.assign({}, opts, { signal: combinedSignal }) : opts;
     try {
-        const frames = await _awaitWithAbort(
+        const preFrames = _normalizePreparsedFrames(text);
+        const frames = preFrames || await _awaitWithAbort(
             framesFromTextAsync(text, parseOpts),
             combinedSignal,
             () => (abortedByCaller || (callerSignal && callerSignal.aborted))
@@ -379,7 +399,11 @@ async function mountGridAsync(items, options) {
             const parseMerged = itemSignal ? Object.assign({}, merged, { signal: itemSignal }) : merged;
             delete merged.signal;
             const payload = item.data !== undefined ? item.data : item.text;
-            return framesFromTextAsync(payload, parseMerged).then((frames) => ({ item, frames, merged, itemSignal }));
+            const preFrames = _normalizePreparsedFrames(payload);
+            const parsePromise = preFrames
+                ? Promise.resolve(preFrames)
+                : framesFromTextAsync(payload, parseMerged);
+            return parsePromise.then((frames) => ({ item, frames, merged, itemSignal }));
         });
         const resolved = new Array(list.length);
         const pending = parsedTasks.map((p, idx) => p.then((val) => { resolved[idx] = val; }));
@@ -1260,7 +1284,7 @@ function attach(renderer) {
  * avoid mixing data".
  */
 function load(renderer, text, name, orient, opts) {
-    return loadFrames(renderer, framesFromText(text, opts), name, orient);
+    return loadFrames(renderer, _normalizePreparsedFrames(text) || framesFromText(text, opts), name, orient);
 }
 
 /** ...and the same once the text has already been read. */

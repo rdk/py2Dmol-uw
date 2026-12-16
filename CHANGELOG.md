@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.3.2 (2026-12-16)
+
+Fixes a 1-frame `py2Dmol.syncCameras()` phase-lock lag during drags and orient handoffs, restores drag inertia clamping, adds direct pre-parsed frame support to `show()` / `showAsync()` / `mountGridAsync()` / `load()`, and modernizes the P2Rank and surface showcase pages.
+
+### Fixed & Updated
+
+- **Zero-lag `syncCameras()` phase alignment and orient handoff (`src/parts/camera.js`, `tests/camera_state.js`).** Flushes coalesced trailing updates in `scheduleBroadcast` via `pushNow(...)` without re-arming a recursive cooldown `rAF`, cancels any pending sync `rafId` inside `onInteract`, and invokes `window.py2dmolOrient.cancelOrient(peer)` so peer orientation flights stop cleanly when dragging another pane (`tests/camera_state.js`, `tests/showcase_sync_browser.py`).
+- **Idle click / zero-velocity AO settle (`src/parts/interaction.js`).** Triggers AO settle whenever velocity is zeroed in `finishDragGesture()` and omits `forceEnsureLoop: true` on `finishMouseDrag()` so static clicks do not wake an idle animation loop (`tests/viewer_state.js`).
+- **Pre-parsed frame mounting and public TypeScript parity (`src/parts/embed.js`, `types/py2dmol.embed.d.ts`, `tests/host_interface.js`).** Adds `_normalizePreparsedFrames()` so `show()`, `showAsync()`, `mountGridAsync()`, and `load()` accept single or array pre-parsed frame objects (shallow-cloned without mutating caller objects) and declares `Py2DmolShowInput` in `types/py2dmol.embed.d.ts`.
+- **P2Rank & surface showcase synchronization and API hygiene (`examples/p2rank-visualization-examples.html`, `examples/surface-pointcloud-camera.html`).** Animates Section 5 Synced Flights smoothly across all 3 panes via `syncCameras`, disables startup background `v-micro` fly animation during initial boot, parses CIF frames once via `py2Dmol.framesFromText()`, replaces private `obj.color = null` writes with `clearObjectColors()`, and nests `gpuDirectGroup` / `gpuDirectMode` / `scratchMinH` canonically under `rendering`.
+
 ## 3.3.1 (2026-12-16)
 
 Decomposes large viewer, GPU shader, and Hermite station modules, unifies mouse/touch gesture state transitions, and hardens embed mount cleanup without altering public API or WebGL frame performance.

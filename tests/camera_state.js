@@ -970,6 +970,51 @@ function makeMockRenderer() {
         unsubCam();
     }
 
-    console.log('PASS onCameraChange silent suppression, M6/H5/L6 checks, worldToScreen & opt-in persistence');
+    // syncCameras regression: zero 1-frame phase lock across consecutive drags + cancelOrient on mousedown
+    {
+        const sA = makeMockRenderer();
+        const sB = makeMockRenderer();
+        const sC = makeMockRenderer();
+        rafQueue.length = 0;
+
+        const stopPhase = sandbox.window.py2Dmol.syncCameras([sA, sB, sC], {
+            motionMs: 160,
+            statusThrottleMs: 0,
+        });
+
+        // 1. Arm cooldown rAF on sA, then start an orient flight on sA and interact on sB
+        sA.setCamera({ v: 1, rotation: [[0, -1, 0], [1, 0, 0], [0, 0, 1]], zoom: 1.4 }, { animate: false });
+        assert.strictEqual(rafQueue.length, 1, 'initial broadcast arms 1 cooldown rAF');
+        sA.setCamera({ v: 1, rotation: [[1, 0, 0], [0, -1, 0], [0, 0, -1]], zoom: 1.9 }, {
+            animate: true,
+            durationMs: 300,
+        });
+        assert(sA._orientAnim && sA._orientAnim.active, 'peer sA orient animation active');
+        sB.canvas.dispatchEvent('mousedown');
+        assert.strictEqual(sA._orientAnim.active, false, 'onInteract cancels peer orient animation');
+        assert.strictEqual(rafQueue.length, 0, 'onInteract cancels pending sync rAF & peer orient rAF');
+
+        // 2. Two consecutive single-update frames from sB must sync immediately on frame N without phase lock
+        const rot1 = [[0, 0, 1], [0, 1, 0], [-1, 0, 0]];
+        const rot2 = [[0, 1, 0], [0, 0, 1], [1, 0, 0]];
+        sB.setCamera({ v: 1, rotation: rot1, zoom: 1.5 }, { animate: false });
+        assert.strictEqual(sA.getCamera().zoom, 1.5, 'frame 1 syncs immediately before rAF');
+        assert.strictEqual(sC.getCamera().zoom, 1.5, 'frame 1 syncs C immediately before rAF');
+        // Burst within frame 1 + vsync flush must NOT re-arm a second rAF
+        sB.setCamera({ v: 1, rotation: rot1, zoom: 1.6 }, { animate: false });
+        assert.strictEqual(rafQueue.length, 1);
+        rafQueue.shift()();
+        assert.strictEqual(sA.getCamera().zoom, 1.6, 'trailing frame 1 burst flushed');
+        assert.strictEqual(rafQueue.length, 0, 'flushing trailing update does not re-arm cooldown rAF');
+
+        // Next frame immediately takes leading edge again (0 lag)
+        sB.setCamera({ v: 1, rotation: rot2, zoom: 1.75 }, { animate: false });
+        assert.strictEqual(sA.getCamera().zoom, 1.75, 'frame 2 leads immediately with zero 1-frame phase lock');
+        assert.strictEqual(sC.getCamera().zoom, 1.75, 'frame 2 syncs C immediately with zero 1-frame phase lock');
+
+        stopPhase.dispose();
+    }
+
+    console.log('PASS onCameraChange silent suppression, M6/H5/L6 checks, syncCameras phase-lock, worldToScreen & opt-in persistence');
     console.log('camera_state: ok');
 })();

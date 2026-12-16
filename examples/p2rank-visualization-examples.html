@@ -2003,6 +2003,8 @@
   const state = {
     isBundled1fbl: true,
     cifText: '',
+    baseFrames: null,
+    baseFramesLite: null,
     baseFrame: null,
     predictions: [],
     residues: [],
@@ -3731,17 +3733,20 @@
           await enqueueRecipeMount(async () => {
             if (myGen !== recipeGeneration) return;
             const entry = cardsById.get(r.id);
-            if (!entry || entry.viewer || !state.cifText) return;
+            if (!entry || entry.viewer || (!state.baseFrames && !state.cifText)) return;
             const bg = isDarkTheme ? 'black' : 'white';
-            const mv = py2Dmol.show(entry.host, state.cifText, {
+            const frameInput = (r.keepHeavyAtoms !== false ? state.baseFrames : state.baseFramesLite) || state.cifText;
+            const mv = py2Dmol.show(entry.host, frameInput, {
               width: RECIPE_MINI_W,
               height: RECIPE_MINI_H,
               bg,
               style: 'richardson',
               biounit: false,
               select: false,
-              gpuDirectMode: 'scratch',
               keepHeavyAtoms: r.keepHeavyAtoms !== false,
+              rendering: {
+                gpuDirectMode: 'scratch',
+              },
             });
             if (myGen !== recipeGeneration) {
               try { mv.dispose(); } catch (_) {}
@@ -3779,15 +3784,20 @@
 
   function showOpts(wrap, extra) {
     const bg = isDarkTheme ? 'black' : 'white';
-    return Object.assign({
+    const extraObj = extra || {};
+    const rendering = Object.assign({
+      gpuDirectMode: 'scratch',
+    }, extraObj.rendering || {});
+    const out = Object.assign({
       width: wrap.clientWidth || 480,
       height: wrap.clientHeight || 420,
       bg,
       style: 'richardson',
       biounit: false,
-      gpuDirectMode: 'scratch',
       keepHeavyAtoms: true,
-    }, extra || {});
+    }, extraObj);
+    out.rendering = rendering;
+    return out;
   }
 
   function setStructureGhostOpacity(v, alpha) {
@@ -3945,9 +3955,7 @@
   }
 
   function resetObjectColors(v) {
-    if (!v || !v.objectsData || !v.currentObjectName) return;
-    const obj = v.objectsData[v.currentObjectName];
-    if (obj) obj.color = null;
+    if (v && typeof v.clearObjectColors === 'function') v.clearObjectColors();
   }
 
   function themeColors() {
@@ -3965,9 +3973,7 @@
   }
 
   function applyPositionColorsFast(v, baseMode, posToColorMap, extraPositionsByColor, steelOverrideHex) {
-    if (!v || !v.objectsData || !v.currentObjectName) return;
-    const obj = v.objectsData[v.currentObjectName];
-    if (!obj) return;
+    if (!v || typeof v.batch !== 'function') return;
     const wantSteel = !baseMode || baseMode === 'steel' || baseMode === 'chain';
     const posMap = {};
     if (wantSteel && state.baseFrame && state.baseFrame.position_types) {
@@ -3991,7 +3997,7 @@
       if (!arr) { arr = []; byColor.set(hex, arr); }
       arr.push(Number(k));
     }
-    obj.color = null;
+    if (typeof v.clearObjectColors === 'function') v.clearObjectColors();
     v.batch(() => {
       v.setColor(wantSteel ? 'chain' : baseMode);
       for (const [hex, positions] of byColor.entries()) {
@@ -5283,7 +5289,8 @@
         vSurfLab.dispose();
       }
       wrap.innerHTML = '';
-      vSurfLab = py2Dmol.show(wrap, state.cifText, showOpts(wrap, { keepHeavyAtoms: keepHeavy }));
+      const frameInput = (keepHeavy ? state.baseFrames : state.baseFramesLite) || state.cifText;
+      vSurfLab = py2Dmol.show(wrap, frameInput, showOpts(wrap, { keepHeavyAtoms: keepHeavy }));
       allViewers.push(vSurfLab);
       ensureCartoonGpuStyle(vSurfLab);
       applyPositionColorsFast(vSurfLab, 'steel', null, getContextColorOverrides(true, true));
@@ -5572,8 +5579,10 @@
       `  style: 'richardson',`,
       `  biounit: false,`,
       `  keepHeavyAtoms: true,`,
-      `  gpuDirectGroup: triEl,`,
-      `  gpuDirectMode: 'auto',`,
+      `  rendering: {`,
+      `    gpuDirectGroup: triEl,`,
+      `    gpuDirectMode: 'auto',`,
+      `  },`,
       `};`,
       `const vCmpA = py2Dmol.show(document.getElementById('v-cmp-a'), cifText, sharedOpts);`,
       `const vCmpB = py2Dmol.show(document.getElementById('v-cmp-b'), cifText, sharedOpts);`,
@@ -5783,16 +5792,19 @@
     const triEl = document.querySelector('#sec-compare .tri-viewers');
     const cmpScratchMinH = Math.ceil(480 * Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1));
     const cmpOpts = (w) => showOpts(w, {
-      gpuDirectGroup: triEl,
-      gpuDirectMode: 'auto',
-      scratchMinH: cmpScratchMinH,
+      rendering: {
+        gpuDirectGroup: triEl,
+        gpuDirectMode: 'auto',
+        scratchMinH: cmpScratchMinH,
+      },
     });
     const wA = document.getElementById('v-cmp-a');
     const wB = document.getElementById('v-cmp-b');
     const wC = document.getElementById('v-cmp-c');
-    vCmpA = py2Dmol.show(wA, state.cifText, cmpOpts(wA));
-    vCmpB = py2Dmol.show(wB, state.cifText, cmpOpts(wB));
-    vCmpC = py2Dmol.show(wC, state.cifText, cmpOpts(wC));
+    const cmpInput = state.baseFrames || state.cifText;
+    vCmpA = py2Dmol.show(wA, cmpInput, cmpOpts(wA));
+    vCmpB = py2Dmol.show(wB, cmpInput, cmpOpts(wB));
+    vCmpC = py2Dmol.show(wC, cmpInput, cmpOpts(wC));
     allViewers.push(vCmpA, vCmpB, vCmpC);
     ensureCartoonGpuStyle(vCmpA);
     ensureCartoonGpuStyle(vCmpB);
@@ -6210,11 +6222,12 @@
     }
 
     if (flyToPocket) {
+      const animateFly = flyToPocket !== 'instant';
       if (currentMicroMode === 'all-molds') {
         vMicro.orient({ animate: false });
         applyHeroView(vMicro);
       } else {
-        vMicro.orientToPocket('micro-sas', pocketObj.id, { animate: true, padding: 1.45, category: 'pocket' });
+        vMicro.orientToPocket('micro-sas', pocketObj.id, { animate: animateFly, padding: 1.45, category: 'pocket' });
       }
     }
 
@@ -6349,6 +6362,8 @@
   async function ingestLoadedBundle(cifText, predictionsText, residuesText, coreText, extraPointsRows, descriptorsText, pocketGridText) {
     state.cifText = cifText;
     const frames = py2Dmol.framesFromText(cifText, { biounit: false, keepHeavyAtoms: true });
+    state.baseFrames = frames;
+    state.baseFramesLite = py2Dmol.framesFromText(cifText, { biounit: false, keepHeavyAtoms: false });
     state.baseFrame = frames[0];
     state.predictions = parsePredictionsCsv(predictionsText);
     state.residues = parseResiduesCsv(residuesText);
@@ -6869,7 +6884,7 @@
 
   async function mountGridViewer() {
     const wrap = document.getElementById('v-grid');
-    vGrid = py2Dmol.show(wrap, state.cifText, showOpts(wrap));
+    vGrid = py2Dmol.show(wrap, state.baseFrames || state.cifText, showOpts(wrap));
     allViewers.push(vGrid);
     ensureCartoonGpuStyle(vGrid);
     populateGridChannelSelect();
@@ -7254,7 +7269,7 @@
 
   async function mountDescViewer() {
     const wrap = document.getElementById('v-desc');
-    vDesc = py2Dmol.show(wrap, state.cifText, showOpts(wrap));
+    vDesc = py2Dmol.show(wrap, state.baseFrames || state.cifText, showOpts(wrap));
     allViewers.push(vDesc);
     ensureCartoonGpuStyle(vDesc);
     if (vDesc.clearShapes) vDesc.clearShapes();
@@ -7625,7 +7640,7 @@
   async function mountBlobViewer() {
     const wrap = document.getElementById('v-blobs');
     if (!wrap || !state.pocketGrid || !state.pocketGrid.count) return;
-    vBlobs = py2Dmol.show(wrap, state.cifText, showOpts(wrap));
+    vBlobs = py2Dmol.show(wrap, state.baseFrames || state.cifText, showOpts(wrap));
     allViewers.push(vBlobs);
     ensureCartoonGpuStyle(vBlobs);
     await applyBlobPreset(currentBlobPreset);
@@ -8362,7 +8377,7 @@
   async function mountAdvViewer() {
     const wrap = document.getElementById('v-adv');
     if (!wrap) return;
-    vAdv = py2Dmol.show(wrap, state.cifText, showOpts(wrap));
+    vAdv = py2Dmol.show(wrap, state.baseFrames || state.cifText, showOpts(wrap));
     allViewers.push(vAdv);
     ensureCartoonGpuStyle(vAdv);
     await applyAdvRecipe(currentAdvRecipe);
@@ -9647,21 +9662,23 @@
     renderPackUi();
     populateCmpSelects();
 
+    const mainInput = state.baseFrames || state.cifText;
+
     // 1. Section 1 viewer
     const wPock = document.getElementById('v-pockets');
-    vPockets = py2Dmol.show(wPock, state.cifText, showOpts(wPock));
+    vPockets = py2Dmol.show(wPock, mainInput, showOpts(wPock));
     allViewers.push(vPockets);
 
     // 2. Section 2 viewer
     const wSas = document.getElementById('v-sas');
-    vSas = py2Dmol.show(wSas, state.cifText, showOpts(wSas));
+    vSas = py2Dmol.show(wSas, mainInput, showOpts(wSas));
     allViewers.push(vSas);
     ensureCartoonGpuStyle(vSas);
     applyPositionColorsFast(vSas, 'steel', null, getContextColorOverrides(true, true));
 
     // 3. Section 3 viewer
     const wFeat = document.getElementById('v-features');
-    vFeatures = py2Dmol.show(wFeat, state.cifText, showOpts(wFeat));
+    vFeatures = py2Dmol.show(wFeat, mainInput, showOpts(wFeat));
     allViewers.push(vFeatures);
     ensureCartoonGpuStyle(vFeatures);
     applyPositionColorsFast(vFeatures, 'steel', null, getContextColorOverrides(true, true));
@@ -9669,7 +9686,7 @@
 
     // 6. Section 6 pocket cavity mold viewer
     const wMicro = document.getElementById('v-micro');
-    vMicro = py2Dmol.show(wMicro, state.cifText, showOpts(wMicro));
+    vMicro = py2Dmol.show(wMicro, mainInput, showOpts(wMicro));
     allViewers.push(vMicro);
     ensureCartoonGpuStyle(vMicro);
 
@@ -9680,7 +9697,7 @@
       updateFeatureDisplay().then(() => applyHeroView(vFeatures)),
       mountSurfLabViewer(true),
       mountCompareViewers(),
-      updateMicroViewer(true),
+      updateMicroViewer('instant'),
       mountGridViewer(),
       mountDescViewer(),
       mountBlobViewer(),
@@ -10005,15 +10022,13 @@
         if (!vCmpA) return;
         const val = btn.dataset.cmpFly;
         if (val === 'overview') {
-          vCmpA.orient({ animate: false });
-          applyHeroView(vCmpA);
+          if (state.isBundled1fbl) {
+            vCmpA.setCamera(HERO_CAMERA, { animate: true, durationMs: 360 });
+          } else {
+            vCmpA.orient({ animate: true, durationMs: 360 });
+          }
         } else {
-          vCmpA.orientToPocket('cmp-pockets', Number(val), { animate: false, padding: 1.32 });
-        }
-        const target = vCmpA.getCamera();
-        if (target && document.getElementById('cmpSyncChk').checked) {
-          vCmpB.setCamera(target, { animate: true, durationMs: 360, motion: true, motionMs: 380, silent: true, syncReason: 'camera-sync' });
-          vCmpC.setCamera(target, { animate: true, durationMs: 360, motion: true, motionMs: 380, silent: true, syncReason: 'camera-sync' });
+          vCmpA.orientToPocket('cmp-pockets', Number(val), { animate: true, durationMs: 360, padding: 1.32 });
         }
         refreshCompareStatus();
       });

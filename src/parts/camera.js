@@ -688,7 +688,7 @@ function syncCameras(viewers, opts = {}) {
                 if (pendingPush) {
                     const next = pendingPush;
                     pendingPush = null;
-                    flush(next.source, next.cam, next.reason, next.token);
+                    pushNow(next.source, next.cam, next.reason, next.token);
                 }
             });
         };
@@ -727,14 +727,23 @@ function syncCameras(viewers, opts = {}) {
                 if (pendingPush && pendingPush.source !== src) {
                     pendingPush = null;
                 }
+                if (rafId && typeof cancelAnimationFrame === 'function') {
+                    cancelAnimationFrame(rafId);
+                    rafId = 0;
+                }
+                const ori = (typeof window !== 'undefined') ? window.py2dmolOrient : null;
                 for (let j = 0; j < list.length; j++) {
                     const peer = list[j];
                     if (peer === src || peer._disposed) continue;
                     peer.spinVelocityX = 0;
                     peer.spinVelocityY = 0;
                     peer._focusAnim = null;
-                    peer.isOrientAnimating = false;
-                    if (peer._orientAnim) peer._orientAnim.active = false;
+                    if (ori && typeof ori.cancelOrient === 'function') {
+                        try { ori.cancelOrient(peer); } catch (_) {}
+                    } else {
+                        peer.isOrientAnimating = false;
+                        if (peer._orientAnim) peer._orientAnim.active = false;
+                    }
                     if (stopAutoRotate && peer.autoRotate) {
                         if (typeof peer.setAutoRotate === 'function') peer.setAutoRotate(false);
                         else if (typeof peer._setAutoRotate === 'function') peer._setAutoRotate(false);

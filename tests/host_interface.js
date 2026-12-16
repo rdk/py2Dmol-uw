@@ -732,6 +732,34 @@ assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(2200), 2560
         vHost.dispose();
     }
 
+    // v3.3.2 pre-parsed frame(s) mount support & public clearObjectColors()
+    {
+        const singleFrame = sb.window.py2Dmol.frameFromText(cifA);
+        const origCoords = singleFrame.coords;
+        const vSingle = sb.window.py2Dmol.show(hostElA, singleFrame, {
+            controls: false,
+            play: false,
+            orient: false,
+        });
+        assert(vSingle && vSingle.hasObject('structure'), 'py2Dmol.show accepts single pre-parsed frame');
+        assert.strictEqual(singleFrame.coords, origCoords, 'single pre-parsed frame input is not mutated');
+
+        vSingle.setColor('#ff0000', { positions: [0] });
+        assert(vSingle.objectsData[vSingle.currentObjectName].color, 'setColor writes object color overrides');
+        assert.strictEqual(vSingle.clearObjectColors(), true, 'clearObjectColors removes explicit overrides');
+        assert.strictEqual(vSingle.objectsData[vSingle.currentObjectName].color, undefined);
+        vSingle.dispose();
+
+        const multiFrames = sb.window.py2Dmol.framesFromText(cifA);
+        const vMulti = sb.window.py2Dmol.show(hostElA, multiFrames, {
+            controls: false,
+            play: false,
+            orient: false,
+        });
+        assert(vMulti && vMulti.hasObject('structure'), 'py2Dmol.show accepts array of pre-parsed frames');
+        vMulti.dispose();
+    }
+
     console.log('host_interface: ok');
 })().catch((err) => {
     console.error(err);

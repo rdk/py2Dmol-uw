@@ -6,6 +6,8 @@
 
 export type Py2DmolInput = string | ArrayBuffer | ArrayBufferView;
 
+export type Py2DmolShowInput = Py2DmolInput | Py2DmolFrame | Py2DmolFrame[];
+
 export type Py2DmolMat3 = [
   [number, number, number],
   [number, number, number],
@@ -140,8 +142,8 @@ export interface Py2DmolShowOptions {
 
 export interface Py2DmolMountGridItem {
   target: string | HTMLElement;
-  text?: Py2DmolInput;
-  data?: Py2DmolInput;
+  text?: Py2DmolShowInput;
+  data?: Py2DmolShowInput;
   options?: Py2DmolShowOptions;
 }
 
@@ -409,11 +411,11 @@ export interface Py2DmolGlobal {
   readonly hydrophobicityBands: Py2DmolHydrophobicityBand[];
   show(
     target: string | HTMLElement,
-    text: Py2DmolInput,
+    text: Py2DmolShowInput,
     options: Omit<Py2DmolShowOptions, 'async'> & { async: true }
   ): Promise<Py2DmolViewer>;
-  show(target: string | HTMLElement, text: Py2DmolInput, options?: Py2DmolShowOptions): Py2DmolViewer;
-  showAsync(target: string | HTMLElement, text: Py2DmolInput, options?: Py2DmolShowOptions): Promise<Py2DmolViewer>;
+  show(target: string | HTMLElement, text: Py2DmolShowInput, options?: Py2DmolShowOptions): Py2DmolViewer;
+  showAsync(target: string | HTMLElement, text: Py2DmolShowInput, options?: Py2DmolShowOptions): Promise<Py2DmolViewer>;
   mountGridAsync(items: Py2DmolMountGridItem[], options?: Py2DmolMountGridOptions): Promise<Py2DmolViewer[]>;
   getViewer(target: string | HTMLElement): Py2DmolViewer | null;
   configure(opts?: Record<string, unknown>): Record<string, unknown> | null;

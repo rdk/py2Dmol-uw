@@ -970,10 +970,8 @@
   }
 
   function applyCartoonStyleColor(v, mode) {
-    if (!v || !v.objectsData || !v.currentObjectName) return;
-    const obj = v.objectsData[v.currentObjectName];
-    if (!obj) return;
-    obj.color = null;
+    if (!v || typeof v.batch !== 'function') return;
+    if (typeof v.clearObjectColors === 'function') v.clearObjectColors();
     if (mode && mode !== 'steel') {
       v.setColor(mode);
       return;
@@ -988,13 +986,18 @@
 
   function showOpts(wrap, extra) {
     const bg = isDarkTheme ? 'black' : 'white';
-    return Object.assign({
+    const extraObj = extra || {};
+    const rendering = Object.assign({
+      gpuDirectMode: 'scratch',
+    }, extraObj.rendering || {});
+    const out = Object.assign({
       width: wrap.clientWidth || 460,
       height: wrap.clientHeight || 410,
       bg,
       style: 'richardson',
-      gpuDirectMode: 'scratch',
-    }, extra || {});
+    }, extraObj);
+    out.rendering = rendering;
+    return out;
   }
 
   function applyViewerTheme(v, dark) {
@@ -1171,8 +1174,10 @@
             bg,
             style: 'richardson',
             select: false,
-            gpuDirectMode: 'scratch',
             keepHeavyAtoms: !!r.keepHeavyAtoms,
+            rendering: {
+              gpuDirectMode: 'scratch',
+            },
           });
           entry.viewer = mv;
           const themeHook = () => { if (r.onTheme) r.onTheme(mv); };
@@ -2354,9 +2359,11 @@
     const dualEl = document.querySelector('#sec-cam .dual-viewers');
     const dualScratchMinH = Math.ceil(460 * Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1));
     const dualOpts = (w) => showOpts(w, {
-      gpuDirectGroup: dualEl,
-      gpuDirectMode: 'auto',
-      scratchMinH: dualScratchMinH,
+      rendering: {
+        gpuDirectGroup: dualEl,
+        gpuDirectMode: 'auto',
+        scratchMinH: dualScratchMinH,
+      },
     });
     const wA = document.getElementById('v-cam-a');
     const wB = document.getElementById('v-cam-b');
@@ -2647,8 +2654,10 @@
       `  height: 320,`,
       `  bg: '${bg}',`,
       `  style: 'richardson',`,
-      `  gpuDirectGroup: dualEl,`,
-      `  gpuDirectMode: 'auto',`,
+      `  rendering: {`,
+      `    gpuDirectGroup: dualEl,`,
+      `    gpuDirectMode: 'auto',`,
+      `  },`,
       `};`,
       `const vCamA = py2Dmol.show('v-cam-a', cifText, dualOpts);`,
       `const vCamB = py2Dmol.show('v-cam-b', cifText, dualOpts);`,
