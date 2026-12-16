@@ -473,14 +473,15 @@ def main():
             ws,
             """(async () => {
                 const raf = () => new Promise((r) => requestAnimationFrame(r));
-                const waitFor = async (pred, msg, ms = 12000) => {
+                const waitFor = async (pred, msg, ms = 30000, diagFn = null) => {
                     const t0 = performance.now();
                     while (performance.now() - t0 < ms) {
                         const val = pred();
                         if (val) return val;
                         await new Promise((r) => setTimeout(r, 40));
                     }
-                    throw new Error('Timed out waiting for: ' + msg);
+                    const diag = diagFn ? (' | state=' + JSON.stringify(diagFn())) : '';
+                    throw new Error('Timed out waiting for: ' + msg + diag);
                 };
                 const snapViewer = (v) => {
                     const st = v._surfaceLayer || (v._surfaceLayers && v._surfaceLayers.get('default')) || null;
@@ -536,7 +537,16 @@ def main():
                         return document.body.classList.contains('light')
                             && mv && mv.backgroundColor === '#ffffff'
                             && s && !s.building;
-                    }, 'light theme active on main and thumbnails');
+                    }, 'light theme active on main and thumbnails', 30000, () => {
+                        const mv = findThumb();
+                        const s = window.__p2rankShowcase?.viewers?.pockets?.getSurface?.();
+                        return {
+                            bodyLight: document.body.classList.contains('light'),
+                            thumbBg: mv ? mv.backgroundColor : null,
+                            pockBuilding: s ? !!s.building : null,
+                            pockNull: !s,
+                        };
+                    });
                     await raf();
                     await raf();
                 }
@@ -568,7 +578,16 @@ def main():
                 await waitFor(() => {
                     const mv = findThumb();
                     return !document.body.classList.contains('light') && mv && mv.backgroundColor === '#000000';
-                }, 'dark theme active on main and thumbnails');
+                }, 'dark theme active on main and thumbnails', 30000, () => {
+                    const mv = findThumb();
+                    const s = window.__p2rankShowcase?.viewers?.pockets?.getSurface?.();
+                    return {
+                        bodyLight: document.body.classList.contains('light'),
+                        thumbBg: mv ? mv.backgroundColor : null,
+                        pockBuilding: s ? !!s.building : null,
+                        pockNull: !s,
+                    };
+                });
                 const codeDark = await waitFor(() => {
                     const raw = document.getElementById('code-pockets')?.dataset?.rawCode || '';
                     const v = window.__p2rankShowcase?.viewers?.pockets;

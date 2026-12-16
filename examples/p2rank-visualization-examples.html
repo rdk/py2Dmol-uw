@@ -8332,7 +8332,7 @@
       showLabels: document.getElementById('advShowLabels').checked,
     };
     const needFull = !!remesh || advMountedRecipe !== cfg.recipe;
-    const meta = needFull ? await renderAdvScene(vAdv, cfg) : _updateAdvLight(vAdv, cfg);
+    const meta = needFull ? await renderAdvScene(vAdv, cfg) : vAdv.batch(() => _updateAdvLight(vAdv, cfg));
     advMountedRecipe = cfg.recipe;
     const bar = document.getElementById('advLegendBar');
     const ticks = document.getElementById('advLegendTicks');
@@ -9723,36 +9723,46 @@
   // =========================================================================
   function wireEvents() {
     // Theme toggle
+    let themeToggleGen = 0;
     document.getElementById('btnThemeToggle').addEventListener('click', async () => {
+      const myGen = ++themeToggleGen;
       isDarkTheme = !isDarkTheme;
-      document.body.classList.toggle('light', !isDarkTheme);
-      document.getElementById('btnThemeToggle').textContent = isDarkTheme ? 'Switch to Light Theme' : 'Switch to Dark Theme';
-      for (const v of allViewers) applyViewerTheme(v, isDarkTheme);
+      const darkNow = isDarkTheme;
+      document.body.classList.toggle('light', !darkNow);
+      document.getElementById('btnThemeToggle').textContent = darkNow ? 'Switch to Light Theme' : 'Switch to Dark Theme';
+      for (const v of allViewers) applyViewerTheme(v, darkNow);
+      for (const rv of mountedRecipeViewers) {
+        rv.viewer.batch(() => {
+          applyViewerTheme(rv.viewer, darkNow);
+          void rv.onTheme();
+        });
+      }
       const ctxExtras = getContextColorOverrides(true, true);
-      if (vSas) {
-        applyPositionColorsFast(vSas, 'steel', null, ctxExtras);
-        await applySasBackdrop(document.getElementById('sasBackdrop').value);
-      }
-      if (vFeatures) {
-        applyPositionColorsFast(vFeatures, 'steel', null, ctxExtras);
-        await updateFeatureDisplay();
-      }
       if (vCmpB) applyPositionColorsFast(vCmpB, 'steel', null, ctxExtras);
       if (vCmpC) applyPositionColorsFast(vCmpC, 'steel', null, ctxExtras);
       if (vCmpA) applyPositionColorsFast(vCmpA, 'steel', buildResidueProbColorMap(true), ctxExtras);
       updateCompareCodeSnippet();
       renderDescScatter();
-      await applyPockRecipe(currentPockRecipe, { preserveView: true });
-      await updateSurfLab(false);
-      await updateMicroViewer(false);
-      await updateGridDisplay();
-      await applyDescMode(currentDescMode);
-      await updateBlobViewer(false);
-      await updateAdvViewer(false);
-      for (const rv of mountedRecipeViewers) {
-        applyViewerTheme(rv.viewer, isDarkTheme);
-        void rv.onTheme();
+
+      const tasks = [
+        applyPockRecipe(currentPockRecipe, { preserveView: true }),
+        updateSurfLab(false),
+        updateMicroViewer(false),
+        updateGridDisplay(),
+        applyDescMode(currentDescMode),
+        updateBlobViewer(false),
+        updateAdvViewer(false),
+      ];
+      if (vSas) {
+        applyPositionColorsFast(vSas, 'steel', null, ctxExtras);
+        tasks.push(applySasBackdrop(document.getElementById('sasBackdrop').value));
       }
+      if (vFeatures) {
+        applyPositionColorsFast(vFeatures, 'steel', null, ctxExtras);
+        tasks.push(updateFeatureDisplay());
+      }
+      await Promise.all(tasks);
+      if (myGen !== themeToggleGen) return;
     });
 
     // Local P2Rank files loader
