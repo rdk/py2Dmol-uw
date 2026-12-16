@@ -65,3 +65,7 @@ _*.html
 *.png
 /notes.txt
 _livestream/
+wasm/mesher/target/
+wasm/mesher/target-scalar/
+wasm/mesher/target-simd/
+wasm/mesher/dist/

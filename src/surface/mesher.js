@@ -20,6 +20,106 @@ function _py2dmolInitSurfaceMesher() {
         'TYR', 'VAL', 'SEC', 'PYL', 'UNK',
     ]);
 
+    const _WASM_REQUIRED_EXPORTS = [
+        'memory',
+        'ensure_coords_buf', 'ensure_owners_buf', 'ensure_chains_buf', 'ensure_vals_buf', 'ensure_surf_pos_buf',
+        'build_gaussian_surface_wasm', 'build_scalar_isosurface_points_wasm', 'project_points_idw_wasm', 'apply_idw_weights_wasm',
+        'out_vertex_count', 'out_index_count', 'out_index_bits',
+        'out_positions_ptr', 'out_normals_oct_ptr', 'out_enclosure_ptr', 'out_res_ids_ptr', 'out_indices_u32_ptr', 'out_indices_u16_ptr',
+        'out_centre_x', 'out_centre_y', 'out_centre_z', 'out_radius',
+        'out_idw_values_ptr', 'out_idw_nbr_idx_ptr', 'out_idw_nbr_w_ptr',
+    ];
+    let _activeWasm = null;
+
+    function installWasm(input) {
+        if (typeof WebAssembly !== 'object' || !input) return false;
+        try {
+            let ex = null;
+            if (input.exports && typeof input.exports === 'object') {
+                ex = input.exports;
+            } else if (typeof WebAssembly.Module === 'function' && input instanceof WebAssembly.Module) {
+                ex = new WebAssembly.Instance(input, {}).exports;
+            } else if (input instanceof ArrayBuffer || ArrayBuffer.isView(input)) {
+                const mod = new WebAssembly.Module(input);
+                ex = new WebAssembly.Instance(mod, {}).exports;
+            }
+            if (!ex || !(ex.memory instanceof WebAssembly.Memory)) return false;
+            for (let i = 1; i < _WASM_REQUIRED_EXPORTS.length; i++) {
+                if (typeof ex[_WASM_REQUIRED_EXPORTS[i]] !== 'function') return false;
+            }
+            _activeWasm = ex;
+            return true;
+        } catch (_) {
+            return false;
+        }
+    }
+
+    function clearWasm() {
+        _activeWasm = null;
+    }
+
+    function hasWasm() {
+        return _activeWasm !== null;
+    }
+
+    function _readWasmSurfaceMesh(ex, caOnly, extra) {
+        const vCount = ex.out_vertex_count() >>> 0;
+        const iCount = ex.out_index_count() >>> 0;
+        if (!vCount || !iCount) return null;
+        const mem = ex.memory.buffer;
+        const bits = ex.out_index_bits() >>> 0;
+        const pPtr = ex.out_positions_ptr() >>> 0;
+        const nPtr = ex.out_normals_oct_ptr() >>> 0;
+        const ePtr = ex.out_enclosure_ptr() >>> 0;
+        const rPtr = ex.out_res_ids_ptr() >>> 0;
+        const positions = new Float32Array(mem, pPtr, vCount * 3).slice();
+        const normalsOct = new Int16Array(mem, nPtr, vCount * 2).slice();
+        const enclosure = new Uint8Array(mem, ePtr, vCount * 4).slice();
+        const resIds = new Float32Array(mem, rPtr, vCount).slice();
+        const indices = bits === 16
+            ? new Uint16Array(mem, ex.out_indices_u16_ptr() >>> 0, iCount).slice()
+            : new Uint32Array(mem, ex.out_indices_u32_ptr() >>> 0, iCount).slice();
+        const out = {
+            positions,
+            normalsOct,
+            enclosure,
+            resIds,
+            indices,
+            indexBits: bits === 16 ? 16 : 32,
+            vertexCount: vCount,
+            triCount: (iCount / 3) | 0,
+            centre: [ex.out_centre_x(), ex.out_centre_y(), ex.out_centre_z()],
+            radius: ex.out_radius(),
+            caOnly: !!caOnly,
+        };
+        if (extra) Object.assign(out, extra);
+        return out;
+    }
+
+    function _copyCoordsToWasm(ex, coords, nFloats) {
+        const ptr = ex.ensure_coords_buf(nFloats) >>> 0;
+        const dst = new Float32Array(ex.memory.buffer, ptr, nFloats);
+        if (coords instanceof Float32Array && coords.length === nFloats) {
+            dst.set(coords);
+        } else if (coords instanceof Float32Array) {
+            dst.set(coords.subarray(0, nFloats));
+        } else {
+            for (let i = 0; i < nFloats; i++) dst[i] = coords[i];
+        }
+    }
+
+    function _copyValsToWasm(ex, vals, nVals) {
+        const ptr = ex.ensure_vals_buf(nVals) >>> 0;
+        const dst = new Float32Array(ex.memory.buffer, ptr, nVals);
+        if (vals instanceof Float32Array && vals.length === nVals) {
+            dst.set(vals);
+        } else if (vals instanceof Float32Array) {
+            dst.set(vals.subarray(0, nVals));
+        } else {
+            for (let i = 0; i < nVals; i++) dst[i] = Number(vals[i]);
+        }
+    }
+
     function _norm3(x, y, z) {
         const l = Math.hypot(x, y, z);
         return l > 1e-8 ? [x / l, y / l, z / l] : null;
@@ -1086,6 +1186,33 @@ function _py2dmolInitSurfaceMesher() {
 
         const caOnly = !!(o.caOnly || atomData.caOnly);
         const nRes = _resolveNumResidues(atomData, totalAtoms);
+
+        if (_activeWasm && !o._perChain) {
+            const ex = _activeWasm;
+            _copyCoordsToWasm(ex, rawCoords, totalAtoms * 3);
+            const hasOwners = (rawOwners && rawOwners.length >= totalAtoms) ? 1 : 0;
+            if (hasOwners) {
+                const oPtr = ex.ensure_owners_buf(totalAtoms) >>> 0;
+                const oDst = new Int32Array(ex.memory.buffer, oPtr, totalAtoms);
+                if (rawOwners instanceof Int32Array && rawOwners.length === totalAtoms) oDst.set(rawOwners);
+                else if (rawOwners instanceof Int32Array) oDst.set(rawOwners.subarray(0, totalAtoms));
+                else { for (let i = 0; i < totalAtoms; i++) oDst[i] = rawOwners[i] | 0; }
+            }
+            const hasChains = (rawChains && rawChains.length >= totalAtoms) ? 1 : 0;
+            if (hasChains) {
+                const cPtr = ex.ensure_chains_buf(totalAtoms) >>> 0;
+                const cDst = new Uint32Array(ex.memory.buffer, cPtr, totalAtoms);
+                if (rawChains instanceof Uint32Array && rawChains.length === totalAtoms) cDst.set(rawChains);
+                else { for (let i = 0; i < totalAtoms; i++) cDst[i] = rawChains[i] >>> 0; }
+            }
+            const ok = ex.build_gaussian_surface_wasm(
+                totalAtoms, hasOwners, hasChains, nRes | 0,
+                o.sigma, o.iso, o.spacing, o.maxPoints,
+                o.adaptSmall ? 1 : 0, o.softProbe ? 1 : 0, caOnly ? 1 : 0, o._rawWorld ? 1 : 0
+            );
+            return ok ? _readWasmSurfaceMesh(ex, caOnly, o._rawWorld ? { closed: true, rawWorld: true } : { closed: true }) : null;
+        }
+
         const small = (o.adaptSmall && !caOnly) ? Math.max(0, Math.min(1, (300 - nRes) / 200)) : 0;
         const shrink = 1 - 0.36 * small;
         const baseSigma = caOnly ? Math.max(o.sigma, 3.3) : o.sigma * shrink;
@@ -1654,6 +1781,24 @@ function _py2dmolInitSurfaceMesher() {
             const nPts = Math.min((pts.length / 3) | 0, rawVals.length | 0);
             if (!nPts) return null;
 
+            const xfPre = normalizeTransform(fieldSpec.transform || o.transform);
+            if (_activeWasm && !xfPre) {
+                const ex = _activeWasm;
+                const signStr = String(fieldSpec.sign || o.sign || (isoRaw < 0 ? 'negative' : 'positive')).toLowerCase();
+                const signMode = signStr === 'both' ? 0 : (signStr === 'negative' ? -1 : 1);
+                const spRaw = fieldSpec.spacing ?? o.spacing;
+                const spIn = (typeof spRaw === 'number' && Number.isFinite(spRaw) && spRaw > 0.1) ? spRaw : -1;
+                const srRaw = fieldSpec.splatRadius ?? o.splatRadius;
+                const srIn = (typeof srRaw === 'number' && Number.isFinite(srRaw) && srRaw > 0.1) ? Number(srRaw) : -1;
+                const smIn = fieldSpec.smoothPasses != null ? (fieldSpec.smoothPasses | 0) : (o.smoothPasses != null ? (o.smoothPasses | 0) : 1);
+                _copyCoordsToWasm(ex, pts, nPts * 3);
+                _copyValsToWasm(ex, rawVals, nPts);
+                const ok = ex.build_scalar_isosurface_points_wasm(
+                    nPts, isoRaw, signMode, spIn, srIn, smIn, maxPoints, o.posOwner | 0, o.negOwner | 0
+                );
+                return ok ? _readWasmSurfaceMesh(ex, false, { isIsosurface: true, closed: true }) : null;
+            }
+
             let loX = Infinity, loY = Infinity, loZ = Infinity;
             let hiX = -Infinity, hiY = -Infinity, hiZ = -Infinity;
             let finiteN = 0;
@@ -1910,6 +2055,36 @@ function _py2dmolInitSurfaceMesher() {
 
         if (!cloudPositions || !cloudPositions.length) return null;
         const sc = surfCentre || [0, 0, 0];
+
+        if (_activeWasm && !o.grid) {
+            const ex = _activeWasm;
+            const nCloud = Math.min((cloudPositions.length / 3) | 0, cloudValues.length | 0);
+            if (!nCloud) return null;
+            _copyCoordsToWasm(ex, cloudPositions, nCloud * 3);
+            _copyValsToWasm(ex, cloudValues, nCloud);
+            const spPtr = ex.ensure_surf_pos_buf(vCount * 3) >>> 0;
+            const spDst = new Float32Array(ex.memory.buffer, spPtr, vCount * 3);
+            if (surfPositions instanceof Float32Array && surfPositions.length === vCount * 3) spDst.set(surfPositions);
+            else if (surfPositions instanceof Float32Array) spDst.set(surfPositions.subarray(0, vCount * 3));
+            else { for (let i = 0; i < vCount * 3; i++) spDst[i] = surfPositions[i]; }
+            const rc = ex.project_points_idw_wasm(
+                vCount, Number(sc[0]) || 0, Number(sc[1]) || 0, Number(sc[2]) || 0,
+                nCloud, cutoff, eps, power, maxK, cell, o.returnWeights ? 1 : 0
+            );
+            if (rc === 1) {
+                const mem = ex.memory.buffer;
+                const values = new Float32Array(mem, ex.out_idw_values_ptr() >>> 0, vCount).slice();
+                let weights = null;
+                if (o.returnWeights) {
+                    const nbrIdx = new Int32Array(mem, ex.out_idw_nbr_idx_ptr() >>> 0, vCount * maxK).slice();
+                    const nbrW = new Float32Array(mem, ex.out_idw_nbr_w_ptr() >>> 0, vCount * maxK).slice();
+                    weights = { vCount, maxK, cutoff, eps, power, cellSize: cell, nbrIdx, nbrW };
+                }
+                return { values, weights };
+            }
+            if (rc === 0) return null;
+        }
+
         const nbrIdx = o.returnWeights ? new Int32Array(vCount * maxK) : null;
         if (nbrIdx) nbrIdx.fill(-1);
         const nbrW = o.returnWeights ? new Float32Array(vCount * maxK) : null;
@@ -2117,6 +2292,9 @@ function _py2dmolInitSurfaceMesher() {
         buildScalarFieldIsosurface,
         buildSpatialHash,
         projectPointsToSurface,
+        installWasm,
+        clearWasm,
+        hasWasm,
     };
 }
 
