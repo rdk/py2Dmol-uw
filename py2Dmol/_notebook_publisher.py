@@ -9,6 +9,7 @@ for ``src/parts/ui.js``.
 import copy
 import html
 import json
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
@@ -28,9 +29,9 @@ def encode_script_json(
 ) -> str:
     """Serialize a JSON value safely for direct embedding inside an inline <script> tag."""
     raw = (
-        json.dumps(value)
+        json.dumps(value, allow_nan=False)
         if separators is None
-        else json.dumps(value, separators=separators)
+        else json.dumps(value, separators=separators, allow_nan=False)
     )
     return (
         raw.replace("<", "\\u003c")
@@ -108,8 +109,11 @@ class NotebookPublisher:
         self.is_live: bool = False
         self.managed: bool = False
         self.seq: int = 0
+        self._issued_seq: int = 0
+        self._lock = threading.RLock()
         self.mailbox_handle: Any = None
         self.latest_output_handle: Any = None
+        self.latest_replace_handle: Any = None
         self.sent_frame_count: Dict[str, int] = {}
         self.sent_metadata: Dict[str, Dict[str, Any]] = {}
         self.dirty_frame_colors: Dict[str, Set[int]] = {}
@@ -135,31 +139,38 @@ class NotebookPublisher:
         keep_all = "true" if self.persistence else "false"
         return (
             'try{const T=(window.__py2dmolTx=window.__py2dmolTx||{});let t=T[vid];'
-            'if(!t){t=T[vid]={ch:new BroadcastChannel("py2dmol_"+vid),held:new Map()};'
+            'if(!t){t=T[vid]={ch:new BroadcastChannel("py2dmol_"+vid),held:new Map(),ready:false};'
             'const tt=t;t.ch.onmessage=(e)=>{if(e.data&&e.data.operation==="viewerReady"){'
-            'for(const k of [...tt.held.keys()].sort((a,b)=>a-b))tt.ch.postMessage(tt.held.get(k));}};}'
+            'tt.ready=true;const ks=[...tt.held.keys()].sort((a,b)=>a-b);'
+            'for(const k of ks)tt.ch.postMessage(tt.held.get(k));'
+            f'if(!{keep_all}&&ks.length>1){{const lk=ks[ks.length-1];const lv=tt.held.get(lk);tt.held.clear();tt.held.set(lk,lv);}}'
+            '}};}'
             f'const msg={{operation:"{wire_op}",args:{args_js},seq:p.seq}};'
-            f'if(!{keep_all})t.held.clear();t.held.set(p.seq,msg);t.ch.postMessage(msg);'
-            '}catch(e){}'
+            f'if(direct){{t.ready=true;if(!{keep_all}){{t.held.clear();t.held.set(p.seq,msg);}}}}'
+            f'else{{if(!{keep_all}&&t.ready)t.held.clear();t.held.set(p.seq,msg);}}'
+            't.ch.postMessage(msg);}catch(e){}'
         )
 
     def reset_live_state(self, *, reset_settings: bool = False) -> None:
         """Reset live delivery tracking after ``clear()`` or incompatible ``load_state()``."""
-        self.is_live = False
-        self.sent_frame_count.clear()
-        self.sent_metadata.clear()
-        self.dirty_frame_colors.clear()
-        self.frame_colors_cache.clear()
-        self.sent_has_plddts.clear()
-        self.sent_plugins.clear()
-        self.sent_plugin_sources.clear()
-        self._pending_op = None
-        if reset_settings:
-            self.sent_clip = False
-            self.sent_shown_objects = False
-            self.sent_focus = False
-            self.sent_sidechains = 0
-            self.sent_slots = False
+        with self._lock:
+            self.is_live = False
+            self.sent_frame_count.clear()
+            self.sent_metadata.clear()
+            self.dirty_frame_colors.clear()
+            self.frame_colors_cache.clear()
+            self.sent_has_plddts.clear()
+            self.sent_plugins.clear()
+            self.sent_plugin_sources.clear()
+            self._pending_op = None
+            self.latest_output_handle = None
+            self.latest_replace_handle = None
+            if reset_settings:
+                self.sent_clip = False
+                self.sent_shown_objects = False
+                self.sent_focus = False
+                self.sent_sidechains = 0
+                self.sent_slots = False
 
     def mark_settings_sent(
         self,
@@ -198,36 +209,39 @@ class NotebookPublisher:
         mark_objects: bool = True,
     ) -> None:
         """Transition viewer into live mode after initial page/grid publication."""
-        self.managed = False
-        self.is_live = True
-        self._pending_op = None
-        if mark_objects:
-            self.sent_frame_count.clear()
-            self.sent_metadata.clear()
-            self.dirty_frame_colors.clear()
-            self.sent_has_plddts.clear()
-            for obj in viewer.objects:
-                obj_name = obj.get("name", "")
-                if not obj_name:
-                    continue
-                frames = obj.get("frames", [])
-                self.sent_frame_count[obj_name] = len(frames)
-                self.sent_has_plddts[obj_name] = bool(
-                    frames and frames[-1].get("plddts") is not None
-                )
-                current_metadata = collect_object_metadata(obj)
-                if current_metadata:
-                    self.sent_metadata[obj_name] = copy.deepcopy(current_metadata)
-        self.mark_settings_sent(
-            clip=viewer._clip,
-            shown_objects=viewer._shown_objects,
-            focus=viewer._focus,
-            sidechains_count=len(viewer._sidechains),
-            slots=viewer._slots,
-        )
-        viewer._orient_request = None
-        if plugin_sources is not None:
-            self.mark_plugins_sent(viewer._plugins, plugin_sources)
+        with self._lock:
+            self.managed = False
+            self.is_live = True
+            self._pending_op = None
+            self.latest_output_handle = None
+            self.latest_replace_handle = None
+            if mark_objects:
+                self.sent_frame_count.clear()
+                self.sent_metadata.clear()
+                self.dirty_frame_colors.clear()
+                self.sent_has_plddts.clear()
+                for obj in viewer.objects:
+                    obj_name = obj.get("name", "")
+                    if not obj_name:
+                        continue
+                    frames = obj.get("frames", [])
+                    self.sent_frame_count[obj_name] = len(frames)
+                    self.sent_has_plddts[obj_name] = bool(
+                        frames and frames[-1].get("plddts") is not None
+                    )
+                    current_metadata = collect_object_metadata(obj)
+                    if current_metadata:
+                        self.sent_metadata[obj_name] = copy.deepcopy(current_metadata)
+            self.mark_settings_sent(
+                clip=viewer._clip,
+                shown_objects=viewer._shown_objects,
+                focus=viewer._focus,
+                sidechains_count=len(viewer._sidechains),
+                slots=viewer._slots,
+            )
+            viewer._orient_request = None
+            if plugin_sources is not None:
+                self.mark_plugins_sent(viewer._plugins, plugin_sources)
 
     def _prepare_frames_for_wire(
         self,
@@ -296,6 +310,18 @@ class NotebookPublisher:
         plugin_sources: Optional[Dict[str, Tuple[str, Optional[str]]]] = None,
     ) -> Optional[PublishOperation]:
         """Compute next append or metadata-patch op without mutating cursors."""
+        with self._lock:
+            return self._plan_incremental_locked(
+                viewer, objects=objects, plugin_sources=plugin_sources
+            )
+
+    def _plan_incremental_locked(
+        self,
+        viewer: Any,
+        *,
+        objects: List[Dict[str, Any]],
+        plugin_sources: Optional[Dict[str, Tuple[str, Optional[str]]]] = None,
+    ) -> Optional[PublishOperation]:
         if not self.is_live:
             return None
 
@@ -331,9 +357,9 @@ class NotebookPublisher:
             changed_metadata_fields: Dict[str, Any] = {}
 
             for field_name, field_value in current_metadata.items():
-                if (
-                    field_name not in previously_sent_metadata
-                    or previously_sent_metadata[field_name] != field_value
+                prev_val = previously_sent_metadata.get(field_name)
+                if field_name not in previously_sent_metadata or (
+                    prev_val is not field_value and prev_val != field_value
                 ):
                     changed_metadata_fields[field_name] = field_value
             for field_name in previously_sent_metadata:
@@ -341,7 +367,13 @@ class NotebookPublisher:
                     changed_metadata_fields[field_name] = None
 
             if changed_metadata_fields:
-                commit_metadata[obj_name] = copy.deepcopy(current_metadata)
+                next_meta = dict(previously_sent_metadata)
+                for field_name, field_value in changed_metadata_fields.items():
+                    if field_value is None:
+                        next_meta.pop(field_name, None)
+                    else:
+                        next_meta[field_name] = copy.deepcopy(field_value)
+                commit_metadata[obj_name] = next_meta
 
             dirty_indices = self.dirty_frame_colors.get(obj_name)
             if dirty_indices:
@@ -404,7 +436,7 @@ class NotebookPublisher:
         ):
             return None
 
-        next_seq = self.seq + 1
+        next_seq = max(self.seq, self._issued_seq) + 1
         payload = {
             "seq": next_seq,
             "frames": new_frames_by_object,
@@ -419,10 +451,10 @@ class NotebookPublisher:
             f"const m=p.meta||p.changed_meta||{{}};"
             f"const vw=p.viewer||null;"
             f"const vid={self.encode_payload_json(viewer_id)};"
+            "const direct=!!(window.py2dmol_viewers&&window.py2dmol_viewers[vid]);"
+            "if(direct){window.py2dmol_viewers[vid].handleIncrementalStateUpdate(f,m,p.seq,vw);}"
             + self.live_post_js(WIRE_OP_INCREMENTAL, "[f,m,vw]")
-            + "if(window.py2dmol_viewers&&window.py2dmol_viewers[vid])"
-            "{window.py2dmol_viewers[vid].handleIncrementalStateUpdate(f,m,p.seq,vw);}"
-            "})();"
+            + "})();"
         )
         html_script = f'<script style="display:none">{update_js}</script>'
         op_kind = OP_APPEND if new_frames_by_object else OP_METADATA_PATCH
@@ -461,11 +493,33 @@ class NotebookPublisher:
         meta_updates: Optional[Dict[str, Any]] = None,
     ) -> Optional[PublishOperation]:
         """Prepare a replace-last operation at ``seq + 1`` without mutating state."""
+        with self._lock:
+            return self._plan_replace_last_locked(
+                viewer,
+                object_name,
+                target_obj,
+                frame_data,
+                meta,
+                mutate_target=mutate_target,
+                meta_updates=meta_updates,
+            )
+
+    def _plan_replace_last_locked(
+        self,
+        viewer: Any,
+        object_name: str,
+        target_obj: Optional[Dict[str, Any]],
+        frame_data: Dict[str, Any],
+        meta: Optional[Dict[str, Any]],
+        *,
+        mutate_target: bool = True,
+        meta_updates: Optional[Dict[str, Any]] = None,
+    ) -> Optional[PublishOperation]:
         if not self.is_live:
             return None
 
         viewer_id = viewer.config["viewer_id"]
-        next_seq = self.seq + 1
+        next_seq = max(self.seq, self._issued_seq) + 1
         frames = target_obj.get("frames", []) if target_obj is not None else []
         prev_had_plddts = (
             self.sent_has_plddts.get(object_name, False)
@@ -491,10 +545,10 @@ class NotebookPublisher:
             "const f=p.frame||{};"
             "const m=p.meta||{};"
             f"const vid={self.encode_payload_json(viewer_id)};"
+            "const direct=!!(window.py2dmol_viewers&&window.py2dmol_viewers[vid]);"
+            "if(direct){window.py2dmol_viewers[vid].handleReplaceFrame(f,m,obj,p.seq);}"
             + self.live_post_js(WIRE_OP_REPLACE_FRAME, "[f,m,obj]")
-            + "if(window.py2dmol_viewers&&window.py2dmol_viewers[vid])"
-            "{window.py2dmol_viewers[vid].handleReplaceFrame(f,m,obj,p.seq);}"
-            "})();"
+            + "})();"
         )
         html_script = f'<script style="display:none">{update_js}</script>'
         op = PublishOperation(
@@ -533,14 +587,20 @@ class NotebookPublisher:
     ) -> None:
         """Deliver rendered HTML/JSON to notebook display handles."""
         if self.persistence:
-            if update_last_add and self.latest_output_handle:
-                self.latest_output_handle.update(html_cls(html_content))
+            seq_tag = seq if seq is not None else self.seq
+            if update_last_add:
+                if self.latest_replace_handle is not None:
+                    self.latest_replace_handle.update(html_cls(html_content))
+                else:
+                    display_id = f"py2dmol_rep_{viewer_id}_{seq_tag}"
+                    handle = display_fn(html_cls(html_content), display_id=display_id)
+                    self.latest_replace_handle = handle
             else:
-                seq_tag = seq if seq is not None else self.seq
                 display_id = f"py2dmol_add_{viewer_id}_{seq_tag}"
                 handle = display_fn(html_cls(html_content), display_id=display_id)
                 if carries_frames:
                     self.latest_output_handle = handle
+                    self.latest_replace_handle = None
         else:
             seq_attr = f' data-seq="{seq}"' if seq is not None else ""
             if payload_json:
@@ -583,18 +643,29 @@ class NotebookPublisher:
                 else:
                     frames.append(frame_data)
                 self.sent_frame_count[obj_name] = len(frames)
-            full_meta = collect_object_metadata(target_obj)
-            if full_meta:
-                self.sent_metadata[obj_name] = copy.deepcopy(full_meta)
-            else:
-                self.sent_metadata.pop(obj_name, None)
+            if obj_name not in self.sent_metadata:
+                full_meta = collect_object_metadata(target_obj)
+                if full_meta:
+                    self.sent_metadata[obj_name] = copy.deepcopy(full_meta)
+            elif meta_updates:
+                meta_bucket = self.sent_metadata[obj_name]
+                for key, val in meta_updates.items():
+                    if val is None:
+                        meta_bucket.pop(key, None)
+                    else:
+                        meta_bucket[key] = copy.deepcopy(val)
+                if not meta_bucket:
+                    self.sent_metadata.pop(obj_name, None)
 
         for obj_name, count in commit.get("frame_counts", {}).items():
             self.sent_frame_count[obj_name] = count
         for obj_name, has_pl in commit.get("has_plddts", {}).items():
             self.sent_has_plddts[obj_name] = has_pl
         for obj_name, meta_snap in commit.get("metadata", {}).items():
-            self.sent_metadata[obj_name] = meta_snap
+            if meta_snap:
+                self.sent_metadata[obj_name] = meta_snap
+            else:
+                self.sent_metadata.pop(obj_name, None)
         for obj_name, consumed in commit.get("dirty_consumed", {}).items():
             bucket = self.dirty_frame_colors.get(obj_name)
             if bucket:
@@ -625,7 +696,13 @@ class NotebookPublisher:
             self.sent_plugin_sources[name] = src
 
         self.seq = op.seq
+        if op.seq > self._issued_seq:
+            self._issued_seq = op.seq
         op.committed = True
+        op.payload = None
+        op.payload_json = None
+        op.html_content = ""
+        op._commit.clear()
         if self._pending_op is op:
             self._pending_op = None
         self._last_op = op
@@ -641,17 +718,21 @@ class NotebookPublisher:
         Returns True when ``op`` was emitted and committed, or False if ``op``
         was already committed (idempotent retry of an already-acked ``seq``).
         """
-        if op.committed or op.seq <= self.seq:
-            if self._pending_op is op:
-                self._pending_op = None
-            return False
-        if op.seq != self.seq + 1:
-            raise ValueError(
-                f"NotebookPublisher expected sequence {self.seq + 1}, got {op.seq}"
-            )
-        emit_fn(op)
-        self._commit_operation(op)
-        return True
+        with self._lock:
+            if op.committed or op.seq <= self.seq:
+                if self._pending_op is op:
+                    self._pending_op = None
+                return False
+            max_allowed = max(self.seq, self._issued_seq) + 1
+            if op.seq > max_allowed:
+                raise ValueError(
+                    f"NotebookPublisher expected sequence <= {max_allowed}, got {op.seq}"
+                )
+            if op.seq > self._issued_seq:
+                self._issued_seq = op.seq
+            emit_fn(op)
+            self._commit_operation(op)
+            return True
 
     def publish_incremental(
         self,
@@ -662,13 +743,14 @@ class NotebookPublisher:
         emit_fn: Callable[[PublishOperation], None],
     ) -> Optional[PublishOperation]:
         """Plan and execute an append or metadata-patch operation."""
-        op = self.plan_incremental(
-            viewer, objects=objects, plugin_sources=plugin_sources
-        )
-        if op is None:
-            return None
-        self.execute_operation(op, emit_fn=emit_fn)
-        return op
+        with self._lock:
+            op = self._plan_incremental_locked(
+                viewer, objects=objects, plugin_sources=plugin_sources
+            )
+            if op is None:
+                return None
+            self.execute_operation(op, emit_fn=emit_fn)
+            return op
 
     def publish_replace_last(
         self,
@@ -683,19 +765,20 @@ class NotebookPublisher:
         meta_updates: Optional[Dict[str, Any]] = None,
     ) -> Optional[PublishOperation]:
         """Plan and execute a replace-last operation."""
-        op = self.plan_replace_last(
-            viewer,
-            object_name,
-            target_obj,
-            frame_data,
-            meta,
-            mutate_target=mutate_target,
-            meta_updates=meta_updates,
-        )
-        if op is None:
-            return None
-        self.execute_operation(op, emit_fn=emit_fn)
-        return op
+        with self._lock:
+            op = self._plan_replace_last_locked(
+                viewer,
+                object_name,
+                target_obj,
+                frame_data,
+                meta,
+                mutate_target=mutate_target,
+                meta_updates=meta_updates,
+            )
+            if op is None:
+                return None
+            self.execute_operation(op, emit_fn=emit_fn)
+            return op
 
     def publish_replace_all(
         self,
@@ -707,28 +790,30 @@ class NotebookPublisher:
         plugin_sources: Optional[Dict[str, Tuple[str, Optional[str]]]] = None,
     ) -> PublishOperation:
         """Render and display a full viewer HTML snapshot, advancing state after emit."""
-        html_to_display = render_html_fn()
-        next_seq = self.seq + 1
-        display_html_fn(html_to_display)
-        self.seq = next_seq
-        self.mark_published(
-            viewer,
-            plugin_sources=plugin_sources,
-            mark_objects=has_frames,
-        )
-        op = PublishOperation(
-            op=OP_REPLACE_ALL,
-            seq=next_seq,
-            wire_op=OP_REPLACE_ALL,
-            payload=None,
-            payload_json=None,
-            html_content=html_to_display,
-            update_last_add=False,
-            carries_frames=has_frames,
-            committed=True,
-        )
-        self._last_op = op
-        return op
+        with self._lock:
+            html_to_display = render_html_fn()
+            next_seq = max(self.seq, self._issued_seq) + 1
+            self._issued_seq = next_seq
+            display_html_fn(html_to_display)
+            self.seq = next_seq
+            self.mark_published(
+                viewer,
+                plugin_sources=plugin_sources,
+                mark_objects=has_frames,
+            )
+            op = PublishOperation(
+                op=OP_REPLACE_ALL,
+                seq=next_seq,
+                wire_op=OP_REPLACE_ALL,
+                payload=None,
+                payload_json=None,
+                html_content="",
+                update_last_add=False,
+                carries_frames=has_frames,
+                committed=True,
+            )
+            self._last_op = op
+            return op
 
     def retry_pending(
         self,
@@ -736,11 +821,12 @@ class NotebookPublisher:
         emit_fn: Callable[[PublishOperation], None],
     ) -> Optional[PublishOperation]:
         """Retry an unacknowledged pending operation at its original ``seq``."""
-        pending = self._pending_op
-        if pending is None:
-            return None
-        self.execute_operation(pending, emit_fn=emit_fn)
-        return pending
+        with self._lock:
+            pending = self._pending_op
+            if pending is None:
+                return None
+            self.execute_operation(pending, emit_fn=emit_fn)
+            return pending
 
     def retry_operation(
         self,
@@ -749,4 +835,5 @@ class NotebookPublisher:
         emit_fn: Callable[[PublishOperation], None],
     ) -> bool:
         """Retry ``op`` idempotently (no-op if ``op.seq`` was already committed)."""
-        return self.execute_operation(op, emit_fn=emit_fn)
+        with self._lock:
+            return self.execute_operation(op, emit_fn=emit_fn)

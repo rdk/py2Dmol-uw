@@ -99,7 +99,7 @@ All panels are optional and guarded (`if (window.Heatmap)`, `if (window.MSA)`, `
 
 ### Library Sharing, Colab & Reload Safety
 
-- **One complete `notebook` bundle**: Contains both WebGL2 and 2D painters (`~455 KB`), inlined once per notebook document when shared (`tests/grid.py`, `tests/colab.py`).
+- **One complete `notebook` bundle**: Contains both WebGL2 and 2D painters (`~910 KB`), inlined once per notebook document when shared (`tests/grid.py`, `tests/colab.py`).
 - **Library sharing (`_share_key`)**: Keyed by bundle content hash as well as path so a re-run cell does not borrow a stale bundle from an older build.
 - **Confirmation ping**: `can_borrow` only trusts an explicit `True` confirmation from the page; unanswered pings (`None` or `False`) inline a fresh bundle copy so cells never silently break in isolated iframes.
 - **Same-cell re-run guard**: `_cell_identity()` reads JupyterLab `cellId` / Colab `colab.cell_id` into `_LENT_WHERE` so re-running the lender cell itself re-inlines the bundle instead of trying to borrow from the replaced output.
@@ -113,7 +113,7 @@ All panels are optional and guarded (`if (window.Heatmap)`, `if (window.MSA)`, `
   - `persistence=True` (default): each `add()` / update emits its own output cell so reopening a notebook replays the full trajectory.
   - `persistence=False`: overwrites a single mailbox cell with the latest unsent delta (`tests/live_python.py`).
 - **Frame & metadata parity (`tests/config.js`)**:
-  - `FRAME_INHERITED` / `FRAME_ALWAYS` in `py2Dmol/viewer.py` MUST stay aligned with `STATIC_FRAME_FIELDS` in `src/parts/ui.js`.
+  - `FRAME_INHERITED` / `FRAME_ALWAYS` in `py2Dmol/_frame_codec.py` MUST stay aligned with `STATIC_FRAME_FIELDS` in `src/parts/ui.js`.
   - Live incremental metadata updates (`_send_incremental_update`) and `handleReplaceFrame` both route through `applyMetadataToObject` in `src/parts/ui.js` (`viewer.py` sends explicit `None` to unset cleared colors/contacts/SSE overrides, never omitting cleared keys).
   - Per-object `show_sidechains` / `hide_sidechains` travel as an ordered relative command list past a send watermark (truncated by parameterless `hide_sidechains()`).
   - `view.orient()` is queued as a one-shot action, not diffed state.

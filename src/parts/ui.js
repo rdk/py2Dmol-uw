@@ -19,7 +19,7 @@
 // THE PER-FRAME FIELDS THE STATIC PAYLOAD CARRIES, and which of them an OBJECT
 // can answer for when a frame does not.
 //
-// viewer.py holds the other half of this list, as FRAME_INHERITED and
+// _frame_codec.py holds the other half of this list, as FRAME_INHERITED and
 // FRAME_ALWAYS, and tests/config.js checks the two still name the same things.
 // They did not, three times: `align`, `allow_reflection` and
 // `position_elements` were each sent by Python and dropped here, and every one
@@ -224,6 +224,18 @@ const STATIC_FRAME_FIELDS = [
     ['allow_reflection', null],
 ];
 
+const STATIC_INHERITED_FIELDS = new Set([
+    'plddts',
+    'position_names',
+    'residue_numbers',
+    'position_elements',
+    'position_types',
+    'chains',
+    'bonds',
+    'scatter',
+    'sidechain_atoms',
+]);
+
 /**
  * A frame's raw side-chain atoms as the table the renderer draws from.
  *
@@ -267,6 +279,15 @@ function sidechainsFromAtoms(coords, atoms) {
     return buildSidechainTable(coords, entries);
 }
 
+function prepareNotebookFrame(frame) {
+    if (!frame || typeof frame !== 'object') return frame;
+    if (frame.sidechain_atoms && !frame.sidechains) {
+        const sc = sidechainsFromAtoms(frame.coords, frame.sidechain_atoms);
+        if (sc) return Object.assign({}, frame, { sidechains: sc });
+    }
+    return frame;
+}
+
 function wireViewerUI(containerElement, viewerId, Pseudo3DRenderer) {
 // ============================================================================
 // PAE RENDERER
@@ -291,6 +312,14 @@ const resolvedViewerId = viewerId
     || `py2dmol_${Math.random().toString(36).slice(2, 10)}`;
 config.viewer_id = resolvedViewerId;
 viewerId = resolvedViewerId;
+
+// Replace any prior mounted instance using the same logical viewerId cleanly.
+if (viewerId && window.py2dmol_viewers && window.py2dmol_viewers[viewerId]) {
+    const prevEntry = window.py2dmol_viewers[viewerId];
+    if (prevEntry && prevEntry.renderer && !prevEntry.renderer._disposed) {
+        try { prevEntry.renderer.dispose(); } catch (_) {}
+    }
+}
 
 // Persist normalized config for any downstream consumers
 window.viewerConfig = config;
@@ -1610,6 +1639,7 @@ if (!config.display?.box) {
 
 // Snapshot persistence (sessionStorage)
 let lastIncrementalSeq = -1;
+const appliedSeqs = new Set();
 
 // 7. Load initial data
 if ((window.py2dmol_staticData && window.py2dmol_staticData[viewerId]) && (window.py2dmol_staticData[viewerId]).length > 0) {
@@ -1639,43 +1669,38 @@ if ((window.py2dmol_staticData && window.py2dmol_staticData[viewerId]) && (windo
                     bonds: obj.bonds,
                 };
                 const staticContacts = obj.contacts; // Might be undefined
+                const prevInherited = Object.create(null);
 
                 for (let i = 0; i < obj.frames.length; i++) {
                     const lightFrame = obj.frames[i];
-
-                    // Robust resolution: frame-level > object-level > undefined (will use defaults)
-                    const n = lightFrame.coords ? lightFrame.coords.length : 0;
-
-                    // Re-construct the full frame data with proper inheritance
-                    // ONE LIST, and the object-level fallbacks beside it -
-                    // see STATIC_FRAME_FIELDS. This was a hand-written run of
-                    // `name: lightFrame.name || undefined` lines, and what that
-                    // shape cost was not the length: a field left out of the
-                    // run is a field thrown away in silence. Three were.
-                    // `align` and `allow_reflection` meant a trajectory loaded
-                    // with add() then show() never superposed, and the two
-                    // per-atom columns meant element colouring - on by default
-                    // - did nothing at all in a notebook. Both worked on every
-                    // other path, which is why neither showed up as an error.
                     const fullFrameData = { coords: lightFrame.coords };
-                    for (const [key, fallback] of STATIC_FRAME_FIELDS) {
-                        fullFrameData[key] = lightFrame[key]
-                            || (fallback ? staticLevel[fallback] : undefined)
-                            || undefined;
+                    if (Object.prototype.hasOwnProperty.call(lightFrame, 'name')
+                        && lightFrame.name !== undefined && lightFrame.name !== null) {
+                        fullFrameData.name = lightFrame.name;
                     }
-                    // ...AND THE TABLE, BUILT PER FRAME. The atoms are
-                    // inherited - a trajectory repeats its own residues, and
-                    // the payload is three times the coordinates - but the
-                    // COEFFICIENTS are not: they are measured against THIS
-                    // frame's backbone, which is what makes a side chain
-                    // follow it. Building once and inheriting would freeze the
-                    // rotamer of whichever frame carried the atoms.
-                    if (fullFrameData.sidechain_atoms) {
-                        fullFrameData.sidechains = sidechainsFromAtoms(
-                            fullFrameData.coords, fullFrameData.sidechain_atoms);
+                    for (const [key, fallback] of STATIC_FRAME_FIELDS) {
+                        if (Object.prototype.hasOwnProperty.call(lightFrame, key)) {
+                            const val = lightFrame[key];
+                            if (val === null) {
+                                if (key === 'plddts') fullFrameData[key] = null;
+                                delete prevInherited[key];
+                            } else if (val !== undefined) {
+                                fullFrameData[key] = val;
+                                if (STATIC_INHERITED_FIELDS.has(key)) prevInherited[key] = val;
+                            }
+                        } else if (STATIC_INHERITED_FIELDS.has(key)) {
+                            if (prevInherited[key] !== undefined) {
+                                fullFrameData[key] = prevInherited[key];
+                            } else if (fallback && staticLevel[fallback] !== undefined) {
+                                fullFrameData[key] = staticLevel[fallback];
+                                prevInherited[key] = staticLevel[fallback];
+                            }
+                        } else if (fallback && staticLevel[fallback] !== undefined) {
+                            fullFrameData[key] = staticLevel[fallback];
+                        }
                     }
 
-                    renderer.addFrame(fullFrameData, obj.name);
+                    renderer.addFrame(prepareNotebookFrame(fullFrameData), obj.name);
                 }
 
                 // Store contacts at object level if present
@@ -1764,7 +1789,7 @@ if ((window.py2dmol_staticData && window.py2dmol_staticData[viewerId]) && (windo
         if ((window.py2dmol_staticData && window.py2dmol_staticData[viewerId]) && window.py2dmol_staticData[viewerId].length > 0) {
             const openOn = window.py2dmol_staticData[viewerId][0].name;
             renderer.currentObjectName = openOn;
-            renderer.objectSelect.value = openOn;
+            if (renderer.objectSelect) renderer.objectSelect.value = openOn;
 
             // Populate entropy data from MSA if available - for the object
             // being SHOWN, which is what the comment below already says this
@@ -2041,9 +2066,12 @@ const handleIncrementalStateUpdate = (newFramesByObject, changedMetadataByObject
      * @param {number|null} seq - Optional sequence number for de-duplication
      */
 
+    let isOutOfOrder = false;
     if (typeof seq === 'number') {
-        if (seq <= lastIncrementalSeq) return;
-        lastIncrementalSeq = seq;
+        if (appliedSeqs.has(seq)) return;
+        appliedSeqs.add(seq);
+        isOutOfOrder = seq < lastIncrementalSeq;
+        if (seq > lastIncrementalSeq) lastIncrementalSeq = seq;
     }
 
     // Create objects if they don't exist yet
@@ -2071,21 +2099,51 @@ const handleIncrementalStateUpdate = (newFramesByObject, changedMetadataByObject
     // Add new frames to each object
     if (newFramesByObject) {
         let addedFrames = false;
+        let reorderedCurrent = false;
         for (const [objectName, newFrames] of Object.entries(newFramesByObject)) {
             if (!newFrames || newFrames.length === 0) continue;
             addedFrames = true;
 
-            // Python sends only NEW frames, so we just append them all
+            const objRec = renderer.objectsData[objectName];
+            const prevLen = objRec && objRec.frames ? objRec.frames.length : 0;
             for (const frame of newFrames) {
                 try {
-                    renderer.addFrame(frame, objectName);
+                    renderer.addFrame(prepareNotebookFrame(frame), objectName);
                 } catch (e) {
                     console.error(`Error adding frame to '${objectName}':`, e);
+                }
+            }
+            if (typeof seq === 'number' && objRec && objRec.frames && objRec.frames.length > prevLen) {
+                for (let fi = prevLen; fi < objRec.frames.length; fi++) {
+                    Object.defineProperty(objRec.frames[fi], '_liveSeq', {
+                        value: seq,
+                        configurable: true,
+                        writable: true,
+                    });
+                }
+                if (isOutOfOrder && prevLen > 0) {
+                    let insIdx = -1;
+                    for (let fi = 0; fi < prevLen; fi++) {
+                        const s = objRec.frames[fi] && objRec.frames[fi]._liveSeq;
+                        if (typeof s === 'number' && s > seq) {
+                            insIdx = fi;
+                            break;
+                        }
+                    }
+                    if (insIdx >= 0) {
+                        const inserted = objRec.frames.splice(prevLen, objRec.frames.length - prevLen);
+                        objRec.frames.splice(insIdx, 0, ...inserted);
+                        if (objectName === renderer.currentObjectName) reorderedCurrent = true;
+                    }
                 }
             }
         }
 
         if (addedFrames) {
+            if (reorderedCurrent) {
+                renderer._invalidateSegmentCache();
+                renderer.setFrame(renderer.currentFrame);
+            }
             // Invalidate shadow cache since new frames may have different geometry
             renderer._invalidateShadowCache();
             renderer.lastShadowRotationMatrix = null;
@@ -2251,9 +2309,12 @@ function applyPluginBlock(block) {
  * @see handleIncrementalStateUpdate For add() operations (always appends)
  */
 const handleReplaceFrame = (frame, meta = {}, objectName = null, seq = null) => {
+    let isOutOfOrder = false;
     if (typeof seq === 'number') {
-        if (seq <= lastIncrementalSeq) return;
-        lastIncrementalSeq = seq;
+        if (appliedSeqs.has(seq)) return;
+        appliedSeqs.add(seq);
+        isOutOfOrder = seq < lastIncrementalSeq;
+        if (seq > lastIncrementalSeq) lastIncrementalSeq = seq;
     }
 
     const objName = objectName || renderer.currentObjectName || Object.keys(renderer.objectsData)[0] || '0';
@@ -2263,12 +2324,48 @@ const handleReplaceFrame = (frame, meta = {}, objectName = null, seq = null) => 
     }
     const obj = renderer.objectsData[objName];
 
-    // THE RENDERER'S VERB. This was the pop, the two tracker fixups and the
-    // addFrame written out here - the only place in the project that could
-    // replace a frame rather than append one, reachable from a notebook over a
-    // BroadcastChannel and from nowhere else. It is renderer.replaceFrame now,
-    // so an embed animating a structure gets the same one.
-    renderer.replaceFrame(frame, objName);
+    const prepared = prepareNotebookFrame(frame);
+    let targetIdx = obj.frames.length > 0 ? obj.frames.length - 1 : 0;
+    if (isOutOfOrder && typeof seq === 'number' && obj.frames.length > 1) {
+        let found = -1;
+        for (let fi = obj.frames.length - 1; fi >= 0; fi--) {
+            const ls = obj.frames[fi] && obj.frames[fi]._liveSeq;
+            if (typeof ls === 'number' && ls < seq) {
+                found = fi;
+                break;
+            }
+        }
+        if (found >= 0 && found < obj.frames.length - 1) {
+            const curFrame = Object.assign({}, obj.frames[found], prepared);
+            Object.defineProperty(curFrame, '_liveSeq', {
+                value: seq,
+                configurable: true,
+                writable: true,
+            });
+            obj.frames[found] = curFrame;
+            targetIdx = found;
+        } else {
+            renderer.replaceFrame(prepared, objName);
+            targetIdx = obj.frames.length > 0 ? obj.frames.length - 1 : 0;
+            if (obj.frames[targetIdx]) {
+                Object.defineProperty(obj.frames[targetIdx], '_liveSeq', {
+                    value: seq,
+                    configurable: true,
+                    writable: true,
+                });
+            }
+        }
+    } else {
+        renderer.replaceFrame(prepared, objName);
+        targetIdx = obj.frames.length > 0 ? obj.frames.length - 1 : 0;
+        if (typeof seq === 'number' && obj.frames[targetIdx]) {
+            Object.defineProperty(obj.frames[targetIdx], '_liveSeq', {
+                value: seq,
+                configurable: true,
+                writable: true,
+            });
+        }
+    }
 
 
     // Apply metadata using helper
@@ -2378,9 +2475,10 @@ if (viewerId) {
         // pays nothing: in Jupyter the direct call has already applied the
         // update by the time its broadcast copy arrives, and seq dedups it.
         //
-        // The sequence numbers are NOT contiguous - _emit_to_output spends one
-        // of its own on each display_id, so a run of add() calls is 1, 3, 5 -
-        // so this cannot wait for a gap to fill. It waits for the window.
+        // `seq` is deduplicated by appliedSeqs and out-of-order frames are
+        // inserted by seq order; during the replay window BroadcastChannel
+        // messages are also sorted before delivery. Note: NotebookPublisher
+        // now emits contiguous +1 sequence numbers (show() takes seq 1).
         const REPLAY_MS = 800;
         let replayUntil = 0;
         let replayHeld = [];

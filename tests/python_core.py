@@ -371,8 +371,691 @@ def test_py7_escaping():
     print("PASS PY-7 HTML attribute and inline <script> XSS escaping")
 
 
+def _notebook_bundle_for_core_tests():
+    """Return path to notebook bundle (staged, verified, or temporary build)."""
+    root = ROOT
+    bundle_abs = os.path.join(root, "py2Dmol", "resources", "bundles", "py2Dmol.notebook.min.js")
+    if os.environ.get("PY2DMOL_STAGE_OF"):
+        return bundle_abs, None
+    bundle_tool = os.path.join(root, "tools", "bundle.py")
+    if os.path.isfile(bundle_tool):
+        r = subprocess.run([sys.executable, bundle_tool, "verify", "--fast"], cwd=root, capture_output=True)
+        if r.returncode == 0:
+            return bundle_abs, None
+        tmp = tempfile.mkdtemp(prefix="py2dmol_core_nb_")
+        subprocess.check_call([sys.executable, bundle_tool, "build", "--out", tmp, "notebook"], cwd=root, stdout=subprocess.DEVNULL)
+        return os.path.join(tmp, "py2Dmol.notebook.min.js"), tmp
+    return bundle_abs, None
+
+
+def test_py_1_to_4_publisher_and_compat():
+    """Verify PY-1 (no seq reuse), PY-2 (v2.0 compat/NaN), PY-3 (no deepcopy), PY-4 (_last_op)."""
+    import base64
+    from py2Dmol._frame_codec import map_cap
+
+    xyz = np.array([[0.0, 0.0, 0.0], [3.8, 0.0, 0.0], [7.6, 1.4, 0.0], [11.4, 0.0, 0.0]])
+
+    # PY-1: interrupted send never reuses seq on subsequent live operation
+    CAPTURES.clear()
+    v1 = py2Dmol.view(persistence=True)
+    with contextlib.redirect_stdout(io.StringIO()):
+        v1.show()
+    emitted_seqs = []
+    v1._emit_to_output = lambda *a, **k: emitted_seqs.append(k.get("seq"))
+    v1.add(xyz, align=False)
+    assert emitted_seqs == [2], f"expected seq 2, got {emitted_seqs}"
+
+    def _boom(*a, **k):
+        raise KeyboardInterrupt("interrupted")
+
+    v1._emit_to_output = _boom
+    try:
+        v1.add(xyz + 1.0, align=False)
+        raise AssertionError("expected KeyboardInterrupt")
+    except KeyboardInterrupt:
+        pass
+    assert v1._live_seq == 2, "seq should not commit after failed emit"
+    v1._emit_to_output = lambda *a, **k: emitted_seqs.append(k.get("seq"))
+    v1.add(xyz + 2.0, align=False)
+    assert emitted_seqs == [2, 4], f"expected non-reused seq 4 after failed 3, got {emitted_seqs}"
+
+    # PY-2: config.pae.size honored when heatmap missing; NaN refused; non-square map dropped not raised
+    with tempfile.TemporaryDirectory() as tmp:
+        sp_pae = os.path.join(tmp, "legacy_pae.json")
+        raw_pae = np.zeros((4, 4), dtype=np.uint8)
+        pae_b64 = base64.b64encode(raw_pae.tobytes()).decode("ascii")
+        with open(sp_pae, "w", encoding="utf-8") as fh:
+            json.dump({
+                "version": "2.0",
+                "config": {"viewer_id": "old", "pae": {"enabled": True, "size": 500}},
+                "objects": [{
+                    "name": "p",
+                    "frames": [{
+                        "coords": xyz.tolist(),
+                        "pae": pae_b64,
+                        "pae_n": 4,
+                        "maps": {"bad_rect": {"data": [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]}, "good": {"data": [[1.0, 0.5], [0.5, 1.0]]}},
+                    }],
+                }],
+            }, fh)
+        v2 = py2Dmol.view()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            v2.load_state(sp_pae)
+        assert v2.config["heatmap"]["size"] == 500 and map_cap(v2.config) == 500, f"got {v2.config['heatmap']}"
+        loaded_maps = v2.objects[0]["frames"][0].get("maps") or {}
+        assert "good" in loaded_maps and "bad_rect" not in loaded_maps, f"unexpected maps: {loaded_maps}"
+        assert "Warning:" in buf.getvalue()
+
+        # Non-finite coords are rejected on add() and load_state()
+        bad_coords = xyz.copy()
+        bad_coords[0, 0] = np.nan
+        try:
+            v2.add(bad_coords)
+            raise AssertionError("expected ValueError on NaN coords")
+        except ValueError:
+            pass
+
+    # PY-3: replace() without metadata changes reuses sent_metadata bond list without deepcopy
+    v3 = py2Dmol.view(persistence=False)
+    big_bonds = [[i, i + 1] for i in range(3)] * 500
+    v3.add(xyz, bonds=big_bonds, align=False)
+    v3._emit_to_output = lambda *a, **k: None
+    with contextlib.redirect_stdout(io.StringIO()):
+        v3.show()
+    meta_before = v3._sent_metadata["0"]["bonds"]
+    v3.replace(xyz + 0.5, align=False)
+    assert v3._sent_metadata["0"]["bonds"] is meta_before, "plain replace() should not deepcopy sent bonds"
+
+    # PY-4: _last_op drops HTML/JSON/viewer refs after commit, and show() takes seq 1
+    assert v3._publisher._last_op.seq == 2
+    assert v3._publisher._last_op.html_content == ""
+    assert v3._publisher._last_op.payload is None
+    assert v3._publisher._last_op.payload_json is None
+    assert v3._publisher._last_op._commit == {}
+
+    print("PASS PY-1..4 publisher seq, v2.0 compat, replace metadata reuse, and _last_op pruning")
+
+
+def test_py_8_to_22_protocol_and_api():
+    """Verify PY-8..22 across publisher, codec, viewer API, gemmi add_pdb, and Node ui.js receiver."""
+    import base64
+    import shutil
+    import threading
+    import warnings
+
+    xyz = np.array([[0.0, 0.0, 0.0], [3.8, 0.0, 0.0], [7.6, 1.4, 0.0], [11.4, 0.0, 0.0]])
+
+    # PY-9: persistence=True replace() never overwrites an add() cell
+    CAPTURES.clear()
+    v9 = py2Dmol.view(persistence=True)
+    v9._share_library = False
+    with contextlib.redirect_stdout(io.StringIO()):
+        v9.show()
+    CAPTURES.clear()
+    v9.add(xyz, align=False)
+    add1_id = CAPTURES[-1][1]
+    v9.add(xyz + 1.0, align=False)
+    add2_id = CAPTURES[-1][1]
+    v9.replace(xyz + 2.0, align=False)
+    assert CAPTURES[-1][0] == "display" and CAPTURES[-1][1] != add2_id and CAPTURES[-1][1] != add1_id, (
+        f"replace() must not overwrite add cell: {CAPTURES[-1][:2]} vs {add2_id}"
+    )
+    rep_id = CAPTURES[-1][1]
+    v9.replace(xyz + 3.0, align=False)
+    assert CAPTURES[-1] == ("update", rep_id, CAPTURES[-1][2]), "consecutive replace updates its own cell"
+
+    # PY-12, PY-17, PY-18, PY-19, PY-20, PY-21 (Python side)
+    # PY-12: numpy int64/ndarray in residue_numbers, bonds, contacts, set_color, clip, add_bonds
+    v12 = py2Dmol.view(persistence=False)
+    v12._emit_to_output = lambda *a, **k: None
+    with contextlib.redirect_stdout(io.StringIO()):
+        v12.show()
+    v12.add(
+        xyz,
+        chains=["A", "A", "A", "A"],
+        residue_numbers=np.arange(10, 14, dtype=np.int64),
+        contacts=[[np.int64(0), np.int64(2), np.float32(0.5)]],
+        bonds=np.array([[0, 1], [1, 2]], dtype=np.int64),
+        align=False,
+    )
+    v12.add_bonds(np.array([[2, 3]], dtype=np.int64))
+    v12.set_color("red", position=np.int64(0), frame=np.int64(0))
+    v12.clip(position=np.int64(1))
+    assert isinstance(v12.objects[0]["frames"][0]["residue_numbers"][0], int)
+    # Failed add on live viewer leaves objects untouched and viewer live
+    n_frames_before = len(v12.objects[0]["frames"])
+    bad_xyz = xyz.copy()
+    bad_xyz[1, 1] = np.nan
+    try:
+        v12.add(bad_xyz, align=False)
+        raise AssertionError("expected ValueError for NaN coords")
+    except ValueError:
+        pass
+    assert len(v12.objects[0]["frames"]) == n_frames_before
+    v12.add(xyz + 1.0, align=False)
+    assert len(v12.objects[0]["frames"]) == n_frames_before + 1
+
+    # PY-17: no dict aliasing + frame-level chain/position merge
+    palette = {"A": "red"}
+    va = py2Dmol.view()
+    vb = py2Dmol.view()
+    va.add(xyz, chains=["A", "A", "B", "B"], align=False)
+    vb.add(xyz, chains=["A", "A", "B", "B"], align=False)
+    va.set_color(palette, chain=True)
+    vb.set_color(palette, chain=True)
+    va.set_color("blue", chain="B")
+    assert palette == {"A": "red"}, f"caller dict mutated: {palette}"
+    assert vb.objects[0]["color"] == {"type": "advanced", "value": {"chain": {"A": "red"}}}, (
+        f"sibling viewer color aliased: {vb.objects[0]['color']}"
+    )
+    va.set_color("green", chain="A", frame=0)
+    va.set_color("yellow", chain="B", frame=0)
+    assert va.objects[0]["frames"][0]["color"] == {
+        "type": "advanced",
+        "value": {"chain": {"A": "green", "B": "yellow"}},
+    }, f"frame colors overwrote instead of merging: {va.objects[0]['frames'][0]['color']}"
+
+    # PY-18: float32 coords round cleanly via float64
+    v18 = py2Dmol.view()
+    f32 = np.array([[1.23, 2.51, 3.77], [4.11, 5.19, 6.23], [7.01, 8.02, 9.03]], dtype=np.float32)
+    v18.add(f32, align=False)
+    assert v18.objects[0]["frames"][0]["coords"][0] == [1.23, 2.51, 3.77], v18.objects[0]["frames"][0]["coords"][0]
+
+    # PY-19: failed batched add restores _is_live = True
+    v19 = py2Dmol.view(persistence=False)
+    v19._emit_to_output = lambda *a, **k: None
+    with contextlib.redirect_stdout(io.StringIO()):
+        v19.show()
+    batch = np.stack([xyz, xyz.copy()], axis=0)
+    batch[1, 0, 0] = np.nan
+    try:
+        v19.add(batch, align=False)
+        raise AssertionError("expected ValueError on batch nan frame")
+    except ValueError:
+        pass
+    assert v19._is_live is True, "batched add failure left viewer non-live"
+
+    # PY-20: two concurrent threads produce strictly unique monotonic seqs
+    v20 = py2Dmol.view(persistence=False)
+    seq_log = []
+    log_lock = threading.Lock()
+    v20._emit_to_output = lambda *a, **k: seq_log.append(k.get("seq"))
+    with contextlib.redirect_stdout(io.StringIO()):
+        v20.show()
+    errs = []
+
+    def worker_fn(offset):
+        try:
+            for k in range(10):
+                v20.add(xyz + offset + k * 0.1, align=False)
+        except BaseException as exc:
+            with log_lock:
+                errs.append(exc)
+
+    t1 = threading.Thread(target=worker_fn, args=(0.0,))
+    t2 = threading.Thread(target=worker_fn, args=(10.0,))
+    t1.start(); t2.start(); t1.join(); t2.join()
+    assert not errs, f"thread race errors: {errs}"
+    assert len(seq_log) == 20 and len(set(seq_log)) == 20, f"duplicate/missing seqs: {seq_log}"
+
+    # PY-21: NaN PAE -> byte 255, to_html keeps orient, frame name preserved, configless load clears settings
+    v21 = py2Dmol.view(sidechains=True)
+    pae_nan = np.array([[1.0, np.nan], [np.nan, 2.0]], dtype=np.float64)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        v21.add(xyz[:2], pae=pae_nan, name="obj1", align=False)
+    assert not caught, f"unexpected warnings on NaN PAE: {caught}"
+    raw_bytes = base64.b64decode(v21.objects[0]["frames"][0]["pae"])
+    assert raw_bytes[1] == 255 and raw_bytes[2] == 255, f"NaN PAE should encode as 255, got {list(raw_bytes)}"
+    v21.orient()
+    assert v21._orient_request is not None
+    _ = v21.to_html()
+    assert v21._orient_request is not None, "to_html() consumed queued orient()"
+    v21.clip(chain="A")
+    v21.objects[0]["frames"][0]["name"] = "named_step"
+    with tempfile.TemporaryDirectory() as tmp:
+        sp21 = os.path.join(tmp, "s21.json")
+        v21.save_state(sp21)
+        v21b = py2Dmol.view()
+        with contextlib.redirect_stdout(io.StringIO()):
+            v21b.load_state(sp21)
+        assert v21b.objects[0]["frames"][0].get("name") == "named_step"
+        assert v21b._capture_sidechains is True
+        sp_nocfg = os.path.join(tmp, "nocfg.json")
+        with open(sp_nocfg, "w", encoding="utf-8") as fh:
+            json.dump({"objects": [{"name": "fresh", "frames": [{"coords": xyz.tolist()}]}]}, fh)
+        with contextlib.redirect_stdout(io.StringIO()):
+            v21b.load_state(sp_nocfg)
+        assert v21b._clip is None and v21b._shown_objects is None and v21b._focus is None
+
+    # PY-14 & PY-15: add_pdb(chains=[...]) with multi-copy assembly + add_pdb(name=<earlier>) contacts/scatter
+    if HAS_REAL_GEMMI:
+        cif_multi = "\n".join([
+            "data_TEST",
+            "#",
+            "loop_",
+            "_struct_asym.id",
+            "_struct_asym.entity_id",
+            "A 1",
+            "B 2",
+            "#",
+            "loop_",
+            "_atom_site.group_PDB",
+            "_atom_site.id",
+            "_atom_site.type_symbol",
+            "_atom_site.label_atom_id",
+            "_atom_site.label_alt_id",
+            "_atom_site.label_comp_id",
+            "_atom_site.label_asym_id",
+            "_atom_site.label_entity_id",
+            "_atom_site.label_seq_id",
+            "_atom_site.pdbx_PDB_ins_code",
+            "_atom_site.Cartn_x",
+            "_atom_site.Cartn_y",
+            "_atom_site.Cartn_z",
+            "_atom_site.occupancy",
+            "_atom_site.B_iso_or_equiv",
+            "_atom_site.pdbx_formal_charge",
+            "_atom_site.auth_seq_id",
+            "_atom_site.auth_comp_id",
+            "_atom_site.auth_asym_id",
+            "_atom_site.auth_atom_id",
+            "_atom_site.pdbx_PDB_model_num",
+            "ATOM 1 C CA . ALA A 1 1 ? 0.0 0.0 0.0 1.0 80.0 ? 1 ALA A CA 1",
+            "ATOM 2 C CA . GLY A 1 2 ? 3.8 0.0 0.0 1.0 80.0 ? 2 GLY A CA 1",
+            "ATOM 3 C CA . ALA B 2 1 ? 0.0 10.0 0.0 1.0 80.0 ? 1 ALA B CA 1",
+            "ATOM 4 C CA . GLY B 2 2 ? 3.8 10.0 0.0 1.0 80.0 ? 2 GLY B CA 1",
+            "#",
+            "loop_",
+            "_pdbx_struct_assembly.id",
+            "_pdbx_struct_assembly.details",
+            "_pdbx_struct_assembly.method_details",
+            "_pdbx_struct_assembly.oligomeric_details",
+            "_pdbx_struct_assembly.oligomeric_count",
+            "1 author_defined_assembly PISA dimeric 2",
+            "#",
+            "loop_",
+            "_pdbx_struct_assembly_gen.assembly_id",
+            "_pdbx_struct_assembly_gen.oper_expression",
+            "_pdbx_struct_assembly_gen.asym_id_list",
+            "1 1,2 A,B",
+            "#",
+            "loop_",
+            "_pdbx_struct_oper_list.id",
+            "_pdbx_struct_oper_list.type",
+            "_pdbx_struct_oper_list.matrix[1][1]", "_pdbx_struct_oper_list.matrix[1][2]", "_pdbx_struct_oper_list.matrix[1][3]", "_pdbx_struct_oper_list.vector[1]",
+            "_pdbx_struct_oper_list.matrix[2][1]", "_pdbx_struct_oper_list.matrix[2][2]", "_pdbx_struct_oper_list.matrix[2][3]", "_pdbx_struct_oper_list.vector[2]",
+            "_pdbx_struct_oper_list.matrix[3][1]", "_pdbx_struct_oper_list.matrix[3][2]", "_pdbx_struct_oper_list.matrix[3][3]", "_pdbx_struct_oper_list.vector[3]",
+            "1 'identity operation' 1 0 0 0 0 1 0 0 0 0 1 0",
+            "2 'crystal symmetry operation' 1 0 0 50 0 1 0 0 0 0 1 0",
+            "#",
+        ]) + "\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            cp = os.path.join(tmp, "m.cif")
+            with open(cp, "w", encoding="utf-8") as fh:
+                fh.write(cif_multi)
+            v14 = py2Dmol.view()
+            v14.add_pdb(cp, chains=["A"])
+            assert len(v14.objects[0]["frames"]) == 1 and len(v14.objects[0]["frames"][0]["coords"]) == 4, (
+                f"expected 2 assembly copies of chain A (4 positions), got {v14.objects[0]}"
+            )
+            assert set(v14.objects[0]["frames"][0]["chains"]) == {"A1", "A2"}, v14.objects[0]["frames"][0]["chains"]
+            buf14 = io.StringIO()
+            with contextlib.redirect_stdout(buf14):
+                v14.add_pdb(cp, chains=["ZZ"], name="none_matched")
+            assert "matched no chains" in buf14.getvalue()
+
+            v15 = py2Dmol.view(scatter=True)
+            v15.add(xyz, name="earlier", align=False)
+            v15.add(xyz + 1.0, name="later", align=False)
+            v15.add_pdb(cp, name="earlier", contacts=[[0, 1, 1.0]], scatter=[[1.0, 2.0]])
+            assert v15.objects[0].get("contacts") == [[0, 1, 1.0]], f"contacts missed earlier obj: {v15.objects[0]}"
+            assert v15.objects[1].get("contacts") is None, f"later obj received earlier contacts: {v15.objects[1]}"
+    else:
+        # Lightweight mock gemmi so PY-14 & PY-15 still verify under minimal system python3
+        import py2Dmol.viewer as _vm
+
+        class _StubAtom:
+            def __init__(self, name, pos, element="C", b_iso=80.0):
+                self.name = name
+                self.pos = types.SimpleNamespace(
+                    x=pos[0], y=pos[1], z=pos[2],
+                    tolist=lambda p=pos: [float(p[0]), float(p[1]), float(p[2])],
+                )
+                self.element = types.SimpleNamespace(name=element)
+                self.b_iso = b_iso
+
+        class _StubResidue:
+            def __init__(self, name, num, atoms):
+                self.name = name
+                self.seqid = types.SimpleNamespace(num=num)
+                self._atoms = atoms
+
+            def __contains__(self, atom_name):
+                return any(a.name == atom_name for a in self._atoms)
+
+            def __getitem__(self, atom_name):
+                return [a for a in self._atoms if a.name == atom_name]
+
+            def __iter__(self):
+                return iter(self._atoms)
+
+            def __len__(self):
+                return len(self._atoms)
+
+        class _StubChain:
+            def __init__(self, name, residues):
+                self.name = name
+                self._residues = residues
+
+            def __iter__(self):
+                return iter(self._residues)
+
+        class _StubModel:
+            def __init__(self, chains):
+                self._chains = list(chains)
+
+            def __iter__(self):
+                return iter(self._chains)
+
+            def clone(self):
+                return _StubModel([_StubChain(c.name, list(c._residues)) for c in self._chains])
+
+            def remove_chain(self, cname):
+                self._chains = [c for c in self._chains if c.name != cname]
+
+        class _StubStruct:
+            def __init__(self, models, assemblies):
+                self._models = models
+                self.assemblies = assemblies
+
+            def __len__(self):
+                return len(self._models)
+
+            def __iter__(self):
+                return iter(self._models)
+
+            def __getitem__(self, idx):
+                return self._models[idx]
+
+        def _mk_stub_struct():
+            r1 = _StubResidue("ALA", 1, [_StubAtom("CA", (0.0, 0.0, 0.0))])
+            r2 = _StubResidue("GLY", 2, [_StubAtom("CA", (3.8, 0.0, 0.0))])
+            m0 = _StubModel([_StubChain("A", [r1, r2]), _StubChain("B", [r1, r2])])
+            return _StubStruct([m0], [types.SimpleNamespace(name="1")])
+
+        orig_gemmi = _vm.gemmi
+        stub_gemmi = types.SimpleNamespace(
+            HowToNameCopiedChain=types.SimpleNamespace(AddNumber=1),
+            read_structure=lambda fp: _mk_stub_struct(),
+            make_assembly=lambda asm, m, how: _StubModel(
+                [_StubChain(c.name + str(cp), list(c._residues)) for cp in (1, 2) for c in m]
+            ),
+            find_tabulated_residue=lambda nm: types.SimpleNamespace(
+                is_amino_acid=lambda: nm in ("ALA", "GLY"),
+                is_nucleic_acid=lambda: False,
+            ),
+        )
+        _vm.gemmi = stub_gemmi
+        try:
+            v14 = py2Dmol.view()
+            v14.add_pdb("stub.cif", chains=["A"])
+            assert len(v14.objects[0]["frames"][0]["coords"]) == 4
+            assert set(v14.objects[0]["frames"][0]["chains"]) == {"A1", "A2"}
+
+            v15 = py2Dmol.view(scatter=True)
+            v15.add(xyz, name="earlier", align=False)
+            v15.add(xyz + 1.0, name="later", align=False)
+            v15.add_pdb("stub.cif", name="earlier", contacts=[[0, 1, 1.0]], scatter=[[1.0, 2.0]])
+            assert v15.objects[0].get("contacts") == [[0, 1, 1.0]]
+            assert v15.objects[1].get("contacts") is None
+        finally:
+            _vm.gemmi = orig_gemmi
+
+    # PY-8, PY-10, PY-11, PY-13, PY-16, PY-22 via Node vm + notebook bundle
+    # Build static show() payload for PY-8
+    CAPTURES.clear()
+    v8 = py2Dmol.view()
+    v8._share_library = False
+    for k in range(3):
+        v8.add(xyz + k, plddts=[91.0] * 4, chains=["A" if k == 0 else "B"] * 4, align=False)
+    v8_html = _body_only(v8)
+    p8 = _ScriptAndImgParser()
+    p8.feed(v8_html)
+    static_scripts = [b for _, b in p8.scripts if "py2dmol_staticData" in b]
+    assert len(static_scripts) == 1
+
+    # PY-16 distinct container ids on repeated show() of one viewer
+    v16 = py2Dmol.view()
+    v16._share_library = False
+    v16.add(xyz, align=False)
+    h16_1 = v16._display_viewer(static_data=v16.objects, include_libs=False)
+    v16.clear()
+    v16.add(xyz, align=False)
+    h16_2 = v16._display_viewer(static_data=v16.objects, include_libs=False)
+    vid16 = v16.config["viewer_id"]
+    assert f'id="{vid16}"' in h16_1 and f'id="{vid16}__d2"' in h16_2, "repeated show() must assign fresh container DOM id"
+
+    # Prepare live update scripts for PY-11 & PY-22 and sidechain add/replace for PY-13
+    CAPTURES.clear()
+    v11 = py2Dmol.view(persistence=False)
+    v11._share_library = False
+    with contextlib.redirect_stdout(io.StringIO()):
+        v11.show()
+    CAPTURES.clear()
+    v11.add(xyz + 1.0, align=False)
+    s11_a = CAPTURES[-1][2]
+    v11.add(xyz + 2.0, align=False)
+    s11_b = CAPTURES[-1][2]
+
+    CAPTURES.clear()
+    v22 = py2Dmol.view(persistence=True)
+    v22._share_library = False
+    with contextlib.redirect_stdout(io.StringIO()):
+        v22.show()
+    CAPTURES.clear()
+    v22.add(xyz + 1.0, align=False)
+    s22_a = CAPTURES[-1][2]
+
+    def _script_body(h):
+        sp = _ScriptAndImgParser()
+        sp.feed(h)
+        return sp.scripts[-1][1]
+
+    v13 = py2Dmol.view(persistence=False, sidechains=True)
+    v13._share_library = False
+    sc_atoms = [
+        [1, "ASN", [["CB", 3.8, 1.5, 0.0, "C"], ["CG", 3.8, 2.2, 1.2, "C"], ["OD1", 4.8, 2.6, 1.8, "O"], ["ND2", 2.7, 2.6, 1.7, "N"]]],
+    ]
+    CAPTURES.clear()
+    with contextlib.redirect_stdout(io.StringIO()):
+        v13.show()
+    CAPTURES.clear()
+    v13.add(xyz, sidechain_atoms=sc_atoms, align=False)
+    v13.replace(xyz + 0.5, sidechain_atoms=sc_atoms, align=False)
+    import re as _re
+    m_add = _re.search(r"const p=(\{.*?\});const f=", CAPTURES[0][2])
+    m_rep = _re.search(r"const p=(\{.*?\});const obj=", CAPTURES[1][2])
+    assert m_add and m_rep
+    p13_add = json.loads(m_add.group(1))
+    p13_rep = json.loads(m_rep.group(1))
+
+    bundle_path, tmp_dir = _notebook_bundle_for_core_tests()
+    try:
+        node_inp = {
+            "bundle_path": bundle_path,
+            "v8_id": v8.config["viewer_id"],
+            "v8_static_script": static_scripts[0],
+            "v11_id": v11.config["viewer_id"],
+            "s11_a": _script_body(s11_a),
+            "s11_b": _script_body(s11_b),
+            "v22_id": v22.config["viewer_id"],
+            "s22_a": _script_body(s22_a),
+            "p13_add": p13_add,
+            "p13_rep": p13_rep,
+        }
+        node_js = r"""
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
+const inp = JSON.parse(fs.readFileSync(0, 'utf8'));
+const bundleCode = fs.readFileSync(inp.bundle_path, 'utf8');
+
+const channels = new Map();
+class MockBroadcastChannel {
+    constructor(name) {
+        this.name = name;
+        this.onmessage = null;
+        if (!channels.has(name)) channels.set(name, new Set());
+        channels.get(name).add(this);
+    }
+    postMessage(msg) {
+        for (const peer of Array.from(channels.get(this.name) || [])) {
+            if (peer !== this && typeof peer.onmessage === 'function') peer.onmessage({ data: msg });
+        }
+    }
+    close() {
+        const set = channels.get(this.name);
+        if (set) set.delete(this);
+    }
+}
+
+const makeEl = () => ({
+    style: {}, dataset: {}, width: 400, height: 400, options: [], value: '', checked: false, hidden: false, disabled: false,
+    children: [], nextSibling: null,
+    classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
+    addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
+    setAttribute() {}, getAttribute: () => null, appendChild() {},
+    getBoundingClientRect: () => ({ width: 400, height: 400 }),
+    getContext: () => ({
+        canvas: { width: 400, height: 400 }, scale() {}, save() {}, restore() {}, clearRect() {},
+        fillRect() {}, strokeRect() {}, setTransform() {}, resetTransform() {}, translate() {}, rotate() {},
+        clip() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, stroke() {}, fill() {}, arc() {},
+        quadraticCurveTo() {}, bezierCurveTo() {}, fillText() {}, strokeText() {},
+        measureText: () => ({ width: 10 }), setLineDash() {}, createLinearGradient: () => ({ addColorStop() {} }),
+    }),
+    querySelector: () => null, querySelectorAll: () => [], closest: () => null, matches: () => false,
+    parentNode: { insertBefore() {}, appendChild() {}, removeChild() {} },
+});
+
+const doc = {
+    head: { appendChild() {} },
+    documentElement: { appendChild() {} },
+    body: { appendChild() {} },
+    createElement: makeEl,
+    addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
+    querySelector: () => null, querySelectorAll: () => [], getElementById: () => null,
+};
+
+const sandbox = {
+    console, Math, Number, String, Boolean, Array, Object, Set, Map, Date,
+    Float32Array, Int32Array, Uint16Array, Uint8Array, ArrayBuffer,
+    Error, TypeError, RangeError, RegExp, Promise, JSON,
+    BroadcastChannel: MockBroadcastChannel,
+    Event: function Event(t) { this.type = t; },
+    CustomEvent: function CustomEvent(t, opts) { this.type = t; this.detail = opts && opts.detail; },
+    setTimeout: () => 0, clearTimeout: () => {}, requestAnimationFrame: () => 0, cancelAnimationFrame: () => {},
+    performance: { now: () => 0 }, navigator: {}, TextDecoder,
+    ResizeObserver: function () { return { observe() {}, disconnect() {} }; },
+    MutationObserver: function () { return { observe() {}, disconnect() {} }; },
+    addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
+    document: doc,
+};
+sandbox.window = sandbox; sandbox.globalThis = sandbox; sandbox.self = sandbox;
+sandbox.window.py2dmol_viewers = {};
+sandbox.window.py2dmol_configs = {};
+vm.createContext(sandbox);
+vm.runInContext(bundleCode, sandbox);
+
+function mount(id, extraCfg) {
+    const c = makeEl();
+    c.id = id;
+    c.isConnected = true;
+    const canvasEl = makeEl();
+    canvasEl.ownerDocument = doc; c.ownerDocument = doc;
+    const skip = new Set(['#stylePanelMount', '#selectionPanelMount', '#selectionPanel', '#scatterContainer', '#scatterCanvas', '#heatmapCanvas', '#objectSelect']);
+    const cache = new Map([['#canvas', canvasEl]]);
+    c.querySelector = (sel) => skip.has(sel) ? null : (cache.get(sel) || (() => { const e = makeEl(); cache.set(sel, e); return e; })());
+    sandbox.window.py2dmol_configs[id] = Object.assign({
+        viewer_id: id, display: { size: [400, 400], controls: false, box: false }, rendering: { gpu: false, style: 'tube' },
+    }, extraCfg || {});
+    sandbox.initializePy2DmolViewer(c, id);
+    return sandbox.window.py2dmol_viewers[id];
+}
+
+// PY-8: static payload frame inheritance carries plddts & B-chains properly without undefined keys
+vm.runInContext(inp.v8_static_script, sandbox);
+const api8 = mount(inp.v8_id);
+const f8 = api8.renderer.objectsData['0'].frames;
+assert.strictEqual(f8.length, 3);
+assert.strictEqual(f8[0].plddts[0], 91);
+assert.strictEqual(f8[1].plddts[0], 91, 'inherited plddt frame 1');
+assert.strictEqual(f8[2].plddts[0], 91, 'inherited plddt frame 2');
+assert.strictEqual(f8[1].chains[0], 'B');
+assert.strictEqual(f8[2].chains[0], 'B', 'inherited chain frame 2 must not revert to frame 0 A');
+for (const k of Object.keys(f8[1])) assert.notStrictEqual(f8[1][k], undefined, 'no undefined own key ' + k);
+
+// PY-10: out-of-order live appends stay ordered by seq
+const api10 = mount('py10_id');
+api10.handleIncrementalStateUpdate({ '0': [{ coords: [[3,0,0],[7,0,0],[11,1.4,0],[15,0,0]], align: false }] }, {}, 3, null);
+api10.handleIncrementalStateUpdate({ '0': [{ coords: [[2,0,0],[6,0,0],[10,1.4,0],[14,0,0]], align: false }] }, {}, 2, null);
+const f10 = api10.renderer.objectsData['0'].frames;
+assert.strictEqual(f10.length, 2, 'out-of-order seq 2 must not be dropped');
+assert.strictEqual(f10[0].coords[0][0], 2, 'seq 2 ordered before seq 3');
+assert.strictEqual(f10[1].coords[0][0], 3);
+
+// PY-11: pre-ready burst in persistence=False holds ALL messages until viewerReady
+vm.runInContext(inp.s11_a, sandbox);
+vm.runInContext(inp.s11_b, sandbox);
+const held11 = sandbox.window.__py2dmolTx[inp.v11_id].held;
+assert.strictEqual(held11.size, 2, 'pre-ready persistence=False holds both updates');
+const heard11 = [];
+const probe11 = new MockBroadcastChannel('py2dmol_' + inp.v11_id);
+probe11.onmessage = (e) => { if (e.data && e.data.operation === 'incrementalStateUpdate') heard11.push(e.data.seq); };
+probe11.postMessage({ operation: 'viewerReady', sourceInstanceId: 'p11' });
+assert.deepStrictEqual(heard11, [2, 3]);
+
+// PY-13: live add and replace build sidechains table from sidechain_atoms
+const api13 = mount('py13_id');
+api13.handleIncrementalStateUpdate(inp.p13_add.frames, {}, inp.p13_add.seq, null);
+assert(api13.renderer.objectsData['0'].frames[0].sidechains, 'live add builds sidechains table');
+api13.handleReplaceFrame(inp.p13_rep.frame, {}, '0', inp.p13_rep.seq);
+assert(api13.renderer.objectsData['0'].frames[0].sidechains, 'live replace builds sidechains table');
+
+// PY-16: remounting with same viewerId disposes prior viewer cleanly
+const r1_prev = api13.renderer;
+const api13_new = mount('py13_id');
+assert.strictEqual(r1_prev._disposed, true, 'prior renderer disposed on remount');
+assert.strictEqual(!!api13_new.renderer._disposed, false);
+
+// PY-22: Jupyter direct delivery in persistence=True does not accumulate __py2dmolTx[vid].held
+mount(inp.v22_id);
+vm.runInContext(inp.s22_a, sandbox);
+assert.strictEqual(sandbox.window.__py2dmolTx[inp.v22_id].held.size, 0, 'persistence=True direct delivery holds nothing in memory');
+console.log('Node PY-8/10/11/13/16/22 checks: ok');
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
+            json.dump(node_inp, tf)
+            tf_path = tf.name
+        try:
+            wrapped_js = node_js.replace("fs.readFileSync(0, 'utf8')", f"fs.readFileSync({json.dumps(tf_path)}, 'utf8')")
+            subprocess.run(["node", "-e", wrapped_js], check=True)
+        finally:
+            if os.path.exists(tf_path):
+                os.remove(tf_path)
+    finally:
+        if tmp_dir:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    print("PASS PY-8..22 Python protocol, compatibility, threading, and receiver checks")
+
+
 if __name__ == "__main__":
     test_py5_downloads()
     test_py6_c_locale_and_setup_metadata()
     test_py7_escaping()
+    test_py_1_to_4_publisher_and_compat()
+    test_py_8_to_22_protocol_and_api()
     print("python_core: ALL PASSED")

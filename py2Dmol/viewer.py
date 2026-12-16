@@ -37,6 +37,7 @@ from ._frame_codec import (
     flat_bytes_to_base64 as _flat_bytes,
     is_flat_number_list as _is_flat,
     map_cap as _map_cap,
+    merge_advanced_color as _merge_advanced_color,
     normalize_color as _normalize_color,
     normalize_frame_input as _normalize_frame_input,
     strip_advanced_color as _strip_advanced_color,
@@ -444,13 +445,32 @@ def _lend_js(key):
     )
 
 
+def _to_json_native(val):
+    """Recursively convert numpy scalars/arrays into pure Python JSON-safe values."""
+    if isinstance(val, np.bool_):
+        return bool(val)
+    if isinstance(val, np.integer):
+        return int(val)
+    if isinstance(val, np.floating):
+        return float(val)
+    if isinstance(val, np.ndarray):
+        return _to_json_native(val.tolist())
+    if isinstance(val, tuple):
+        return [_to_json_native(x) for x in val]
+    if isinstance(val, list):
+        return [_to_json_native(x) for x in val]
+    if isinstance(val, dict):
+        return {k: _to_json_native(v) for k, v in val.items()}
+    return val
+
+
 def _borrow_js(key):
     """Ask, take a copy - and then answer for it too.
 
     A single lender is a single point of failure: clear that one cell's output
     and every other viewer goes dark. A borrower that keeps what it was given
-    turns one lender into as many as there are live viewers. It cannot help
-    when NO frame has the library; nothing can, which is why this is opt-in.
+    turns one lender into as many as there are live viewers. Library sharing
+    is on by default (`_share_library = True`).
     """
     k = _encode_script_json(key, separators=None)
     return (
@@ -1080,6 +1100,7 @@ class view:
         self._sidechain_atoms = None
         # Share the library across notebook cells unless patched off (e.g. tests/colab.py).
         self._share_library = True
+        self._display_nonce = 0
         # Durable viewer-level camera/selection/panel settings.
         self._clip = None
         self._shown_objects = None
@@ -1118,7 +1139,9 @@ class view:
 
     @_live_seq.setter
     def _live_seq(self, value):
-        self._publisher.seq = int(value)
+        seq_val = int(value)
+        self._publisher.seq = seq_val
+        self._publisher._issued_seq = seq_val
 
     @property
     def _mailbox_handle(self):
@@ -1373,6 +1396,14 @@ class view:
         vid_attr = html.escape(str(viewer_id), quote=True)
         vid_sq = _js_single_quoted(viewer_id)
         vid_dq = _encode_script_json(str(viewer_id), separators=None)
+        self._display_nonce += 1
+        container_id = (
+            str(viewer_id)
+            if self._display_nonce == 1
+            else f"{viewer_id}__d{self._display_nonce}"
+        )
+        cid_attr = html.escape(container_id, quote=True)
+        cid_dq = _encode_script_json(container_id, separators=None)
 
         if not getattr(self, "_heatmap_asked", False) and self._any_frame_has_map():
             self.config.setdefault("heatmap", {})["enabled"] = True
@@ -1454,12 +1485,12 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
 
         # Standard div approach
         container_html = f"""
-        <div id="{vid_attr}" style="position: relative; display: inline-block; line-height: 0;">
+        <div id="{cid_attr}" style="position: relative; display: inline-block; line-height: 0;">
             {final_html}
         </div>
         <script>
             (function() {{
-                const container = document.getElementById({vid_dq});
+                const container = document.getElementById({cid_dq});
 
                 function init() {{
                     if (container && typeof initializePy2DmolViewer === 'function') {{
@@ -1814,7 +1845,7 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
         if isinstance(contacts, str):
             # Filepath - parse it
             return self._parse_contacts_file(contacts)
-        elif isinstance(contacts, list):
+        elif isinstance(contacts, (list, tuple, np.ndarray)):
             validated = []
             for contact in contacts:
                 form = self._contact_form(contact)
@@ -1822,14 +1853,6 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
                     print(f"Warning: Skipping invalid contact: {contact}")
                     continue
                 slot, (end1, end2) = form
-                # 🔴 A CONTACT FROM A RESIDUE TO ITSELF DRAWS NOTHING, and said
-                # nothing about it. src/core/mol.js refuses `idx1 === idx2`
-                # outright - a contact is a line between two points and there is
-                # no line here - so the record was carried all the way into the
-                # payload and dropped at the far end, invisibly. Reported by
-                # someone who tried every weight from 0.3 to 3.6 looking for the
-                # sphere they had been told it drew. It is refused here instead,
-                # by name, with the call that does what they wanted.
                 if end1 == end2:
                     print(f"Warning: contact {contact} joins a position to"
                           " itself, which draws nothing - a contact is a line"
@@ -1837,14 +1860,7 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
                           ' add_pdb(..., color={"position": {index: "#hex"}})'
                           " or set_color(color, position=index).")
                     continue
-                contact = list(contact)
-                # ...AND A NAMED COLOUR IS PARSED IN EVERY FORM, which it was
-                # not. The .cst file parser turns "A 10 B 50 0.5 yellow" into a
-                # dict; the same contact written as a list kept the string,
-                # because this looked for a colour at index 3 whatever the form
-                # - which is the chain+residue form's SECOND RESIDUE NUMBER.
-                # The renderer takes a colour only as an object, so the list
-                # spelling of a file that worked came out uncoloured.
+                contact = _to_json_native(list(contact))
                 if len(contact) > slot and isinstance(contact[slot], str):
                     parsed = self._parse_contact_color(contact[slot])
                     if parsed:
@@ -1989,14 +2005,14 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
         if bonds is None:
             return None
 
-        if not isinstance(bonds, list):
+        if not isinstance(bonds, (list, tuple, np.ndarray)):
             print(f"Error: bonds must be a list of [idx1, idx2] pairs, got {type(bonds)}")
             return None
 
         # Validate and process bonds
         validated_bonds = []
         for bond in bonds:
-            if isinstance(bond, (list, tuple)) and len(bond) >= 2:
+            if isinstance(bond, (list, tuple, np.ndarray)) and len(bond) >= 2:
                 try:
                     idx1, idx2 = int(bond[0]), int(bond[1])
                     # Validate indices
@@ -2125,161 +2141,171 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
                    - Dict (advanced): {"frame": mode/color, "chain": {...}, "position": {...}}
         """
 
-        # --- Step 0: Handle batched coordinates (shape: batch x N x 3) ---
-        batch_size = None
-        coords_batch = None
-        if isinstance(coords, np.ndarray) and coords.ndim == 3:
-            batch_size = coords.shape[0]
-            coords_batch = coords
-        elif isinstance(coords, (list, tuple)) and len(coords) > 0:
-            try:
-                arr = np.asarray(coords)
-                if arr.ndim == 3:
-                    batch_size = arr.shape[0]
-                    coords_batch = arr
-            except Exception:
-                pass  # Fall back to single-frame handling
+        with self._publisher._lock:
+            # --- Step 0: Handle batched coordinates (shape: batch x N x 3) ---
+            batch_size = None
+            coords_batch = None
+            if isinstance(coords, np.ndarray) and coords.ndim == 3:
+                batch_size = coords.shape[0]
+                coords_batch = coords
+            elif isinstance(coords, (list, tuple)) and len(coords) > 0:
+                try:
+                    arr = np.asarray(coords)
+                    if arr.ndim == 3:
+                        batch_size = arr.shape[0]
+                        coords_batch = arr
+                except Exception:
+                    pass  # Fall back to single-frame handling
 
-        if batch_size is not None and batch_size > 0:
-            def _slice(feature, idx):
-                if feature is None:
-                    return None
-                if isinstance(feature, np.ndarray):
-                    if feature.ndim >= 1 and feature.shape[0] == batch_size:
-                        return feature[idx]
+            if batch_size is not None and batch_size > 0:
+                def _slice(feature, idx):
+                    if feature is None:
+                        return None
+                    if isinstance(feature, np.ndarray):
+                        if feature.ndim >= 1 and feature.shape[0] == batch_size:
+                            return feature[idx]
+                        return feature
+                    if isinstance(feature, (list, tuple)):
+                        if len(feature) == batch_size:
+                            return feature[idx]
+                        return feature
                     return feature
-                if isinstance(feature, (list, tuple)):
-                    if len(feature) == batch_size:
-                        return feature[idx]
-                    return feature
-                return feature
 
-            # Suppress per-frame live sends and emit one incremental update at the end
-            live_before = self._is_live
-            if live_before:
-                self._is_live = False
+                # Suppress per-frame live sends and emit one incremental update at the end
+                live_before = self._is_live
+                if live_before:
+                    self._is_live = False
 
-            for i in range(batch_size):
-                self.add(
-                    coords_batch[i],
-                    _slice(plddts, i),
-                    _slice(chains, i),
-                    _slice(position_types, i),
-                    pae=_slice(pae, i),
-                    # ...and each named map on its own, so `maps={"contact":
-                    # [m0, m1, ...]}` fans out the way `pae=[...]` does while
-                    # `maps={"contact": m}` is shared by every frame.
-                    maps=({k: _slice(v, i) for k, v in maps.items()}
-                          if maps else None),
-                    scatter=_slice(scatter, i),
-                    name=name,
-                    align=align,
-                    position_names=_slice(position_names, i),
-                    residue_numbers=_slice(residue_numbers, i),
-                    atom_types=_slice(atom_types, i),
-                    position_elements=_slice(position_elements, i),
-                    sidechain_atoms=_slice(sidechain_atoms, i),
-                    contacts=contacts,  # contacts/bonds/color assumed shared across batch
-                    bonds=bonds,
-                    color=color,
-                    scatter_config=scatter_config,
-                    allow_reflection=allow_reflection,
-                )
+                try:
+                    for i in range(batch_size):
+                        self.add(
+                            coords_batch[i],
+                            _slice(plddts, i),
+                            _slice(chains, i),
+                            _slice(position_types, i),
+                            pae=_slice(pae, i),
+                            # ...and each named map on its own, so `maps={"contact":
+                            # [m0, m1, ...]}` fans out the way `pae=[...]` does while
+                            # `maps={"contact": m}` is shared by every frame.
+                            maps=({k: _slice(v, i) for k, v in maps.items()}
+                                  if maps else None),
+                            scatter=_slice(scatter, i),
+                            name=name,
+                            align=align,
+                            position_names=_slice(position_names, i),
+                            residue_numbers=_slice(residue_numbers, i),
+                            atom_types=_slice(atom_types, i),
+                            position_elements=_slice(position_elements, i),
+                            sidechain_atoms=_slice(sidechain_atoms, i),
+                            contacts=contacts,  # contacts/bonds/color assumed shared across batch
+                            bonds=bonds,
+                            color=color,
+                            scatter_config=scatter_config,
+                            allow_reflection=allow_reflection,
+                        )
+                finally:
+                    if live_before:
+                        self._is_live = True
 
-            # Restore live flag and send all new frames in one incremental message
-            if live_before:
-                self._is_live = True
-                self._send_incremental_update()
-            return
-        
-        # Handle object lookup/creation before normalizing per-frame state.
-        create_new_object = False
-        active_obj = None
-        if name is not None:
-            target_obj = self._find_object_by_name(name)
-            if target_obj is not None:
-                self._current_object_data = target_obj["frames"]
-                active_obj = target_obj
-            elif self.objects and self.objects[-1]["name"] != name:
+                # Send all new frames in one incremental message once batch succeeds
+                if live_before:
+                    self._send_incremental_update()
+                return
+
+            # Normalize frame input first so bad inputs fail before mutating viewer state.
+            data_dict, state_attrs = _normalize_frame_input(
+                coords,
+                plddts=plddts,
+                chains=chains,
+                position_types=position_types,
+                pae=pae,
+                scatter=scatter,
+                align=align,
+                position_names=position_names,
+                residue_numbers=residue_numbers,
+                atom_types=atom_types,
+                allow_reflection=allow_reflection,
+                position_elements=position_elements,
+                sidechain_atoms=sidechain_atoms,
+                maps=maps,
+                color=color,
+                name=None,
+                config=self.config,
+            )
+            processed_contacts = self._process_contacts(contacts) if contacts is not None else None
+            processed_bonds = self._process_bonds(bonds) if bonds is not None else None
+            validated_config = None
+            if scatter_config is not None and isinstance(scatter_config, dict):
+                validated_config = {}
+                if "xlabel" in scatter_config:
+                    validated_config["xlabel"] = str(scatter_config["xlabel"])
+                if "ylabel" in scatter_config:
+                    validated_config["ylabel"] = str(scatter_config["ylabel"])
+                if "xlim" in scatter_config:
+                    xlim = scatter_config["xlim"]
+                    if isinstance(xlim, (list, tuple)) and len(xlim) == 2:
+                        validated_config["xlim"] = [float(xlim[0]), float(xlim[1])]
+                if "ylim" in scatter_config:
+                    ylim = scatter_config["ylim"]
+                    if isinstance(ylim, (list, tuple)) and len(ylim) == 2:
+                        validated_config["ylim"] = [float(ylim[0]), float(ylim[1])]
+
+            _encode_script_json(data_dict)
+            if processed_contacts is not None:
+                _encode_script_json(processed_contacts)
+            if processed_bonds is not None:
+                _encode_script_json(processed_bonds)
+            if validated_config is not None:
+                _encode_script_json(validated_config)
+
+            # Handle object lookup/creation after validation succeeds.
+            create_new_object = False
+            active_obj = None
+            if name is not None:
+                target_obj = self._find_object_by_name(name)
+                if target_obj is not None:
+                    self._current_object_data = target_obj["frames"]
+                    active_obj = target_obj
+                elif self.objects and self.objects[-1]["name"] != name:
+                    create_new_object = True
+            elif not self.objects:
                 create_new_object = True
-        elif not self.objects:
-            create_new_object = True
 
-        if create_new_object or not self.objects:
-            self.new_obj(name, scatter_config=scatter_config)
-            active_obj = self.objects[-1]
-        elif active_obj is None:
-            active_obj = _resolve_current_object(self.objects, self._current_object_data)
+            if create_new_object or not self.objects:
+                self.new_obj(name, scatter_config=scatter_config)
+                active_obj = self.objects[-1]
+            elif active_obj is None:
+                active_obj = _resolve_current_object(self.objects, self._current_object_data)
 
-        is_first_frame = len(self._current_object_data) == 0 if self._current_object_data is not None else False
-
-        # Normalize frame input once via the frame codec.
-        data_dict, state_attrs = _normalize_frame_input(
-            coords,
-            plddts=plddts,
-            chains=chains,
-            position_types=position_types,
-            pae=pae,
-            scatter=scatter,
-            align=align,
-            position_names=position_names,
-            residue_numbers=residue_numbers,
-            atom_types=atom_types,
-            allow_reflection=allow_reflection,
-            position_elements=position_elements,
-            sidechain_atoms=sidechain_atoms,
-            maps=maps,
-            color=color,
-            name=None,
-            config=self.config,
-        )
-        self._apply_frame_state(state_attrs)
-
-        if is_first_frame:
-            if self._center is not None and active_obj is not None:
-                active_obj["center"] = self._center.tolist()
-        else:
-            if (self.config.get("overlay") or {}).get("enabled") and active_obj is not None:
-                all_coords = [np.array(frame["coords"]) for frame in self._current_object_data]
-                all_coords.append(self._coords)
-                combined_coords = np.vstack(all_coords)
-                updated_center = combined_coords.mean(axis=0)
-                self._center = updated_center
-                active_obj["center"] = updated_center.tolist()
-
-        self._current_object_data.append(data_dict)
-
-        if contacts is not None and active_obj is not None:
-            processed_contacts = self._process_contacts(contacts)
-            if processed_contacts:
-                active_obj["contacts"] = processed_contacts
-
-        if bonds is not None and active_obj is not None:
-            processed_bonds = self._process_bonds(bonds)
-            if processed_bonds:
-                active_obj["bonds"] = processed_bonds
-
-        if scatter_config is not None and isinstance(scatter_config, dict) and active_obj is not None:
-            validated_config = {}
-            if "xlabel" in scatter_config:
-                validated_config["xlabel"] = str(scatter_config["xlabel"])
-            if "ylabel" in scatter_config:
-                validated_config["ylabel"] = str(scatter_config["ylabel"])
-            if "xlim" in scatter_config:
-                xlim = scatter_config["xlim"]
-                if isinstance(xlim, (list, tuple)) and len(xlim) == 2:
-                    validated_config["xlim"] = [float(xlim[0]), float(xlim[1])]
-            if "ylim" in scatter_config:
-                ylim = scatter_config["ylim"]
-                if isinstance(ylim, (list, tuple)) and len(ylim) == 2:
-                    validated_config["ylim"] = [float(ylim[0]), float(ylim[1])]
+            is_first_frame = len(self._current_object_data) == 0 if self._current_object_data is not None else False
+            self._apply_frame_state(state_attrs)
 
             if is_first_frame:
+                if self._center is not None and active_obj is not None:
+                    active_obj["center"] = self._center.tolist()
+            else:
+                if (self.config.get("overlay") or {}).get("enabled") and active_obj is not None:
+                    all_coords = [np.array(frame["coords"]) for frame in self._current_object_data]
+                    all_coords.append(self._coords)
+                    combined_coords = np.vstack(all_coords)
+                    updated_center = combined_coords.mean(axis=0)
+                    self._center = updated_center
+                    active_obj["center"] = updated_center.tolist()
+
+            self._current_object_data.append(data_dict)
+
+            if processed_contacts is not None and active_obj is not None:
+                active_obj["contacts"] = processed_contacts
+
+            if processed_bonds is not None and active_obj is not None:
+                active_obj["bonds"] = processed_bonds
+
+            if validated_config is not None and is_first_frame and active_obj is not None:
                 existing_config = active_obj.get("scatter_config") or {}
                 active_obj["scatter_config"] = {**existing_config, **validated_config}
 
-        if self._is_live:
-            self._send_incremental_update()
+            if self._is_live:
+                self._send_incremental_update()
 
     def replace(self, coords, plddts=None, chains=None, position_types=None, pae=None, scatter=None,
                 name=None, align=True, position_names=None, residue_numbers=None, atom_types=None, contacts=None, bonds=None, color=None, scatter_config=None, allow_reflection=False, position_elements=None, sidechain_atoms=None, maps=None):
@@ -2290,79 +2316,82 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
         and persistence=True), matching the browser handler, while cell
         persistence still controls output delivery.
         """
-        if not self._is_live:
-            self.show()
+        with self._publisher._lock:
+            if not self._is_live:
+                self.show()
 
-        if name is None:
-            name = self.objects[-1]["name"] if self.objects else "0"
+            if name is None:
+                name = self.objects[-1]["name"] if self.objects else "0"
 
-        target_obj = self._find_object_by_name(name)
-        if target_obj is None:
-            self.new_obj(name, scatter_config=scatter_config)
-            target_obj = self.objects[-1]
+            target_obj = self._find_object_by_name(name)
+            if target_obj is None:
+                self.new_obj(name, scatter_config=scatter_config)
+                target_obj = self.objects[-1]
 
-        frame_data, state_attrs = _normalize_frame_input(
-            coords,
-            plddts=plddts,
-            chains=chains,
-            position_types=position_types,
-            pae=pae,
-            scatter=scatter,
-            align=align,
-            position_names=position_names,
-            residue_numbers=residue_numbers,
-            atom_types=atom_types,
-            allow_reflection=allow_reflection,
-            position_elements=position_elements,
-            sidechain_atoms=sidechain_atoms,
-            maps=maps,
-            color=color,
-            name=None,
-            config=self.config,
-        )
-        self._apply_frame_state(state_attrs)
-        frame_data.pop("name", None)
+            frame_data, state_attrs = _normalize_frame_input(
+                coords,
+                plddts=plddts,
+                chains=chains,
+                position_types=position_types,
+                pae=pae,
+                scatter=scatter,
+                align=align,
+                position_names=position_names,
+                residue_numbers=residue_numbers,
+                atom_types=atom_types,
+                allow_reflection=allow_reflection,
+                position_elements=position_elements,
+                sidechain_atoms=sidechain_atoms,
+                maps=maps,
+                color=color,
+                name=None,
+                config=self.config,
+            )
+            frame_data.pop("name", None)
 
-        meta_updates = {}
-        if scatter_config is not None and isinstance(scatter_config, dict):
-            existing_cfg = target_obj.get("scatter_config") or {}
-            meta_updates["scatter_config"] = {**existing_cfg, **scatter_config}
-        if contacts is not None:
-            processed_contacts = self._process_contacts(contacts)
-            meta_updates["contacts"] = processed_contacts or target_obj.get("contacts")
-        if bonds is not None:
-            processed_bonds = self._process_bonds(bonds)
-            meta_updates["bonds"] = processed_bonds or target_obj.get("bonds")
-        if color is not None and "color" in frame_data:
-            meta_updates["color"] = frame_data["color"]
+            meta_updates = {}
+            if scatter_config is not None and isinstance(scatter_config, dict):
+                existing_cfg = target_obj.get("scatter_config") or {}
+                meta_updates["scatter_config"] = {**existing_cfg, **scatter_config}
+            if contacts is not None:
+                processed_contacts = self._process_contacts(contacts)
+                meta_updates["contacts"] = processed_contacts or target_obj.get("contacts")
+            if bonds is not None:
+                processed_bonds = self._process_bonds(bonds)
+                meta_updates["bonds"] = processed_bonds or target_obj.get("bonds")
+            if color is not None and "color" in frame_data:
+                meta_updates["color"] = frame_data["color"]
 
-        meta = {}
-        for meta_key in ("contacts", "bonds", "scatter_config", "color"):
-            val = meta_updates[meta_key] if meta_key in meta_updates else target_obj.get(meta_key)
-            if val is not None:
-                meta[meta_key] = val
+            meta = {}
+            for meta_key in ("contacts", "bonds", "scatter_config", "color"):
+                val = meta_updates[meta_key] if meta_key in meta_updates else target_obj.get(meta_key)
+                if val is not None:
+                    meta[meta_key] = val
 
-        # Emit first; publisher commits seq, target_obj metadata, and frames[-1]
-        # only after emission succeeds.
-        op = self._publisher.publish_replace_last(
-            self,
-            name,
-            target_obj,
-            frame_data,
-            meta,
-            mutate_target=True,
-            meta_updates=meta_updates,
-            emit_fn=self._emit_publish_op,
-        )
-        if op is None:
-            for meta_key, val in meta_updates.items():
-                target_obj[meta_key] = val
-            frames = target_obj["frames"]
-            if frames:
-                frames[-1] = frame_data
-            else:
-                frames.append(frame_data)
-            self._sent_frame_count[name] = len(frames)
+            _encode_script_json(frame_data)
+            self._apply_frame_state(state_attrs)
+
+            # Emit first; publisher commits seq, target_obj metadata, and frames[-1]
+            # only after emission succeeds.
+            op = self._publisher.publish_replace_last(
+                self,
+                name,
+                target_obj,
+                frame_data,
+                meta,
+                mutate_target=True,
+                meta_updates=meta_updates,
+                emit_fn=self._emit_publish_op,
+            )
+            if op is None:
+                for meta_key, val in meta_updates.items():
+                    target_obj[meta_key] = val
+                frames = target_obj["frames"]
+                if frames:
+                    frames[-1] = frame_data
+                else:
+                    frames.append(frame_data)
+                self._sent_frame_count[name] = len(frames)
 
     def _positions_on_object(self, verb, name, chain, position, target_obj=None):
         """(the object, the position indices) for a per-object setter.
@@ -2383,11 +2412,11 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
                 return None, []
         indices = []
         if position is not None:
-            if isinstance(position, int):
+            if isinstance(position, (int, np.integer)) and not isinstance(position, bool):
                 indices = [int(position)]
             elif isinstance(position, tuple) and len(position) == 2:
                 indices = list(range(int(position[0]), int(position[1])))
-            elif isinstance(position, (list, range)):
+            elif isinstance(position, (list, range, np.ndarray)):
                 indices = [int(p) for p in position]
             else:
                 raise ValueError(
@@ -2422,11 +2451,11 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
         if chain is not None:
             sel["chain"] = str(chain)
         if position is not None:
-            if isinstance(position, int):
+            if isinstance(position, (int, np.integer)) and not isinstance(position, bool):
                 sel["positions"] = [int(position)]
             elif isinstance(position, tuple) and len(position) == 2:
                 sel["positions"] = list(range(int(position[0]), int(position[1])))
-            elif isinstance(position, (list, range)):
+            elif isinstance(position, (list, range, np.ndarray)):
                 sel["positions"] = [int(p) for p in position]
             else:
                 raise ValueError(
@@ -3085,7 +3114,7 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
                 if chain is True:
                     # Color is a dict: {"A": "red", "B": "blue"}
                     if isinstance(color, dict):
-                        advanced_color["chain"] = color
+                        advanced_color["chain"] = copy.deepcopy(color)
                     else:
                         print("Error: When chain=True, color must be a dict like {'A': 'red', 'B': 'blue'}")
                         return
@@ -3098,20 +3127,23 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
                 if position is True:
                     # Color is a dict: {0: "red", 5: "blue"}
                     if isinstance(color, dict):
-                        advanced_color["position"] = color
+                        advanced_color["position"] = {
+                            (int(k) if isinstance(k, np.integer) else k): copy.deepcopy(v)
+                            for k, v in color.items()
+                        }
                     else:
                         print("Error: When position=True, color must be a dict like {0: 'red', 5: 'blue'}")
                         return
-                elif isinstance(position, int):
+                elif isinstance(position, (int, np.integer)) and not isinstance(position, bool):
                     # Single position: position=5
                     advanced_color["position"] = {int(position): color}
-                elif isinstance(position, (list, tuple, range)):
+                elif isinstance(position, (list, tuple, range, np.ndarray)):
                     # Multiple positions or range
                     position_dict = {}
 
                     # Handle tuple as range (start, end)
                     if isinstance(position, tuple) and len(position) == 2:
-                        position = range(position[0], position[1])
+                        position = range(int(position[0]), int(position[1]))
 
                     # Convert to list if range
                     if isinstance(position, range):
@@ -3129,26 +3161,21 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
             # If frame is specified, apply to that frame only
             if frame is not None:
                 frames = target_obj.get("frames", [])
-                idx = frame if isinstance(frame, int) and frame >= 0 else (len(frames) + frame if isinstance(frame, int) else -1)
-                if isinstance(frame, int) and 0 <= idx < len(frames):
+                is_frame_int = isinstance(frame, (int, np.integer)) and not isinstance(frame, bool)
+                frame_i = int(frame) if is_frame_int else -1
+                idx = frame_i if (is_frame_int and frame_i >= 0) else (len(frames) + frame_i if is_frame_int else -1)
+                if is_frame_int and 0 <= idx < len(frames):
                     if color is None:
                         _strip_advanced_color(frames[idx], advanced_color)
                         self._dirty_frame_colors.setdefault(name, set()).add(idx)
                         if self._is_live:
                             self._send_incremental_update()
                         return
-                    # Get or create frame color dict
-                    frame_color = frames[idx].get("color", {})
-                    if isinstance(frame_color, dict) and frame_color.get("type") == "advanced":
-                        # Merge with existing advanced color
-                        existing = frame_color.get("value", {})
-                        existing.update(advanced_color)
-                        advanced_color = existing
-
-                    # Normalize and store
                     normalized_color = _normalize_color(advanced_color)
                     if normalized_color:
-                        frames[idx]["color"] = normalized_color
+                        frames[idx]["color"] = _merge_advanced_color(
+                            frames[idx].get("color"), normalized_color
+                        )
                         self._dirty_frame_colors.setdefault(name, set()).add(idx)
                 else:
                     print(f"Error: Frame {frame} does not exist (object has {len(frames)} frames)")
@@ -3159,46 +3186,20 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
                     if self._is_live:
                         self._send_incremental_update()
                     return
-                # Apply to object level - MERGE with existing advanced color
                 normalized_color = _normalize_color(advanced_color)
                 if normalized_color:
-                    # Check if there's already an advanced color and merge
-                    existing_color = target_obj.get("color")
-                    if existing_color and existing_color.get("type") == "advanced":
-                        # Merge the advanced dicts
-                        existing_value = existing_color.get("value", {})
-                        new_value = normalized_color.get("value", {})
-
-                        # Merge chain dicts
-                        if "chain" in new_value:
-                            if "chain" not in existing_value:
-                                existing_value["chain"] = {}
-                            existing_value["chain"].update(new_value["chain"])
-
-                        # Merge position dicts
-                        if "position" in new_value:
-                            if "position" not in existing_value:
-                                existing_value["position"] = {}
-                            existing_value["position"].update(new_value["position"])
-
-                        # Update other keys
-                        for key in ["object", "frame"]:
-                            if key in new_value:
-                                existing_value[key] = new_value[key]
-
-                        target_obj["color"] = {"type": "advanced", "value": existing_value}
-                    else:
-                        target_obj["color"] = normalized_color
+                    target_obj["color"] = _merge_advanced_color(
+                        target_obj.get("color"), normalized_color
+                    )
         else:
-            # NO SELECTOR AND NO COLOUR IS "TAKE IT ALL OFF". _normalize_color
-            # returns None for None, and this returned on that - so a colour
-            # could be set and never unset, which also left set_color unable to
-            # undo itself.
+            # NO SELECTOR AND NO COLOUR IS "TAKE IT ALL OFF".
             if color is None:
                 if frame is not None:
                     frames = target_obj.get("frames", [])
-                    idx = frame if isinstance(frame, int) and frame >= 0 else (len(frames) + frame if isinstance(frame, int) else -1)
-                    if isinstance(frame, int) and 0 <= idx < len(frames):
+                    is_frame_int = isinstance(frame, (int, np.integer)) and not isinstance(frame, bool)
+                    frame_i = int(frame) if is_frame_int else -1
+                    idx = frame_i if (is_frame_int and frame_i >= 0) else (len(frames) + frame_i if is_frame_int else -1)
+                    if is_frame_int and 0 <= idx < len(frames):
                         frames[idx].pop("color", None)
                         self._dirty_frame_colors.setdefault(name, set()).add(idx)
                     else:
@@ -3319,30 +3320,31 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
                 filepath = resolved
         
         # --- Handle object naming logic FIRST ---
-        # If name is provided, check if an object with that name already exists
         create_new_object = False
+        active_obj = None
         if name is not None:
             target_obj = self._find_object_by_name(name)
             if target_obj is not None:
-                # Add frames to existing object
                 self._current_object_data = target_obj["frames"]
+                active_obj = target_obj
             elif self.objects and self.objects[-1]["name"] != name:
-                # Different object name, create new
                 create_new_object = True
         elif not self.objects:
-            # No name provided and no objects exist, create first object
             create_new_object = True
 
         if create_new_object or not self.objects:
             self.new_obj(name, scatter_config=scatter_config)
-        
-        current_obj_name = self.objects[-1]["name"]
-        
+            active_obj = self.objects[-1]
+        elif active_obj is None:
+            active_obj = _resolve_current_object(self.objects, self._current_object_data)
+
+        current_obj_name = active_obj["name"]
+
         # --- Process contacts if provided ---
         if contacts is not None:
             processed_contacts = self._process_contacts(contacts)
             if processed_contacts is not None:
-                self.objects[-1]["contacts"] = processed_contacts
+                active_obj["contacts"] = processed_contacts
 
         # --- Process scatter if provided ---
         scatter_data = None
@@ -3359,10 +3361,10 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
 
                     # Store labels in object-specific config instead of global config
                     if (self.config.get("scatter") or {}).get("enabled"):
-                        if self.objects[-1]["scatter_config"] is None:
-                            self.objects[-1]["scatter_config"] = {}
-                        self.objects[-1]["scatter_config"]["xlabel"] = scatter_xlabel
-                        self.objects[-1]["scatter_config"]["ylabel"] = scatter_ylabel
+                        if active_obj["scatter_config"] is None:
+                            active_obj["scatter_config"] = {}
+                        active_obj["scatter_config"]["xlabel"] = scatter_xlabel
+                        active_obj["scatter_config"]["ylabel"] = scatter_ylabel
                 else:
                     # List format - just data
                     scatter_data = processed_scatter
@@ -3373,8 +3375,13 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
         except Exception as e:
             print(f"Error reading structure {filepath}: {e}")
             return
-            
+
+        chains_set = (
+            {str(chains)} if isinstance(chains, str)
+            else ({str(c) for c in chains} if chains is not None else None)
+        )
         models_to_process = []
+        parse_chains = chains_set
 
         # --- BIO-UNIT LOGIC ---
         if use_biounit:
@@ -3387,33 +3394,70 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
                 if assembly_obj:
                     try:
                         how_to_name = gemmi.HowToNameCopiedChain.AddNumber
-                        # EVERY MODEL, NOT THE FIRST. This built the assembly
-                        # from structure[0] alone and kept only that, so asking
-                        # for a biounit on an NMR ensemble threw away every
-                        # model but one - which was survivable while this was
-                        # off by default and is not now that it is on.
-                        built = [gemmi.make_assembly(assembly_obj, model, how_to_name)
-                                 for model in structure]
-                        # ...AND ONLY IF IT ACTUALLY BUILDS SOMETHING. An
-                        # assembly of one copy is the asymmetric unit, which is
-                        # most structures - but make_assembly still renames the
-                        # chains it copies, so A becomes A1 and every contact,
-                        # colour or selection naming a chain stops resolving.
-                        # Nothing gained, names lost. Compared by atom count,
-                        # which is what expansion changes.
+                        src_models = [model for model in structure]
+                        model_subchains = None
+                        if chains_set is not None and src_models and hasattr(src_models[0], "clone") and hasattr(src_models[0], "remove_chain"):
+                            filtered_models = []
+                            model_subchains = []
+                            for m in src_models:
+                                mc = m.clone()
+                                keep_sub = {
+                                    res.subchain
+                                    for ch in mc
+                                    if ch.name in chains_set
+                                    for res in ch
+                                    if getattr(res, "subchain", "")
+                                }
+                                for cname in [ch.name for ch in mc if ch.name not in chains_set]:
+                                    mc.remove_chain(cname)
+                                filtered_models.append(mc)
+                                model_subchains.append(keep_sub)
+                            src_models = filtered_models
+                            parse_chains = None
+
+                        def _filter_assembly(asm, keep_chains, keep_subchains):
+                            if not (hasattr(gemmi, "Assembly") and hasattr(asm, "generators")):
+                                return asm
+                            fasm = gemmi.Assembly(asm.name)
+                            for attr in ("author_determined", "software_determined", "special_kind", "oligomeric_details"):
+                                if hasattr(asm, attr):
+                                    setattr(fasm, attr, getattr(asm, attr))
+                            for gen in asm.generators:
+                                g_chains = [c for c in gen.chains if c in keep_chains] if gen.chains else []
+                                g_subchains = [s for s in gen.subchains if s in keep_subchains] if gen.subchains else []
+                                if not g_chains and not g_subchains:
+                                    continue
+                                ng = gemmi.Assembly.Gen()
+                                ng.chains = g_chains
+                                ng.subchains = g_subchains
+                                for op in gen.operators:
+                                    ng.operators.append(op)
+                                fasm.generators.append(ng)
+                            return fasm
+
+                        if model_subchains is not None:
+                            built = [
+                                gemmi.make_assembly(
+                                    _filter_assembly(assembly_obj, chains_set, keep_sub),
+                                    model,
+                                    how_to_name,
+                                )
+                                for model, keep_sub in zip(src_models, model_subchains)
+                            ]
+                        else:
+                            built = [gemmi.make_assembly(assembly_obj, model, how_to_name)
+                                     for model in src_models]
                         def _atoms(m):
                             return sum(len(res) for ch in m for res in ch)
-                        if built and _atoms(built[0]) > _atoms(structure[0]):
+                        if built and _atoms(built[0]) > _atoms(src_models[0]):
                             models_to_process = built
                         else:
-                            models_to_process = [model for model in structure]
+                            models_to_process = src_models
                     except Exception as e:
                         print(f"Warning: Could not generate biounit '{biounit_name}' for {filepath}. Falling back to asymmetric unit. Error: {e}")
                         models_to_process = [model for model in structure]
+                        parse_chains = chains_set
                 elif structure.assemblies:
-                    # ...named one it does not have. Worth saying; a file with
-                    # NO assemblies at all is not, since that is most files and
-                    # this is now the default.
                     print(f"Warning: Biounit '{biounit_name}' not found in {filepath}."
                           f" Falling back to asymmetric unit.")
                     models_to_process = [model for model in structure]
@@ -3423,19 +3467,20 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
         # --- ASYMMETRIC UNIT, when asked for with use_biounit=False ---
         else:
             models_to_process = [model for model in structure]
-        
+
         # --- Process all selected models (either the biounit or all ASU models) ---
         if not models_to_process and len(structure) > 0:
              print(f"Warning: No models selected or generated for {filepath}, but structure was loaded.")
-             # This can happen if biounit fails but structure had no models
-             
+
+        added_any = False
         for i, model in enumerate(models_to_process):
             (coords, plddts, position_chains, position_types, position_names,
              residue_numbers, position_elements,
-             sidechain_atoms) = self._parse_model(model, chains, load_ligands=load_ligands,
+             sidechain_atoms) = self._parse_model(model, parse_chains, load_ligands=load_ligands,
                                                   filter_additives=filter_additives)
 
             if coords:
+                added_any = True
                 coords_np = np.array(coords)
                 plddts_np = np.array(plddts) if plddts else np.full(len(coords), 50.0)
 
@@ -3446,11 +3491,6 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
                 # Only add PAE matrix to the first model
                 pae_to_add = paes[i] if paes and i < len(paes) else None
 
-                # ...and the other heatmaps, per model the same way `paes`
-                # is: `maps={"contact": [m0, m1]}` gives each model its own
-                # and `maps={"contact": m}` gives them all the same one. A
-                # value that is a dict is a map naming its own domain
-                # (`{"data": m, "per_unit": 10}`) and is NOT a per-model list.
                 maps_to_add = None
                 if maps:
                     maps_to_add = {}
@@ -3463,26 +3503,20 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
                 # Extract scatter point for this model (if scatter data provided)
                 scatter_to_add = scatter_data[i] if scatter_data and i < len(scatter_data) else None
 
-                # Call add() - this will handle batch vs. live
-                # Only pass name on first model to ensure all models go to same object
-                model_name = name if i == 0 else None
                 self.add(coords_np, plddts_np, position_chains, position_types,
                     pae=pae_to_add,
                     maps=maps_to_add,
                     scatter=scatter_to_add,
-                    name=model_name,
+                    name=current_obj_name,
                     align=align,
                     position_names=position_names,
                     residue_numbers=residue_numbers,
-                    # ...and only where a ligand was loaded: an all-blank pair
-                    # of arrays is a per-frame cost for nothing
-                    # 🔴 GATED ON THE ELEMENTS THEMSELVES. This asked
-                    # `any(position_atoms)` for both, so a file naming no
-                    # atoms would have dropped its elements with them - the
-                    # same gate src/io/parse.js had, and the names are gone.
                     position_elements=position_elements if any(position_elements) else None,
                     sidechain_atoms=sidechain_atoms or None,
-                    color=color if i == 0 else None) # Only add color to first frame/model call
+                    color=color if i == 0 else None)
+
+        if chains_set is not None and not added_any:
+            print(f"Warning: chains={chains!r} matched no chains in {filepath}; no frames added.")
 
 
     @staticmethod
@@ -3746,16 +3780,20 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
         # AN EMPTY LIST CLEARS, and here it restores the automatic distance
         # bonding these replace - see add_contacts for why nothing meant
         # nothing before.
-        clearing = bonds is None or (isinstance(bonds, (list, tuple)) and not bonds)
+        clearing = bonds is None or (isinstance(bonds, (list, tuple, np.ndarray)) and len(bonds) == 0)
 
         # Validate bond format (expects list/array format [[idx1, idx2], ...])
         processed_bonds = []
         if not clearing:
             for bond in bonds:
-                if isinstance(bond, (list, tuple)) and len(bond) >= 2:
+                if isinstance(bond, (list, tuple, np.ndarray)) and len(bond) >= 2:
                     idx1, idx2 = bond[0], bond[1]
-                    if isinstance(idx1, int) and isinstance(idx2, int) and idx1 >= 0 and idx2 >= 0:
-                        processed_bonds.append([idx1, idx2])
+                    if (
+                        isinstance(idx1, (int, np.integer)) and not isinstance(idx1, bool)
+                        and isinstance(idx2, (int, np.integer)) and not isinstance(idx2, bool)
+                        and int(idx1) >= 0 and int(idx2) >= 0
+                    ):
+                        processed_bonds.append([int(idx1), int(idx2)])
 
             if not processed_bonds:
                 print("Warning: No valid bonds could be processed.")
@@ -4264,6 +4302,15 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
             (self._clip, self._shown_objects, self._focus, self._slots,
              self._sidechains) = scene["viewer_fields"]
             self._sent_sidechains = 0
+        else:
+            self._clip = None
+            self._shown_objects = None
+            self._focus = None
+            self._slots = None
+            self._sidechains = []
+            self._sent_sidechains = 0
+        if scene.get("capture_sidechains") is not None:
+            self._capture_sidechains = bool(scene["capture_sidechains"])
         self._plugins = scene["plugins"]
         unknown = sorted(n for n in self._plugins if n not in _known_plugin_names())
         if unknown:
@@ -4346,7 +4393,7 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
         if not self.objects:
             print("Warning: exporting a viewer with nothing added to it.")
         was_sharing, was_live = self._share_library, self._is_live
-        saved_orient = self._orient_request if was_live else None
+        saved_orient = self._orient_request
         self._share_library = False
         self._is_live = False
         try:
@@ -4360,8 +4407,7 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
                 head = '<script src="' + html.escape(str(src), quote=True) + '"></script>\n'
         finally:
             self._share_library, self._is_live = was_sharing, was_live
-            if was_live:
-                self._orient_request = saved_orient
+            self._orient_request = saved_orient
         name = title or (self.objects[0]["name"] if self.objects else 'py2Dmol')
         return ('<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
                 '<meta name="viewport" content="width=device-width, initial-scale=1">\n'

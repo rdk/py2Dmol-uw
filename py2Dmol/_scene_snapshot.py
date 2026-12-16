@@ -141,7 +141,12 @@ def backfill_missing_config_sections(
         if isinstance(default_val, dict):
             existing = config.get(section)
             if not isinstance(existing, dict):
-                config[section] = copy.deepcopy(default_val)
+                if section == "heatmap" and isinstance(config.get("pae"), dict):
+                    merged = copy.deepcopy(default_val)
+                    merged.update(copy.deepcopy(config["pae"]))
+                    config[section] = merged
+                else:
+                    config[section] = copy.deepcopy(default_val)
     return config
 
 
@@ -307,6 +312,8 @@ def project_save_snapshot(
         "color_mode": color_cfg.get("mode"),
         "colorblind_mode": color_cfg.get("colorblind"),
     }
+    if getattr(viewer, "_capture_sidechains", False):
+        viewer_state["capture_sidechains"] = True
     for cfg_key, state_key in render_state_keys:
         viewer_state[state_key] = rendering.get(cfg_key)
 
@@ -495,4 +502,9 @@ def decode_state_snapshot(
         "config": config,
         "viewer_fields": viewer_fields,
         "plugins": plugins,
+        "capture_sidechains": (
+            bool(vs.get("capture_sidechains"))
+            if isinstance(vs, dict) and "capture_sidechains" in vs
+            else None
+        ),
     }

@@ -7,6 +7,7 @@ frame projections for static HTML and state snapshots, and sparse
 """
 
 import base64
+import copy
 import math
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -34,12 +35,40 @@ def normalize_color(color: Any) -> Optional[Dict[str, Any]]:
         return None
     if isinstance(color, dict):
         if "type" in color and "value" in color:
-            return color
-        return {"type": "advanced", "value": color}
+            return {"type": color["type"], "value": copy.deepcopy(color["value"])}
+        return {"type": "advanced", "value": copy.deepcopy(color)}
     color_str = str(color).lower()
     if color_str in VALID_COLOR_MODES:
         return {"type": "mode", "value": color_str}
     return {"type": "literal", "value": color}
+
+
+def merge_advanced_color(
+    existing_color: Any,
+    new_color: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Merge two normalized advanced color dicts without aliasing caller/object dicts."""
+    new_raw = new_color.get("value", {}) if isinstance(new_color, dict) else {}
+    new_val: Dict[str, Any] = copy.deepcopy(new_raw) if isinstance(new_raw, dict) else {}
+    if isinstance(new_val.get("position"), dict):
+        new_val["position"] = {
+            (int(k) if isinstance(k, np.integer) else k): v
+            for k, v in new_val["position"].items()
+        }
+    if isinstance(existing_color, dict) and existing_color.get("type") == "advanced":
+        existing_raw = existing_color.get("value", {})
+        merged: Dict[str, Any] = copy.deepcopy(existing_raw) if isinstance(existing_raw, dict) else {}
+        if isinstance(new_val.get("chain"), dict):
+            merged.setdefault("chain", {})
+            merged["chain"].update(new_val["chain"])
+        if isinstance(new_val.get("position"), dict):
+            merged.setdefault("position", {})
+            merged["position"].update(new_val["position"])
+        for key, val in new_val.items():
+            if key not in ("chain", "position"):
+                merged[key] = val
+        return {"type": "advanced", "value": merged}
+    return {"type": "advanced", "value": new_val}
 
 
 def strip_advanced_color(holder: Dict[str, Any], advanced_color: Dict[str, Any]) -> None:
@@ -90,11 +119,20 @@ def downsample_square(arr: np.ndarray, k: int) -> np.ndarray:
     return np.clip(np.round(cells), 0, 255).astype(np.uint8)
 
 
-def encode_map(matrix: Any, vmin: float, vmax: float, cap: int) -> Tuple[str, int]:
+def encode_map(
+    matrix: Any,
+    vmin: float,
+    vmax: float,
+    cap: int,
+    *,
+    nan_fill: int = 0,
+) -> Tuple[str, int]:
     """Encode a 2D numeric matrix as ``(base64_uint8, residue_count)``."""
-    arr = np.asarray(matrix, dtype=float)
+    arr = np.asarray(matrix, dtype=np.float64)
     span = (vmax - vmin) or 1.0
-    scaled = np.clip(np.round((arr - vmin) / span * 255.0), 0, 255).astype(np.uint8)
+    norm = (arr - vmin) / span * 255.0
+    bounded = np.where(np.isfinite(norm), np.clip(np.round(norm), 0, 255), float(nan_fill))
+    scaled = bounded.astype(np.uint8)
     n = int(scaled.shape[0])
     if n > cap:
         scaled = downsample_square(scaled, cap)
@@ -484,7 +522,11 @@ def normalize_frame_input(
 
     scatter_norm = normalize_scatter_point(scatter)
 
-    coords_arr = coords if isinstance(coords, np.ndarray) else np.asarray(coords, dtype=float)
+    coords_arr = np.asarray(coords, dtype=np.float64)
+    if coords_arr.ndim != 2 or coords_arr.shape[1] != 3:
+        raise ValueError(f"coords must be N x 3, got shape {coords_arr.shape}")
+    if not np.all(np.isfinite(coords_arr)):
+        raise ValueError("coords contains non-finite values")
     n_positions = int(coords_arr.shape[0])
 
     # Length-checked position columns (match upstream warning behavior)
@@ -509,12 +551,12 @@ def normalize_frame_input(
 
     pae_arr = None
     if pae is not None:
-        candidate = np.asarray(pae, dtype=float)
-        if candidate.ndim == 2:
+        candidate = np.asarray(pae, dtype=np.float64)
+        if candidate.ndim == 2 and candidate.shape[0] == candidate.shape[1]:
             pae_arr = candidate
         else:
             warn(
-                f"Warning: PAE must be a 2D matrix, got shape {candidate.shape}. "
+                f"Warning: PAE must be a square 2D matrix, got shape {candidate.shape}. "
                 "Did you pass `paes=data['pae']` instead of `paes=[data['pae']]`? Ignoring PAE."
             )
 
@@ -556,15 +598,17 @@ def normalize_frame_input(
         if refl_bool:
             frame["allow_reflection"] = True
     if plddts is not None:
-        frame["plddts"] = np.round(plddts, 0).astype(int).tolist()
+        plddt_arr = np.asarray(plddts, dtype=np.float64)
+        plddt_arr = np.where(np.isfinite(plddt_arr), plddt_arr, 0.0)
+        frame["plddts"] = np.round(plddt_arr, 0).astype(int).tolist()
     if chains is not None:
-        frame["chains"] = list(chains)
+        frame["chains"] = [str(x) for x in chains]
     if position_types is not None:
-        frame["position_types"] = list(position_types)
+        frame["position_types"] = [str(x) for x in position_types]
 
     cap = map_cap(config)
     if pae_arr is not None:
-        frame["pae"], frame["pae_n"] = encode_map(pae_arr, *MAP_LIMITS["pae"], cap)
+        frame["pae"], frame["pae_n"] = encode_map(pae_arr, *MAP_LIMITS["pae"], cap, nan_fill=255)
 
     if normalized_maps:
         packed_maps: Dict[str, Any] = {}
@@ -590,11 +634,11 @@ def normalize_frame_input(
     if scatter_norm is not None:
         frame["scatter"] = scatter_norm
     if position_names is not None:
-        frame["position_names"] = list(position_names)
+        frame["position_names"] = [str(x) for x in position_names]
     if residue_numbers is not None:
-        frame["residue_numbers"] = list(residue_numbers)
+        frame["residue_numbers"] = [int(r) for r in residue_numbers]
     if position_elements is not None:
-        frame["position_elements"] = list(position_elements)
+        frame["position_elements"] = [str(x) for x in position_elements]
     if sidechains_norm:
         frame["sidechain_atoms"] = sidechains_norm
 
@@ -628,7 +672,7 @@ def normalize_frame_input(
 # ---------------------------------------------------------------------------
 
 
-def _decode_saved_maps(maps: Any, cap: int) -> Optional[Dict[str, Any]]:
+def _decode_saved_maps(maps: Any, cap: int, *, warn: Any = print) -> Optional[Dict[str, Any]]:
     """Decode saved frame ``maps`` (base64, flat byte list, or numeric 2D matrix)."""
     if not maps:
         return None
@@ -661,9 +705,10 @@ def _decode_saved_maps(maps: Any, cap: int) -> Optional[Dict[str, Any]]:
         else:
             arr = np.asarray(data, dtype=float)
             if arr.ndim != 2 or arr.shape[0] != arr.shape[1]:
-                raise ValueError(
-                    f"map {key!r} must be a square 2D matrix, got shape {arr.shape}"
+                warn(
+                    f"Warning: map {key!r} must be a square 2D matrix, got shape {arr.shape}. Dropping malformed map."
                 )
+                continue
             lo, hi = MAP_LIMITS.get(key, MAP_LIMITS_DEFAULT)
             if opts.get("vmin") is not None:
                 lo = float(opts["vmin"])
@@ -711,7 +756,7 @@ def decode_saved_frame(
 
     out: Dict[str, Any] = {
         "coords": np.round(coords_arr, 2).tolist(),
-        "name": None,
+        "name": str(frame_data["name"]) if frame_data.get("name") is not None else None,
     }
 
     defaults = object_defaults or {}
@@ -748,7 +793,13 @@ def decode_saved_frame(
             if not isinstance(val, (list, tuple, np.ndarray)):
                 raise ValueError(f"{key} must be a sequence, got {type(val).__name__}")
             if len(val) == n_positions:
-                out[key] = list(val)
+                if key == "residue_numbers":
+                    out[key] = [
+                        int(x) if isinstance(x, (int, np.integer)) and not isinstance(x, bool) else x
+                        for x in val
+                    ]
+                else:
+                    out[key] = [str(x) if isinstance(x, (str, np.str_)) else x for x in val]
             else:
                 warn(f"Warning: {label} length mismatch. Ignoring {label.lower()} for this frame.")
 
@@ -782,12 +833,12 @@ def decode_saved_frame(
             pae_arr = np.asarray(raw_pae, dtype=float)
             if pae_arr.ndim != 2 or pae_arr.shape[0] != pae_arr.shape[1]:
                 raise ValueError(f"the PAE must be a square 2D matrix, got shape {pae_arr.shape}")
-            out["pae"], out["pae_n"] = encode_map(pae_arr, *MAP_LIMITS["pae"], map_cap_val)
+            out["pae"], out["pae_n"] = encode_map(pae_arr, *MAP_LIMITS["pae"], map_cap_val, nan_fill=255)
 
     if out.get("pae") is not None and frame_data.get("pae_n"):
         out["pae_n"] = validate_saved_count(frame_data["pae_n"], "pae_n")
 
-    decoded_maps = _decode_saved_maps(frame_data.get("maps"), map_cap_val)
+    decoded_maps = _decode_saved_maps(frame_data.get("maps"), map_cap_val, warn=warn)
     if decoded_maps:
         out["maps"] = decoded_maps
 
