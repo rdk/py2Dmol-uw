@@ -573,7 +573,7 @@ function _py2dmolWorkerMain() {
             if (!residue.caAtom && atomNameVal === 'CA') residue.caAtom = atom;
             else if (!residue.c4Atom && (atomNameVal === "C4'" || atomNameVal === 'C4*')) residue.c4Atom = atom;
         }
-        if (modelResMap.size === 0) return { error: 'empty' };
+        if (modelResMap.size === 0) return { error: 'py2Dmol: that mmCIF has no atom records (empty)' };
         const wantBio = !opts || opts.biounit !== false;
         const ops = wantBio && _biounitApi ? _biounitApi.extractCIFBiounitOperations(text, loops) : null;
         const modelIds = Array.from(modelResMap.keys()).sort((a, b) => a - b);
@@ -600,7 +600,7 @@ function _py2dmolWorkerMain() {
         const callOpts = Object.assign({}, opts || {}, { packed: true });
         const frames = _bcifReaderApi.parseBcifFramesDirect(bytes, wantBio, callOpts);
         if (!frames) return { needMainThread: true, reason: 'bcif-fallback' };
-        if (!frames.length) return { error: 'empty' };
+        if (!frames.length) return { error: 'py2Dmol: that mmCIF has no atom records (empty)' };
         return { frames, transfers: collectPackedTransfers(frames) };
     }
 
@@ -665,9 +665,21 @@ function _py2dmolWorkerMain() {
                     self.postMessage({ id, ok: true, mesh: null, transferBytes: 0 });
                     return;
                 }
-                const tfs = [mesh.positions.buffer, mesh.normalsOct.buffer, mesh.enclosure.buffer, mesh.resIds.buffer, mesh.indices.buffer];
+                const tfs = [];
                 let transferBytes = 0;
-                for (let i = 0; i < tfs.length; i++) transferBytes += tfs[i].byteLength;
+                const pushPart = (p) => {
+                    if (!p) return;
+                    const bufs = [p.positions.buffer, p.normalsOct.buffer, p.enclosure.buffer, p.resIds.buffer, p.indices.buffer];
+                    for (let i = 0; i < bufs.length; i++) {
+                        tfs.push(bufs[i]);
+                        transferBytes += bufs[i].byteLength;
+                    }
+                };
+                if (Array.isArray(mesh._perChainParts)) {
+                    for (let i = 0; i < mesh._perChainParts.length; i++) pushPart(mesh._perChainParts[i]);
+                } else {
+                    pushPart(mesh);
+                }
                 self.postMessage({ id, ok: true, mesh, transferBytes }, tfs);
                 return;
             }
@@ -781,10 +793,12 @@ function _py2dmolWorkerMain() {
 
 function _createPy2dmolWorkerPool() {
     const TYPE_LETTERS = ['P', 'D', 'R', 'L'];
+    const IDLE_WORKER_TTL_MS = 30000;
     let blobUrl = null;
     let workerBlocked = false;
     let blockedReason = '';
     let everCompleted = false;
+    let everSpawnedReady = false;
     const workers = [];
     const taskQueue = [];
     let seq = 0;
@@ -862,13 +876,39 @@ function _createPy2dmolWorkerPool() {
         }
     }
 
-    function _rejectPendingMap(slot, errMsg, markUnavailable) {
+    function _clearIdleTimer(slot) {
+        if (slot && slot.idleTimer) {
+            clearTimeout(slot.idleTimer);
+            slot.idleTimer = null;
+        }
+    }
+
+    function _armIdleTimer(slot) {
+        _clearIdleTimer(slot);
+        if (!slot || slot.active !== 0 || taskQueue.length > 0) return;
+        slot.idleTimer = setTimeout(() => {
+            slot.idleTimer = null;
+            if (slot.active === 0 && taskQueue.length === 0 && workers.indexOf(slot) >= 0) {
+                _evictSlot(slot, 'worker-idle-retired', false);
+            }
+        }, IDLE_WORKER_TTL_MS);
+        if (slot.idleTimer && typeof slot.idleTimer.unref === 'function') {
+            slot.idleTimer.unref();
+        }
+    }
+
+    function _cancelKeyMatches(entryKey, targetKey) {
+        return !!entryKey && (entryKey === targetKey || entryKey.startsWith(targetKey + '#s'));
+    }
+
+    function _rejectPendingMap(slot, errMsg, markUnavailable, markCancelled) {
         for (const entry of slot.pending.values()) {
             entry.settled = true;
             entry.slot = null;
             _cleanupEntry(entry);
             const err = new Error(errMsg);
             if (markUnavailable) err._workerUnavailable = true;
+            if (markCancelled) err._workerCancelled = true;
             entry.reject(err);
         }
         slot.pending.clear();
@@ -876,14 +916,15 @@ function _createPy2dmolWorkerPool() {
         slot.active = 0;
     }
 
-    function _evictSlot(slot, errMsg, markUnavailable) {
+    function _evictSlot(slot, errMsg, markUnavailable, markCancelled) {
+        _clearIdleTimer(slot);
         const idx = workers.indexOf(slot);
         if (idx >= 0) workers.splice(idx, 1);
         for (const [k, s] of knownProjectionWorker) {
             if (s === slot) knownProjectionWorker.delete(k);
         }
         try { slot.worker.terminate(); } catch (_) {}
-        _rejectPendingMap(slot, errMsg, markUnavailable);
+        _rejectPendingMap(slot, errMsg, markUnavailable, markCancelled);
     }
 
     function _rejectQueuedAll(errMsg, markUnavailable) {
@@ -905,6 +946,7 @@ function _createPy2dmolWorkerPool() {
         stats.supported = false;
         while (workers.length) {
             const slot = workers.pop();
+            _clearIdleTimer(slot);
             try { slot.worker.terminate(); } catch (_) {}
             _rejectPendingMap(slot, blockedReason, true);
         }
@@ -917,10 +959,15 @@ function _createPy2dmolWorkerPool() {
         try {
             const url = ensureBlobUrl();
             const w = new Worker(url);
-            const slot = { worker: w, pending: new Map(), active: 0 };
+            const slot = { worker: w, pending: new Map(), active: 0, ready: false, idleTimer: null };
             w.onmessage = (ev) => {
                 const msg = ev.data || {};
                 const id = String(msg.id || '');
+                if (id === '__init_ping__') {
+                    slot.ready = true;
+                    everSpawnedReady = true;
+                    return;
+                }
                 if (id.endsWith(':probe')) {
                     stats.lastZeroCopyVerified = !!msg.zeroCopyVerified;
                     return;
@@ -943,18 +990,29 @@ function _createPy2dmolWorkerPool() {
                     entry.reject(new Error(msg.error || 'worker task failed'));
                 }
                 drainQueue();
+                if (slot.active === 0 && taskQueue.length === 0 && workers.indexOf(slot) >= 0) {
+                    _armIdleTimer(slot);
+                }
             };
             w.onerror = (ev) => {
                 const errMsg = (ev && ev.message) || 'worker-error';
-                if (!everCompleted) {
+                if (!everSpawnedReady && !everCompleted) {
                     markBlocked(errMsg);
                 } else {
                     _evictSlot(slot, errMsg, false);
                     drainQueue();
                 }
             };
+            w.onmessageerror = () => {
+                _evictSlot(slot, 'worker-message-error', false);
+                drainQueue();
+            };
             workers.push(slot);
             stats.workersCreated++;
+            try {
+                w.postMessage({ id: '__init_ping__', cmd: 'ping' });
+            } catch (_) {}
+            _armIdleTimer(slot);
             return slot;
         } catch (err) {
             markBlocked('worker-spawn-threw', err);
@@ -978,6 +1036,7 @@ function _createPy2dmolWorkerPool() {
     }
 
     function dispatchEntry(slot, entry) {
+        _clearIdleTimer(slot);
         slot.active++;
         stats.activeWorkers++;
         if (stats.activeWorkers > stats.peakActiveWorkers) stats.peakActiveWorkers = stats.activeWorkers;
@@ -1008,20 +1067,66 @@ function _createPy2dmolWorkerPool() {
             stats.activeWorkers = Math.max(0, stats.activeWorkers - 1);
             entry.reject(err);
             drainQueue();
+            if (slot.active === 0 && taskQueue.length === 0 && workers.indexOf(slot) >= 0) {
+                _armIdleTimer(slot);
+            }
         }
     }
 
     function drainQueue() {
         while (taskQueue.length > 0 && updateSupported()) {
-            const slot = pickIdleSlot(taskQueue[0].preferredSlot);
+            const head = taskQueue[0];
+            if (head.settled || (head.signal && head.signal.aborted)) {
+                taskQueue.shift();
+                const wasSettled = head.settled;
+                head.settled = true;
+                _cleanupEntry(head);
+                if (!wasSettled) head.reject(_makeAbortError(head.signal));
+                continue;
+            }
+            const slot = pickIdleSlot(head.preferredSlot);
             if (!slot) break;
             const entry = taskQueue.shift();
             dispatchEntry(slot, entry);
         }
     }
 
+    function cancelByKey(cancelKey) {
+        if (!cancelKey) return 0;
+        const ck = String(cancelKey);
+        let cancelled = 0;
+        for (let i = taskQueue.length - 1; i >= 0; i--) {
+            if (_cancelKeyMatches(taskQueue[i].cancelKey, ck)) {
+                const dropped = taskQueue.splice(i, 1)[0];
+                dropped.settled = true;
+                _cleanupEntry(dropped);
+                const cErr = new Error('worker-task-superseded');
+                cErr._workerCancelled = true;
+                dropped.reject(cErr);
+                cancelled++;
+            }
+        }
+        for (let i = workers.length - 1; i >= 0; i--) {
+            const slot = workers[i];
+            let hasMatch = false;
+            for (const entry of slot.pending.values()) {
+                if (_cancelKeyMatches(entry.cancelKey, ck)) {
+                    hasMatch = true;
+                    break;
+                }
+            }
+            if (hasMatch) {
+                _evictSlot(slot, 'worker-task-superseded', false, true);
+                cancelled++;
+            }
+        }
+        if (cancelled > 0) drainQueue();
+        return cancelled;
+    }
+
     function prewarm(count) {
         if (!updateSupported()) return 0;
+        if (count === 0) return workers.length;
         const want = Math.min(maxPoolSize(), Math.max(1, count || maxPoolSize()));
         while (workers.length < want) {
             if (!spawnWorkerSlot()) break;
@@ -1040,23 +1145,11 @@ function _createPy2dmolWorkerPool() {
             uErr._workerUnavailable = true;
             return Promise.reject(uErr);
         }
+        if (cancelKey) cancelByKey(cancelKey);
         if (workers.length === 0 && !spawnWorkerSlot()) {
             const uErr = new Error(blockedReason || 'worker-unavailable');
             uErr._workerUnavailable = true;
             return Promise.reject(uErr);
-        }
-        if (cancelKey) {
-            const ck = String(cancelKey);
-            for (let i = taskQueue.length - 1; i >= 0; i--) {
-                if (taskQueue[i].cancelKey === ck) {
-                    const dropped = taskQueue.splice(i, 1)[0];
-                    dropped.settled = true;
-                    _cleanupEntry(dropped);
-                    const cErr = new Error('worker-task-superseded');
-                    cErr._workerCancelled = true;
-                    dropped.reject(cErr);
-                }
-            }
         }
         const id = 'w' + (++seq);
         const ms = timeoutMs === 0 || timeoutMs === false || timeoutMs === null
@@ -1073,6 +1166,7 @@ function _createPy2dmolWorkerPool() {
                 cancelKey: cancelKey ? String(cancelKey) : null,
                 preferredSlot: (taskOpts && taskOpts.preferredSlot) || null,
                 onSlot: (taskOpts && typeof taskOpts.onSlot === 'function') ? taskOpts.onSlot : null,
+                signal: signal || null,
                 resolve,
                 reject,
                 timer: null,
@@ -1095,12 +1189,9 @@ function _createPy2dmolWorkerPool() {
                             slot.active = Math.max(0, slot.active - 1);
                             stats.activeWorkers = Math.max(0, stats.activeWorkers - 1);
                             entry.slot = null;
-                            // PF18: terminate and replace the worker running this cancelled
-                            // parse so a slow parse does not block subsequent requests.
+                            // PF18: terminate the worker running this cancelled parse; replacements
+                            // are spawned lazily inside drainQueue() when live work remains.
                             _evictSlot(slot, 'worker-aborted', false);
-                            if (updateSupported() && workers.length < maxPoolSize()) {
-                                spawnWorkerSlot();
-                            }
                             drainQueue();
                         }
                     }
@@ -1210,12 +1301,13 @@ function _createPy2dmolWorkerPool() {
             throw _makeAbortError(signal);
         }
         const isBin = typeof isBinaryCifInput === 'function' && isBinaryCifInput(text);
-        const useWorker = !(opts && opts.noWorker) && updateSupported();
+        const isCIFText = !isBin && typeof text === 'string' && /^\s*(#[^\n]*\n)*\s*data_/i.test(text.slice(0, 4096));
+        const useWorker = !(opts && opts.noWorker) && (isBin || isCIFText) && updateSupported();
         const workerOpts = opts ? {
             biounit: opts.biounit !== false,
             keepHeavyAtoms: !!(opts.keepHeavyAtoms || opts.keepBackbone),
         } : {};
-        const timeoutMs = (opts && opts.workerTimeoutMs !== undefined) ? opts.workerTimeoutMs : 0;
+        const timeoutMs = (opts && opts.workerTimeoutMs !== undefined) ? opts.workerTimeoutMs : 60000;
         const taskOpts = signal ? { signal } : undefined;
         if (useWorker) {
             try {
@@ -1278,8 +1370,15 @@ function _createPy2dmolWorkerPool() {
     function _dispatchSingleSurface(atomData, opts, timeoutMs, cancelKey, transferOwn) {
         const coords = (transferOwn && atomData.coords instanceof Float32Array)
             ? atomData.coords : new Float32Array(atomData.coords);
-        const owners = (transferOwn && atomData.owners instanceof Int32Array)
-            ? atomData.owners : new Int32Array(atomData.owners || []);
+        let owners;
+        if (transferOwn && atomData.owners instanceof Int32Array) {
+            owners = atomData.owners;
+        } else if (atomData.owners) {
+            owners = new Int32Array(atomData.owners);
+        } else {
+            owners = new Int32Array((coords.length / 3) | 0);
+            owners.fill(-1);
+        }
         const chArr = atomData.chains || [];
         let chains;
         if (transferOwn && (chArr instanceof Uint16Array || chArr instanceof Uint32Array)) {
@@ -1291,15 +1390,17 @@ function _createPy2dmolWorkerPool() {
                 : new Uint16Array(chArr);
         }
         const tfs = [coords.buffer, owners.buffer, chains.buffer].filter((b) => b.byteLength > 0);
+        const msgAtom = {
+            coords,
+            owners,
+            chains,
+            chainNames: atomData.chainNames || [],
+            caOnly: !!atomData.caOnly,
+            nResidues: atomData.nResidues | 0,
+        };
+        if (Array.isArray(atomData.chainOrders)) msgAtom.chainOrders = atomData.chainOrders;
         return runTask('buildSurface', {
-            atomData: {
-                coords,
-                owners,
-                chains,
-                chainNames: atomData.chainNames || [],
-                caOnly: !!atomData.caOnly,
-                nResidues: atomData.nResidues | 0,
-            },
+            atomData: msgAtom,
             opts: opts || {},
         }, tfs, timeoutMs, cancelKey);
     }
@@ -1311,6 +1412,7 @@ function _createPy2dmolWorkerPool() {
         const cancelKey = (opts && opts.cancelKey) ? String(opts.cancelKey) : null;
         if (!(opts && opts.noWorker) && updateSupported()) {
             try {
+                if (cancelKey) cancelByKey(cancelKey);
                 const limit = maxPoolSize();
                 const canShard = !(opts && opts._mode)
                     && !(opts && opts.noShard)
@@ -1321,7 +1423,7 @@ function _createPy2dmolWorkerPool() {
                     && typeof mesher.mergeGaussianMeshes === 'function';
                 const shards = canShard ? mesher.shardGaussianInput(atomData, limit, 4000) : null;
                 if (shards && shards.length >= 2) {
-                    const shardOpts = Object.assign({}, opts || {}, { _rawWorld: true });
+                    const shardOpts = Object.assign({}, opts || {}, { _rawWorld: true, _perChain: true });
                     const parts = await Promise.all(shards.map((sd, i) => _dispatchSingleSurface(
                         sd,
                         shardOpts,
@@ -1484,6 +1586,7 @@ function _createPy2dmolWorkerPool() {
         _rejectQueuedAll('worker-terminated', false);
         while (workers.length) {
             const slot = workers.pop();
+            _clearIdleTimer(slot);
             try { slot.worker.terminate(); } catch (_) {}
             _rejectPendingMap(slot, 'worker-terminated', false);
         }
@@ -1500,6 +1603,7 @@ function _createPy2dmolWorkerPool() {
     return {
         isSupported: updateSupported,
         prewarm,
+        cancelByKey,
         runTask,
         parseTextAsync,
         computeGeometryAsync,

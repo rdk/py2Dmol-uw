@@ -3483,6 +3483,7 @@ let stationLinkError = null;    // why it is null, when it is
 let quadIdx = null;             // [0,1,2,0,2,3], shared by every quad pass
 let progCopy = null;            // the offscreen picture onto the canvas
 let progAO = null;              // screen-space occlusion
+let aoLocs = null;
 let progBlur = null;            // ...and its 4x4 depth-aware resolve
 let zFbo = null, zTex = null, zRb = null;   // the view-depth prepass target
 // THE PICTURE'S OWN TARGET, sharing the prepass's DEPTH renderbuffer - which is
@@ -3534,16 +3535,18 @@ function maxGLBackingDim() {
     return maxBackingCache;
 }
 
+const APP_SHRINK_FRAMES = 60;
+let appShrinkFrames = 0, appShrinkMaxW = 0, appShrinkMaxH = 0;
+let occShrinkFrames = 0, occShrinkMaxW = 0, occShrinkMaxH = 0;
+let pendingExportRestore = null;
+
 function bucketDim(n) {
     const req = Math.max(1, Math.round(n));
     const maxDim = maxGLBackingDim();
     if (req >= maxDim) return maxDim;
-    if (!softwareGL && req > 512) {
-        let p = 1024;
-        while (p < req && p < maxDim) p *= 2;
-        return Math.min(maxDim, p);
-    }
-    const step = req > 512 ? 128 : 64;
+    const step = softwareGL
+        ? (req > 512 ? 128 : 64)
+        : (req > 2048 ? 512 : (req > 512 ? 256 : 64));
     return Math.min(maxDim, Math.ceil(req / step) * step);
 }
 
@@ -3553,8 +3556,25 @@ function growCanvasBucket(cv, minW, minH) {
     if (!cv.width || !cv.height || cv.width < minW || cv.height < minH) {
         cv.width = Math.max(cv.width || 0, bw);
         cv.height = Math.max(cv.height || 0, bh);
-        if (cv === appCv) appResizes++;
+        if (cv === appCv) {
+            appResizes++;
+            appShrinkFrames = 0; appShrinkMaxW = 0; appShrinkMaxH = 0;
+        }
         return true;
+    }
+    if (cv === appCv) {
+        appShrinkMaxW = Math.max(appShrinkMaxW, bw);
+        appShrinkMaxH = Math.max(appShrinkMaxH, bh);
+        appShrinkFrames++;
+        if (appShrinkMaxW * appShrinkMaxH > cv.width * cv.height * 0.5) {
+            appShrinkFrames = 0; appShrinkMaxW = 0; appShrinkMaxH = 0;
+        } else if (appShrinkFrames >= APP_SHRINK_FRAMES && (appShrinkMaxW < cv.width || appShrinkMaxH < cv.height)) {
+            cv.width = appShrinkMaxW;
+            cv.height = appShrinkMaxH;
+            appResizes++;
+            appShrinkFrames = 0; appShrinkMaxW = 0; appShrinkMaxH = 0;
+            return true;
+        }
     }
     return false;
 }
@@ -4014,7 +4034,10 @@ function initGL(cv, opts) {
     visTex = null; visW = 0; visH = 0; visData = null;
     bufVaoMap.clear();
     prog = null; buf = null; locPos = -1; locZ = -1; locCol = -1;
-    prog3 = null; prog3Clean = null; cleanProgsFailed = false; progInk = null; progInkClean = null; progTube = null; progAO = null; progBlur = null; progCopy = null;
+    prog3 = null; prog3Clean = null; cleanProgsFailed = false; progInk = null; progInkClean = null; progTube = null; progAO = null; aoLocs = null; progBlur = null; progCopy = null;
+    appShrinkFrames = 0; appShrinkMaxW = 0; appShrinkMaxH = 0;
+    occShrinkFrames = 0; occShrinkMaxW = 0; occShrinkMaxH = 0;
+    pendingExportRestore = null;
     progStations = null; stationLinkError = null; stationProgAttempted = false;
     occExtChecked = false; occOk = false;
     buf3 = trackGL(gl.createBuffer());
@@ -4862,7 +4885,7 @@ const shiftZ = () => {
 let clipNear = 0, clipFar = 0, clipFade = 0;
 let clipPlaneCount = 0;
 const clipPlanesArr = new Float32Array(16);
-let clipPlanesMeta = [];
+const clipPlanesMeta = [];
 function setClipSlab(near, far, fade) {
     clipNear = (typeof near === 'number' && isFinite(near)) ? near : 0;
     clipFar = (typeof far === 'number' && isFinite(far)) ? far : 0;
@@ -4871,13 +4894,13 @@ function setClipSlab(near, far, fade) {
 function setClipPlanes(planesView) {
     if (!Array.isArray(planesView) || !planesView.length) {
         clipPlaneCount = 0;
-        clipPlanesMeta = [];
+        clipPlanesMeta.length = 0;
         return;
     }
     const n = Math.min(4, planesView.length);
     clipPlaneCount = n;
     clipPlanesArr.fill(0);
-    clipPlanesMeta = [];
+    clipPlanesMeta.length = 0;
     for (let i = 0; i < n; i++) {
         const p = planesView[i];
         const v = (p && p.v) ? p.v : p;
@@ -8980,34 +9003,57 @@ function runOcclusion(cv, o) {
         gl.disable(gl.DEPTH_TEST); gl.depthMask(false);
         ensureOccProgs(false);
         gl.useProgram(progAO);
-        const ua = (nm, v) => gl.uniform1f(uLoc(progAO, nm), v);
+        if (!aoLocs || aoLocs.prog !== progAO) {
+            aoLocs = {
+                prog: progAO,
+                uZTex: uLoc(progAO, 'uZTex'),
+                uTexel: uLoc(progAO, 'uTexel'),
+                uUVMax: uLoc(progAO, 'uUVMax'),
+                uScale: uLoc(progAO, 'uScale'),
+                uPersp: uLoc(progAO, 'uPersp'),
+                uFL: uLoc(progAO, 'uFL'),
+                uShadowCut: uLoc(progAO, 'uShadowCut'),
+                uShadowMax: uLoc(progAO, 'uShadowMax'),
+                uTintCut: uLoc(progAO, 'uTintCut'),
+                uTintMax: uLoc(progAO, 'uTintMax'),
+                uStrength: uLoc(progAO, 'uStrength'),
+                uIntensity: uLoc(progAO, 'uIntensity'),
+                uDensity: uLoc(progAO, 'uDensity'),
+                uSelfBias: uLoc(progAO, 'uSelfBias'),
+                uBlurAOTex: null,
+                uBlurZTex: null,
+                uBlurTexel: null,
+                uBlurUVMax: null,
+                blurProg: null,
+            };
+        }
         gl.activeTexture(gl.TEXTURE4);
         gl.bindTexture(gl.TEXTURE_2D, zTex);
-        gl.uniform1i(uLoc(progAO, 'uZTex'), 4);
-        gl.uniform2f(uLoc(progAO, 'uTexel'), 1 / occTexW, 1 / occTexH);
-        gl.uniform2f(uLoc(progAO, 'uUVMax'),
+        gl.uniform1i(aoLocs.uZTex, 4);
+        gl.uniform2f(aoLocs.uTexel, 1 / occTexW, 1 / occTexH);
+        gl.uniform2f(aoLocs.uUVMax,
             (activeW - 0.5) / occTexW, (activeH - 0.5) / occTexH);
-        ua('uScale', o.scale);
-        ua('uPersp', isPersp() ? 1 : 0);
-        ua('uFL', focalLength());
+        gl.uniform1f(aoLocs.uScale, o.scale);
+        gl.uniform1f(aoLocs.uPersp, isPersp() ? 1 : 0);
+        gl.uniform1f(aoLocs.uFL, focalLength());
         // The 2D renderer's own numbers: cutoff 2.0 x the reference bond and an
         // offset 2.5 x it for the shadow, 0.5 x / 2.5 x for the tint.
         const refLen = 3.8;
-        ua('uShadowCut', refLen * 2.0);
-        ua('uShadowMax', refLen * 2.0 + refLen * 2.5);
-        ua('uTintCut', refLen * 0.5);
-        ua('uTintMax', refLen * 0.5 + refLen * 2.5);
-        ua('uStrength', o.strength);
-        ua('uIntensity', o.intensity);
+        gl.uniform1f(aoLocs.uShadowCut, refLen * 2.0);
+        gl.uniform1f(aoLocs.uShadowMax, refLen * 2.0 + refLen * 2.5);
+        gl.uniform1f(aoLocs.uTintCut, refLen * 0.5);
+        gl.uniform1f(aoLocs.uTintMax, refLen * 0.5 + refLen * 2.5);
+        gl.uniform1f(aoLocs.uStrength, o.strength);
+        gl.uniform1f(aoLocs.uIntensity, o.intensity);
         // The areal density the kernel is scaled by: a calibrated constant now
         // rather than a measurement - see buildTube for the six-structure sweep
         // that says the measurement was the thing making structures disagree -
         // with tubeAOGain as the knob on top of it.
-        ua('uDensity', o.density);
+        gl.uniform1f(aoLocs.uDensity, o.density);
         // A sample less than about a tube's radius nearer is the SAME tube's
         // own bulge, not something in front of it. Without this every capsule
         // shades its own rim and the flat segments come out looking moulded.
-        ua('uSelfBias', o.selfBias);
+        gl.uniform1f(aoLocs.uSelfBias, o.selfBias);
         const tmA = tmStart('2-ao');
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         tmEnd(tmA);
@@ -9016,14 +9062,21 @@ function runOcclusion(cv, o) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, aoFbo2);
         setActiveViewport(0, 0, activeW, activeH);
         gl.useProgram(progBlur);
+        if (aoLocs.blurProg !== progBlur) {
+            aoLocs.blurProg = progBlur;
+            aoLocs.uBlurAOTex = uLoc(progBlur, 'uAOTex');
+            aoLocs.uBlurZTex = uLoc(progBlur, 'uZTex');
+            aoLocs.uBlurTexel = uLoc(progBlur, 'uTexel');
+            aoLocs.uBlurUVMax = uLoc(progBlur, 'uUVMax');
+        }
         gl.activeTexture(gl.TEXTURE5);
         gl.bindTexture(gl.TEXTURE_2D, aoTex);
-        gl.uniform1i(uLoc(progBlur, 'uAOTex'), 5);
+        gl.uniform1i(aoLocs.uBlurAOTex, 5);
         gl.activeTexture(gl.TEXTURE4);
         gl.bindTexture(gl.TEXTURE_2D, zTex);
-        gl.uniform1i(uLoc(progBlur, 'uZTex'), 4);
-        gl.uniform2f(uLoc(progBlur, 'uTexel'), 1 / occTexW, 1 / occTexH);
-        gl.uniform2f(uLoc(progBlur, 'uUVMax'),
+        gl.uniform1i(aoLocs.uBlurZTex, 4);
+        gl.uniform2f(aoLocs.uBlurTexel, 1 / occTexW, 1 / occTexH);
+        gl.uniform2f(aoLocs.uBlurUVMax,
             (activeW - 0.5) / occTexW, (activeH - 0.5) / occTexH);
         const tmB = tmStart('3-blur');
         gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -14443,11 +14496,29 @@ function ensureOcc(w, h) {
     }
     if (!occOk) return false;
     occW = w; occH = h;
-    if (zFbo && occTexW >= w && occTexH >= h) return true;
     const maxDim = maxGLBackingDim();
     if (w > maxDim || h > maxDim) return false;
-    const bw = Math.max(occTexW || 0, bucketDim(w));
-    const bh = Math.max(occTexH || 0, bucketDim(h));
+    const bwReq = bucketDim(w);
+    const bhReq = bucketDim(h);
+    let targetW = bwReq;
+    let targetH = bhReq;
+    if (zFbo && occTexW >= w && occTexH >= h) {
+        occShrinkMaxW = Math.max(occShrinkMaxW, bwReq);
+        occShrinkMaxH = Math.max(occShrinkMaxH, bhReq);
+        occShrinkFrames++;
+        if (occShrinkMaxW * occShrinkMaxH > occTexW * occTexH * 0.5) {
+            occShrinkFrames = 0; occShrinkMaxW = 0; occShrinkMaxH = 0;
+            return true;
+        }
+        if (occShrinkFrames < APP_SHRINK_FRAMES || (occShrinkMaxW >= occTexW && occShrinkMaxH >= occTexH)) {
+            return true;
+        }
+        targetW = occShrinkMaxW;
+        targetH = occShrinkMaxH;
+    }
+    occShrinkFrames = 0; occShrinkMaxW = 0; occShrinkMaxH = 0;
+    const bw = (zFbo && occTexW >= w && occTexH >= h) ? targetW : Math.max(occTexW || 0, bwReq);
+    const bh = (zFbo && occTexW >= w && occTexH >= h) ? targetH : Math.max(occTexH || 0, bhReq);
     const hadBound = gl.getParameter(gl.TEXTURE_BINDING_2D);
     const tex = (fmt, type, internal) => {
         const t = gl.createTexture();
@@ -15775,6 +15846,17 @@ function prepareViewportOverlayTarget(renderer, ctx, w, h) {
 }
 
 function prepareRenderTarget(renderer, ctx, w, h, compose) {
+    const isOffscreenExport = !!(renderer && ctx && ctx !== renderer.ctx);
+    const recordExportRestore = (prevW, prevH, extra) => {
+        if (!isOffscreenExport || !(prevW > 0 && prevH > 0) || !appCv) return null;
+        if (appCv.width === prevW && appCv.height === prevH) return null;
+        const rec = Object.assign({ restoreW: prevW, restoreH: prevH }, extra || null);
+        if (compose && compose.blit === false) {
+            if (!pendingExportRestore) pendingExportRestore = rec;
+            return null;
+        }
+        return rec;
+    };
     const grp = canUseDirectGroup(renderer, ctx, compose);
     if (grp) {
         if (directOwner) releaseDirect();
@@ -15812,16 +15894,23 @@ function prepareRenderTarget(renderer, ctx, w, h, compose) {
     }
     if (activeDirectGroup && directGroupShown) {
         const grpActive = activeDirectGroup;
+        const prevW = appCv ? appCv.width : 0;
+        const prevH = appCv ? appCv.height : 0;
+        const prevScratchH = grpActive.scratchH || 0;
         const reqW = Math.max(grpActive.gwPx || 0, w);
-        grpActive.scratchH = Math.max(grpActive.scratchH || 0, h);
+        grpActive.scratchH = Math.max(prevScratchH, h);
         const reqH = (grpActive.ghPx || 0) + h;
         const grew = growCanvasBucket(appCv, reqW, reqH);
+        const exp = recordExportRestore(prevW, prevH, {
+            restoreGroup: grpActive,
+            restoreScratchH: prevScratchH,
+        });
         activeVX = 0;
         activeVY = 0;
         activeW = w;
         activeH = h;
         activeClip = false;
-        return { mode: 'scratch', group: grpActive, grew, needsClearGroup: grew };
+        return Object.assign({ mode: 'scratch', group: grpActive, grew, needsClearGroup: grew }, exp);
     }
     trackRenderOwner(renderer);
     if (!compose && renderer && renderer.canvas && ctx === renderer.ctx
@@ -15855,9 +15944,14 @@ function prepareRenderTarget(renderer, ctx, w, h, compose) {
         if (appCv.width !== w || appCv.height !== h) {
             appCv.width = w; appCv.height = h;
             appResizes++;
+            appShrinkFrames = 0; appShrinkMaxW = 0; appShrinkMaxH = 0;
         }
     } else if (viewportOverlayShown) {
-        if (w <= 2048 && h <= 2048) {
+        const prevW = appCv ? appCv.width : 0;
+        const prevH = appCv ? appCv.height : 0;
+        const prevSW = voScratchW;
+        const prevSH = voScratchH;
+        if (!isOffscreenExport && w <= 2048 && h <= 2048) {
             // Reserve a clipped offscreen scratch strip below voH so scratch/blit viewers never clobber visible grid pixels.
             const nextSW = Math.max(w, voScratchW);
             const nextSH = Math.max(h, voScratchH);
@@ -15871,6 +15965,7 @@ function prepareRenderTarget(renderer, ctx, w, h, compose) {
                 if (appCv.width !== needW) appCv.width = needW;
                 if (appCv.height !== needH) appCv.height = needH;
                 appResizes++;
+                appShrinkFrames = 0; appShrinkMaxW = 0; appShrinkMaxH = 0;
                 const dprX = voDprX || 1;
                 const dprY = voDprY || 1;
                 const cssW = needW / dprX;
@@ -15890,12 +15985,20 @@ function prepareRenderTarget(renderer, ctx, w, h, compose) {
             }
             return { mode: 'scratch', grew: resized, needsClearGroup: false };
         }
-        // Oversized offscreen exports (>2048px) use the transient blit buffer without retaining huge voScratch backing.
+        // Offscreen exports and oversized frames use transient blit backing without retaining huge voScratch backing.
         growCanvasBucket(appCv, Math.max(w, voW), Math.max(h, voH));
-        wakeViewportOverlayViewers(renderer);
-        return { mode: 'blit', grew: false, needsClearGroup: false };
+        const exp = recordExportRestore(prevW, prevH, {
+            restoreVoScratchW: prevSW,
+            restoreVoScratchH: prevSH,
+        });
+        if (!exp) wakeViewportOverlayViewers(renderer);
+        return Object.assign({ mode: 'blit', grew: false, needsClearGroup: false }, exp);
     } else {
+        const prevW = appCv ? appCv.width : 0;
+        const prevH = appCv ? appCv.height : 0;
         growCanvasBucket(appCv, w, h);
+        const exp = recordExportRestore(prevW, prevH, null);
+        return Object.assign({ mode: 'blit', grew: false, needsClearGroup: false }, exp);
     }
     return { mode: willSingle ? 'single' : 'blit', grew: false, needsClearGroup: false };
 }
@@ -16004,6 +16107,39 @@ function finishRenderTarget(renderer, ctx, compose, info) {
         if (viewportOverlayShown && m !== 'scratch') { voNeedsClear = true; voDirty = true; voGeomDirty = true; }
         if (m === 'scratch') scratchBlits++;
         else plainBlits++;
+    }
+    if (!compose || compose.blit !== false) {
+        const expRestore = (info && info.restoreW > 0 && info.restoreH > 0)
+            ? info
+            : ((pendingExportRestore && pendingExportRestore.restoreW > 0 && pendingExportRestore.restoreH > 0)
+                ? pendingExportRestore : null);
+        if (expRestore && appCv) {
+            if (expRestore.restoreGroup) {
+                expRestore.restoreGroup.scratchH = expRestore.restoreScratchH || 0;
+            }
+            if (expRestore.restoreVoScratchW !== undefined) {
+                voScratchW = expRestore.restoreVoScratchW;
+                voScratchH = expRestore.restoreVoScratchH;
+            }
+            if (appCv.width !== expRestore.restoreW || appCv.height !== expRestore.restoreH) {
+                appCv.width = expRestore.restoreW;
+                appCv.height = expRestore.restoreH;
+                appResizes++;
+                appShrinkFrames = 0; appShrinkMaxW = 0; appShrinkMaxH = 0;
+            }
+            if (activeDirectGroup && directGroupShown) {
+                activeDirectGroup.needsClear = true;
+                activeDirectGroup.geomDirty = true;
+                syncDirectGroupCss(activeDirectGroup);
+                wakeGroupMembers(activeDirectGroup, null);
+            } else if (viewportOverlayShown) {
+                voNeedsClear = true;
+                voDirty = true;
+                voGeomDirty = true;
+                wakeViewportOverlayViewers(renderer);
+            }
+            pendingExportRestore = null;
+        }
     }
 }
 
@@ -16301,12 +16437,15 @@ function clearGL() {
     gl = null; paperTex = null; boundPaperTex = null; spareMesh = null; activeCacheEntry = null; meshCacheClear();
     zFbo = null; zTex = null; zRb = null; aoFbo = null; aoTex = null; aoFbo2 = null; aoTex2 = null; cTex = null; gFbo = null;
     residentStations = null;
-    prog = null; prog3 = null; prog3Clean = null; cleanProgsFailed = false; progStations = null; progInk = null; progInkClean = null; progTube = null; progAO = null; progBlur = null; progCopy = null;
+    prog = null; prog3 = null; prog3Clean = null; cleanProgsFailed = false; progStations = null; progInk = null; progInkClean = null; progTube = null; progAO = null; aoLocs = null; progBlur = null; progCopy = null;
     stationLinkError = null; stationProgAttempted = false; occExtChecked = false; occOk = false;
     spareTube = null; activeTubeEntry = null; tubeCacheClear(); tubeLive = null; tubeSig = null; tubeOwner = null; tubeCount = 0;
     lastFillBytes = 0; lastEdgeBytes = 0; appOwner = null; appPalSig = ''; appResized = false; visStamp = ''; visStateStamp = '';
     ownerHandoffTimes = []; directSuppressUntil = 0; lastRenderOwner = null; directRadius = '';
     occTexW = 0; occTexH = 0; activeVX = 0; activeVY = 0; activeW = 0; activeH = 0; maxBackingCache = 0;
+    appShrinkFrames = 0; appShrinkMaxW = 0; appShrinkMaxH = 0;
+    occShrinkFrames = 0; occShrinkMaxW = 0; occShrinkMaxH = 0;
+    pendingExportRestore = null;
     activeClip = false;
     activeDirectGroup = null; directGroupShown = false; directGroupDrew.clear();
     for (const g of directGroups.values()) {
@@ -16613,7 +16752,7 @@ window.py2dmolCartoonGPU = {
     },
     setDirectGroup, joinDirectGroup, leaveDirectGroup, releaseDirectGroup,
     projectPositions, projectPending,
-    available, prewarmVO, prewarmGL, initGL, hasGL, clearGL, setZoomExact,
+    available, prewarmVO, prewarmGL, initGL, hasGL, clearGL, maxBackingDim: maxGLBackingDim, setZoomExact,
     setResidueMap, setSize, setPaletteSource, setDefaultParams, setOrtho,
     setPixelRatio, setFocalLength, setPaper, recolour,
     facesOf, makeResident, drawResident, drawInk, nullCtx,
@@ -16655,6 +16794,7 @@ window.py2dmolCartoonGPU = {
         uploadClip,
         captureAppProjection,
         bufferFits,
+        maxBackingDim: maxGLBackingDim,
         viewSpanOf,
         spanFit,
         clearToPaper,

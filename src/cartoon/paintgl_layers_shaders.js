@@ -402,6 +402,11 @@ void main() {
 
   vec2 centerNdc = vec2(2.0 * v.x * uScale * pe / max(1.0, uSize.x), 2.0 * v.y * uScale * pe / max(1.0, uSize.y));
   vec2 offsetNdc = vec2(2.0 * aCorner.x * rClampPx / max(1.0, uSize.x), 2.0 * aCorner.y * rClampPx / max(1.0, uSize.y));
+  if (v.z + rEffA < uZRange.x || v.z - rEffA > uZRange.y) {
+    vVisible = 0.0;
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
   float zQuad = (uFrontCapZ > 0) ? (v.z + rEffA) : v.z;
   float t01 = (zQuad - uZRange.x) / max(1e-6, uZRange.y - uZRange.x);
   if (uFrontCapZ > 0) t01 = clamp(t01, 0.0001, 0.9999);

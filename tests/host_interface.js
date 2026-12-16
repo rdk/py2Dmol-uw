@@ -494,9 +494,9 @@ assert.strictEqual(typeof occ.voPanes, 'number', 'occStats must expose voPanes')
 assert.strictEqual(typeof sb.window.py2dmolCartoonGPU.__internals.bucketDim, 'function', 'bucketDim helper must be exposed on __internals');
 assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(256), 256);
 assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(512), 512);
-assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(600), 1024);
-    assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(1200), 2048);
-    assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(2200), 4096);
+assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(600), 768);
+    assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(1200), 1280);
+    assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(2200), 2560);
 
     // GL-18: scheduler must skip prewarmVO when registered viewers have useGPU: false
     {

@@ -527,4 +527,359 @@ function mkTestCloud(id) {
     );
 }
 
+function mkTestMesh(vertCount) {
+    const vc = Math.max(4, vertCount | 0);
+    const positions = new Float32Array(vc * 3);
+    const normalsOct = new Int16Array(vc * 2);
+    const enclosure = new Uint8Array(vc * 4);
+    const resIds = new Float32Array(vc);
+    for (let i = 0; i < vc; i++) {
+        positions[i * 3] = (i % 2) * 2;
+        positions[i * 3 + 1] = ((i >> 1) % 2) * 2;
+        positions[i * 3 + 2] = 0;
+        normalsOct[i * 2] = 0;
+        normalsOct[i * 2 + 1] = 32767;
+        enclosure[i * 4 + 3] = 255;
+        resIds[i] = i % 8;
+    }
+    const use32 = vc > 65535;
+    const indices = use32 ? new Uint32Array([0, 1, 2, 1, 3, 2]) : new Uint16Array([0, 1, 2, 1, 3, 2]);
+    return Object.freeze({
+        positions,
+        normalsOct,
+        enclosure,
+        resIds,
+        indices,
+        indexBits: use32 ? 32 : 16,
+        vertexCount: vc,
+        triCount: 2,
+        centre: [1, 1, 0],
+        radius: 2,
+    });
+}
+
+// 18. GL-1: Multi-size FBO bucket pool avoids thrash over 10 alternating frames and MSAA blits params.w x params.h
+{
+    const H = loadMockGL({ layers: true });
+    const segs = H.bbSegs(0, 9);
+    const cols = segs.map(() => ({ r: 100, g: 160, b: 220 }));
+    const mesh = mkTestMesh(4);
+    const sizes = [[300, 200], [420, 320], [600, 400]];
+    const viewers = sizes.map(([w, h], idx) => {
+        const v = H.mkRenderer(H.helix(10, idx * 0.3), segs, {
+            _surfaceLayers: new Map([[
+                's0',
+                {
+                    id: 's0',
+                    enabled: true,
+                    opacity: 0.5,
+                    style: 'solid',
+                    colorMode: 'solid',
+                    solidColor: [0.6, 0.7, 0.8],
+                    mesh,
+                },
+            ]]),
+        });
+        v.canvas.width = w;
+        v.canvas.height = h;
+        v.canvas.clientWidth = w;
+        v.canvas.clientHeight = h;
+        return v;
+    });
+    for (const v of viewers) {
+        assert.strictEqual(H.G.render(v, v.ctx, v.canvas.width, v.canvas.height, cols), true);
+    }
+    assert.strictEqual(H.Layers.stats().fboCount, 3, 'GL-1: 3 distinct FBO buckets allocated for 3 pane sizes');
+    H.log.length = 0;
+    for (let f = 0; f < 10; f++) {
+        for (const v of viewers) {
+            assert.strictEqual(H.G.render(v, v.ctx, v.canvas.width, v.canvas.height, cols), true);
+        }
+    }
+    const fboCreates = H.log.filter((e) => e[0] === 'createFramebuffer').length;
+    assert.strictEqual(fboCreates, 0, `GL-1: expected 0 createFramebuffer calls across 10 multi-size frames, got ${fboCreates}`);
+    H.log.length = 0;
+    assert.strictEqual(H.G.render(viewers[0], viewers[0].ctx, 300, 200, cols), true);
+    const blits = H.log.filter((e) => e[0] === 'blitFramebuffer');
+    assert(blits.length > 0, 'GL-1: MSAA resolve must emit blitFramebuffer');
+    for (const b of blits) {
+        assert.strictEqual(b[3], 300, `GL-1: MSAA blit sx1 must equal params.w (300), got ${b[3]}`);
+        assert.strictEqual(b[4], 200, `GL-1: MSAA blit sy1 must equal params.h (200), got ${b[4]}`);
+        assert.strictEqual(b[7], 300, `GL-1: MSAA blit dx1 must equal params.w (300), got ${b[7]}`);
+        assert.strictEqual(b[8], 200, `GL-1: MSAA blit dy1 must equal params.h (200), got ${b[8]}`);
+    }
+}
+
+// 19. GL-21 + GL-17: Proportional bucketDim, maxBackingDim clamp, export restore, and 60-frame shrink hysteresis
+{
+    const fs = require('fs');
+    const path = require('path');
+    const vm = require('vm');
+    const HMax = loadMockGL({ maxDim: 2048 });
+    HMax.G.prewarmGL({ minW: 256, minH: 256, prewarm: 'cartoon' });
+    assert.strictEqual(HMax.G.maxBackingDim(), 2048, 'GL-17: maxBackingDim reports context limit below 4096');
+    const HCap = loadMockGL({ maxDim: 16384 });
+    HCap.G.prewarmGL({ minW: 256, minH: 256, prewarm: 'cartoon' });
+    assert.strictEqual(HCap.G.maxBackingDim(), 4096, 'GL-17: maxBackingDim caps safely at 4096');
+
+    // Verify _renderImage GPU PNG export clamp to maxBackingDim (2048)
+    HMax.win.py2dmolMolParts = [];
+    vm.runInContext(
+        fs.readFileSync(path.join(path.dirname(__dirname), 'src', 'parts', 'capture.js'), 'utf8'),
+        HMax.sandbox,
+        { filename: 'src/parts/capture.js' }
+    );
+    const capPart = HMax.win.py2dmolMolParts.find((p) => p && p.name === 'capture');
+    assert(capPart && capPart.proto && typeof capPart.proto._renderImage === 'function', 'capture part loaded');
+    const origCreateEl = HMax.sandbox.document.createElement;
+    HMax.sandbox.document.createElement = (tag) => {
+        const el = origCreateEl(tag);
+        if (String(tag).toLowerCase() === 'canvas') {
+            el.toBlob = (cb) => cb({ size: 1 });
+        }
+        return el;
+    };
+    let capRes = null;
+    try {
+        const capStub = {
+            useGPU: true,
+            drawMode: false,
+            displayWidth: 1000,
+            displayHeight: 800,
+            isTransparent: false,
+            canvas: { style: { width: '1000px', height: '800px' }, width: 1000, height: 800 },
+            currentObjectName: 'obj1',
+            constructor: { CAPTURE_DEFAULTS: { dpi: 200 } },
+            _renderToContext() {},
+            _captureStatus() {},
+            render() {},
+        };
+        capPart.proto._renderImage.call(capStub, { format: 'png', dpi: 1200 }, (res, err) => {
+            if (err) throw err;
+            capRes = res;
+        });
+    } finally {
+        HMax.sandbox.document.createElement = origCreateEl;
+    }
+    assert(capRes && capRes.width === 2048 && capRes.clamped === true,
+        `GL-17: expected GPU PNG export clamped to 2048 with clamped=true, got ${JSON.stringify(capRes)}`);
+
+    let maxAppWDuringDraw = 0;
+    const H = loadMockGL({
+        layers: true,
+        onDraw: () => {
+            const w = H.G.occStats().appW;
+            if (w > maxAppWDuringDraw) maxAppWDuringDraw = w;
+        },
+    });
+    assert.strictEqual(H.G.__internals.bucketDim(256), 256);
+    assert.strictEqual(H.G.__internals.bucketDim(512), 512);
+    assert.strictEqual(H.G.__internals.bucketDim(600), 768);
+    assert.strictEqual(H.G.__internals.bucketDim(1200), 1280);
+    assert.strictEqual(H.G.__internals.bucketDim(2200), 2560);
+
+    assert.strictEqual(H.G.prewarmGL({ minW: 1200, minH: 900, prewarm: 'cartoon' }), true);
+    assert.strictEqual(H.G.occStats().appW, 1280);
+    assert.strictEqual(H.G.occStats().appH, 1024);
+
+    const segs = H.bbSegs(0, 9);
+    const cols = segs.map(() => ({ r: 90, g: 150, b: 220 }));
+    const a = H.mkRenderer(H.helix(10), segs);
+    a.canvas.width = 400;
+    a.canvas.height = 300;
+    const expCv = H.mkEl('canvas');
+    expCv.width = 2000;
+    expCv.height = 1600;
+    maxAppWDuringDraw = 0;
+    assert.strictEqual(H.G.render(a, expCv.getContext('2d'), 2000, 1600, cols), true);
+    assert(maxAppWDuringDraw >= 2000, `GL-17: expected export draw appW >= 2000, got ${maxAppWDuringDraw}`);
+    assert.strictEqual(H.G.occStats().appW, 1280, 'GL-17: finishRenderTarget restores prior appW immediately');
+    assert.strictEqual(H.G.occStats().appH, 1024, 'GL-17: finishRenderTarget restores prior appH immediately');
+
+    for (let i = 0; i < 59; i++) {
+        assert.strictEqual(H.G.render(a, a.ctx, 400, 300, cols), true);
+    }
+    assert.strictEqual(H.G.occStats().appW, 1280, 'GL-21: hysteresis holds appW for first 59 small frames');
+    for (let i = 59; i < 65; i++) {
+        assert.strictEqual(H.G.render(a, a.ctx, 400, 300, cols), true);
+    }
+    assert(H.G.occStats().appW < 1280 && H.G.occStats().appH < 1024,
+        `GL-21: expected appCv to shrink after >=60 small frames, got ${H.G.occStats().appW}x${H.G.occStats().appH}`);
+}
+
+// 20. GL-5: Point shader early Z-range clip and view-space cloud bounds
+{
+    const H = loadMockGL({ layers: true });
+    const segs = H.bbSegs(0, 7);
+    const cloud = mkTestCloud('c_view');
+    cloud.space = 'view';
+    cloud.positions = new Float32Array([10, 0, 0, 10, 0, 0, 10, 0, 0]);
+    const a = H.mkRenderer(H.helix(8), segs, {
+        _pointLayers: new Map([['c_view', cloud]]),
+    });
+    const cols = segs.map(() => ({ r: 100, g: 160, b: 220 }));
+    assert.strictEqual(H.G.render(a, a.ctx, 400, 300, cols), true);
+    const gl = H.state.contexts[0];
+    const hasPointClip = [...gl.__st.live, ...gl.__st.deleted].some(
+        (o) => o.kind === 'Shader' && typeof o.src === 'string' && o.src.includes('v.z + rEffA < uZRange.x || v.z - rEffA > uZRange.y')
+    );
+    assert(hasPointClip, 'GL-5: POINT_VS must early-clip spheres outside uZRange');
+    const r = H.Layers.expandRadius(a, 5, { center: [1000, 0, 0] });
+    assert(r < 50, `GL-5: view-space cloud extent must be measured relative to (0,0,0), got radius ${r}`);
+}
+
+// 21. SURF-9 + SURF-13 + SURF-15 + SURF-16: Palette sync, multi-proj VBO/VAO sharing, byte-capped eviction & release
+{
+    const H = loadMockGL({ layers: true });
+    const segs = H.bbSegs(0, 7);
+    const colsA = segs.map((_, i) => ({ r: 40 + i * 5, g: 120, b: 210 }));
+    const sharedMesh = mkTestMesh(4);
+    const surf0 = {
+        id: 's0',
+        enabled: true,
+        opacity: 1,
+        style: 'solid',
+        colorMode: 'residue',
+        solidColor: [0.7, 0.8, 0.9],
+        colormap: 'viridis',
+        reverse: false,
+        vmin: 0,
+        vmax: 1,
+        mesh: sharedMesh,
+        projection: null,
+    };
+    const a = H.mkRenderer(H.helix(8), segs, {
+        colorMode: 'auto',
+        _getEffectiveColorMode: () => 'plddt',
+        plddtColors: colsA,
+        _colorVersion: 1,
+        getAtomColor(i) {
+            const c = (this.plddtColors && this.plddtColors[i]) || { r: 100, g: 100, b: 100 };
+            return `rgb(${c.r},${c.g},${c.b})`;
+        },
+        _surfaceLayers: new Map([['s0', surf0]]),
+    });
+    const countResPaletteUploads = () => H.log.filter((e) => {
+        if (e[0] !== 'texImage2D') return false;
+        const unit = e[2];
+        const w = e[6];
+        const h = e[7];
+        return unit === 6 && w === 256 && h === 1;
+    }).length;
+
+    H.log.length = 0;
+    assert.strictEqual(H.G.render(a, a.ctx, 400, 300, colsA), true);
+    const uploadsFrame0 = countResPaletteUploads();
+    assert(uploadsFrame0 >= 1, `SURF-9: initial frame with colorMode=auto/plddt uploads residue palette (got ${uploadsFrame0})`);
+
+    // Trajectory frame step with unchanged colors/_colorVersion must NOT re-upload residue palette texture
+    a.currentFrame = 1;
+    H.log.length = 0;
+    assert.strictEqual(H.G.render(a, a.ctx, 400, 300, colsA), true);
+    assert.strictEqual(countResPaletteUploads(), 0, 'SURF-9: unchanged _colorVersion across trajectory frame skips palette upload');
+
+    // In-place mutated color entry + bumped _colorVersion triggers palette re-upload
+    colsA[0] = { r: 230, g: 30, b: 30 };
+    a._colorVersion = 2;
+    H.log.length = 0;
+    assert.strictEqual(H.G.render(a, a.ctx, 400, 300, colsA), true);
+    assert(countResPaletteUploads() >= 1, 'SURF-9/SURF-16: _colorVersion bump triggers palette re-upload');
+
+    // Two surfaces sharing one frozen mesh with different projections share GPU geometry VBOs & cache per-projection VAOs
+    const p1 = { vals: new Float32Array([0.1, 0.3, 0.7, 0.9]), vmin: 0, vmax: 1, colormap: 'viridis' };
+    const p2 = { vals: new Float32Array([0.9, 0.7, 0.3, 0.1]), vmin: 0, vmax: 1, colormap: 'viridis' };
+    a._surfaceLayers = new Map([
+        ['s1', { ...surf0, id: 's1', projection: p1 }],
+        ['s2', { ...surf0, id: 's2', projection: p2 }],
+    ]);
+    assert.strictEqual(H.G.render(a, a.ctx, 400, 300, colsA), true);
+    assert(H.Layers.stats().meshGlBytes > 0, 'SURF-13: stats reports tracked meshGlBytes');
+    H.log.length = 0;
+    assert.strictEqual(H.G.render(a, a.ctx, 400, 300, colsA), true);
+    const bufsFrame2 = H.log.filter((e) => e[0] === 'createBuffer').length;
+    assert.strictEqual(bufsFrame2, 0, `SURF-15: steady-state dual projections must create 0 new buffers, got ${bufsFrame2}`);
+
+    // Immediate owner cleanup drops single-owner meshes before swapping in large unowned meshes
+    a._surfaceLayers.clear();
+    H.Layers.releaseOwner(a);
+    assert.strictEqual(H.Layers.stats().meshLruCount, 0, 'SURF-13: releaseOwner drops owned meshes cleanly');
+    assert.strictEqual(H.Layers.stats().meshGlBytes, 0, 'SURF-13: meshGlBytes returns to 0 after releaseOwner');
+
+    // Byte-capped unowned eviction caps GPU bytes across large unused meshes
+    for (let i = 0; i < 5; i++) {
+        const bigMesh = mkTestMesh(300000);
+        a._surfaceLayers = new Map([['big', { ...surf0, id: 'big', mesh: bigMesh }]]);
+        assert.strictEqual(H.G.render(a, a.ctx, 400, 300, colsA), true);
+        H.Layers.releaseUnusedSurfaceMeshes(a);
+    }
+    assert(H.Layers.stats().meshGlBytes <= 24 * 1024 * 1024,
+        `SURF-13: unowned mesh eviction must bound meshGlBytes <= 24 MiB, got ${H.Layers.stats().meshGlBytes}`);
+
+    a._surfaceLayers.clear();
+    H.Layers.releaseOwner(a);
+    assert(H.Layers.stats().meshGlBytes <= 16 * 1024 * 1024,
+        `SURF-13: releaseOwner + unowned pool must remain <= 16 MiB, got ${H.Layers.stats().meshGlBytes}`);
+}
+
+// 22. Translucent point-cloud rotation re-uploads sorted orderBuf instead of reusing stale upload key
+{
+    const H = loadMockGL({ layers: true });
+    const segs = H.bbSegs(0, 5);
+    const cols = segs.map(() => ({ r: 100, g: 160, b: 220 }));
+    const zCloud = {
+        id: 'z_rot',
+        visible: true,
+        count: 2,
+        seq: 1,
+        geomVersion: 1,
+        styleVersion: 1,
+        positions: new Float32Array([0, 0, 4, 0, 0, -4]),
+        radii: null,
+        normals: null,
+        colors: null,
+        channels: {},
+        activeChannel: null,
+        categories: {},
+        activeCategory: null,
+        filterChannel: null,
+        filterRange: null,
+        colormap: 'viridis',
+        reverse: false,
+        colorMode: 'solid',
+        shape: 'sphere',
+        depthMode: 'scene',
+        space: 'world',
+        opacity: 0.9,
+        sizeScale: 1.0,
+        radius: 3.0,
+        vmin: 0,
+        vmax: 1,
+        solidColor: [1, 0, 0],
+        scalarOpacity: null,
+        sortDirty: true,
+    };
+    const a = H.mkRenderer(H.helix(6), segs, {
+        _pointLayers: new Map([['z_rot', zCloud]]),
+    });
+    a.viewerState.center = { x: 0, y: 0, z: 0 };
+
+    H.log.length = 0;
+    a.viewerState.rotation = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    assert.strictEqual(H.G.render(a, a.ctx, 400, 300, cols), true);
+    const subFront = H.log.filter((e) => e[0] === 'bufferSubData' && e[3] && e[3].ta === 'Float32Array' && e[3].len === 2);
+    assert(subFront.length >= 1, 'identity frame uploads initial sorted orderBuf');
+    const orderFront = subFront[subFront.length - 1][3].head;
+
+    H.log.length = 0;
+    a.viewerState.rotation = [[-1, 0, 0], [0, 1, 0], [0, 0, -1]];
+    assert.strictEqual(H.G.render(a, a.ctx, 400, 300, cols), true);
+    const subBack = H.log.filter((e) => e[0] === 'bufferSubData' && e[3] && e[3].ta === 'Float32Array' && e[3].len === 2);
+    assert(subBack.length >= 1, '180-deg rotation must re-upload re-sorted orderBuf');
+    const orderBack = subBack[subBack.length - 1][3].head;
+    assert.notDeepStrictEqual(orderBack, orderFront,
+        `180-deg rotation must reverse draw order (front=${JSON.stringify(orderFront)}, back=${JSON.stringify(orderBack)})`);
+    assert.deepStrictEqual(orderFront, [1, 0], 'identity draws z=-4 (idx 1) before z=+4 (idx 0)');
+    assert.deepStrictEqual(orderBack, [0, 1], '180-deg draws z=+4 (now rear, idx 0) before z=-4 (idx 1)');
+}
+
 console.log('gpu_state: ALL PASSED');

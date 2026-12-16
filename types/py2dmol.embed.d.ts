@@ -298,6 +298,7 @@ export interface Py2DmolCartoonGPU {
   available?: () => boolean;
   hasGL?: () => boolean;
   prewarmGL?: (opts?: Py2DmolPrewarmGLOptions) => boolean;
+  maxBackingDim?: () => number;
   isConstrained?: () => boolean;
   occStats?: () => Py2DmolOccStats;
 }

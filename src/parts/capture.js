@@ -618,9 +618,22 @@
                     // browser refuses to allocate - which fails as a silently
                     // blank image rather than an error.
                     let k = dpi / 96;
-                    const maxPx = 16000;
+                    const G = (typeof window !== 'undefined') ? window.py2dmolCartoonGPU : null;
+                    const gpuActive = !!(this.useGPU === true && !this.drawMode
+                        && G && typeof G.available === 'function' && G.available());
+                    const glMax = gpuActive
+                        ? (typeof G.maxBackingDim === 'function' ? G.maxBackingDim() : 4096)
+                        : 16000;
+                    const maxPx = Math.min(16000, glMax);
+                    let clamped = false;
                     if (width * k > maxPx || height * k > maxPx) {
                         k = Math.min(maxPx / width, maxPx / height);
+                        if (gpuActive) {
+                            clamped = true;
+                            if (typeof console !== 'undefined' && console.warn) {
+                                console.warn(`py2Dmol: clamped GPU PNG export to max GL backing dimension (${glMax} px)`);
+                            }
+                        }
                     }
                     const out = document.createElement('canvas');
                     out.width = Math.max(1, Math.round(width * k));
@@ -652,7 +665,7 @@
                         }
                         sink({ blob, format: 'png', mime: 'image/png',
                                width: out.width, height: out.height,
-                               dpi: Math.round(k * 96), name: objectName });
+                               dpi: Math.round(k * 96), name: objectName, clamped });
                     }, 'image/png');
                     restore();
                     return;
@@ -725,6 +738,7 @@
                 this._captureStatus(out.format === 'png'
                     ? `Saved PNG: ${out.width}x${out.height}, ${out.dpi} dpi, `
                         + `${(out.blob.size / 1048576).toFixed(1)} MB`
+                        + (out.clamped ? ', clamped to GPU limit' : '')
                     : `Saved ${filename}`);
             });
         },

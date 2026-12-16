@@ -317,29 +317,34 @@ function syncColormapTex(gl, cmapTexMap, name, reverse) {
 
 function syncResPaletteTex(gl, resPalMap, renderer) {
     const n = (renderer && renderer.coords) ? renderer.coords.length : 1;
-    const cols = renderer && (renderer.colorMode === 'plddt' || renderer.colorMode === 'deepmind')
+    const effCM = (renderer && typeof renderer._getEffectiveColorMode === 'function')
+        ? renderer._getEffectiveColorMode()
+        : ((renderer && renderer.colorMode) || null);
+    const cols = renderer && (effCM === 'plddt' || effCM === 'deepmind')
         ? renderer.plddtColors : renderer && renderer.colors;
     const normCols = cols || null;
+    const hasColVer = !!(renderer && typeof renderer._colorVersion === 'number');
+    const colVer = hasColVer ? renderer._colorVersion : -1;
     const obj = (renderer && renderer.currentObjectName) || null;
-    const frame = renderer ? (renderer.currentFrame | 0) : 0;
-    const cm = (renderer && renderer.colorMode) || null;
+    const frameKey = (hasColVer && normCols) ? 0 : (renderer ? (renderer.currentFrame | 0) : 0);
     const ss = (renderer && renderer.ssPalette) || null;
     const w = 256;
     const h = n <= w ? 1 : Math.ceil(n / w);
     let rec = resPalMap.get(renderer);
-    if (rec && rec.h === h && rec.lastN === n && rec.lastObj === obj && rec.lastFrame === frame
-        && rec.lastCM === cm && rec.lastSS === ss && rec.lastCols === normCols) {
+    if (rec && rec.h === h && rec.lastN === n && rec.lastObj === obj && rec.lastFrame === frameKey
+        && rec.lastCM === effCM && rec.lastSS === ss && rec.lastCols === normCols
+        && rec.lastColVer === colVer) {
         return rec.tex;
     }
-    const sig = `${n}:${obj}:${frame}:${cm}:${ss}:${normCols ? normCols.length : 0}`;
+    const sig = `${n}:${obj}:${frameKey}:${effCM}:${ss}:${colVer}:${normCols ? normCols.length : 0}`;
     if (!rec) {
         rec = {
             tex: gl.createTexture(), w: 256, h: 0, sig: '', lastCols: undefined,
-            lastN: -1, lastObj: undefined, lastFrame: -999, lastCM: undefined, lastSS: undefined,
+            lastN: -1, lastObj: undefined, lastFrame: -999, lastCM: undefined, lastSS: undefined, lastColVer: -999,
         };
         resPalMap.set(renderer, rec);
     }
-    if (rec.sig !== sig || rec.h !== h || rec.lastCols !== normCols) {
+    if (rec.sig !== sig || rec.h !== h || rec.lastCols !== normCols || rec.lastColVer !== colVer) {
         const data = new Uint8Array(w * h * 4);
         for (let i = 0; i < n; i++) {
             const rgb = (renderer && typeof renderer.getAtomColor === 'function')
@@ -355,8 +360,8 @@ function syncResPaletteTex(gl, resPalMap, renderer) {
         rec.sig = sig;
         _resPalBuildCount++;
     }
-    rec.lastN = n; rec.lastObj = obj; rec.lastFrame = frame;
-    rec.lastCM = cm; rec.lastSS = ss; rec.lastCols = normCols;
+    rec.lastN = n; rec.lastObj = obj; rec.lastFrame = frameKey;
+    rec.lastCM = effCM; rec.lastSS = ss; rec.lastCols = normCols; rec.lastColVer = colVer;
     return rec.tex;
 }
 
@@ -386,12 +391,16 @@ function syncSurfPaletteTex(gl, surfPalMap, renderer, st, ownerKey) {
     let opCount = 0;
     for (const _ in catOp) opCount++;
     const isAtomPalette = !pal && st && st.colorMode !== 'solid' && renderer && renderer.coords && typeof renderer.getAtomColor === 'function';
-    const cols = isAtomPalette && (renderer.colorMode === 'plddt' || renderer.colorMode === 'deepmind')
+    const atomCM = isAtomPalette
+        ? ((typeof renderer._getEffectiveColorMode === 'function') ? renderer._getEffectiveColorMode() : (renderer.colorMode || null))
+        : null;
+    const cols = isAtomPalette && (atomCM === 'plddt' || atomCM === 'deepmind')
         ? renderer.plddtColors : (isAtomPalette ? renderer.colors : null);
+    const hasColVer = !!(isAtomPalette && typeof renderer._colorVersion === 'number');
+    const colVer = hasColVer ? renderer._colorVersion : -1;
     const atomN = isAtomPalette ? renderer.coords.length : 0;
     const atomObj = isAtomPalette ? renderer.currentObjectName : null;
-    const atomFrame = isAtomPalette ? renderer.currentFrame : -1;
-    const atomCM = isAtomPalette ? renderer.colorMode : null;
+    const atomFrame = (isAtomPalette && (!hasColVer || !cols)) ? renderer.currentFrame : -1;
     const atomSS = isAtomPalette ? renderer.ssPalette : null;
 
     const pk = ownerKey(renderer, (st && st.id) || 'default');
@@ -401,7 +410,7 @@ function syncSurfPaletteTex(gl, surfPalMap, renderer, st, ownerKey) {
             owner: renderer, tex: gl.createTexture(), w: 256, h: 0, sig: '', hasTranslucent: false,
             lastPalVer: -1, lastFb0: -1, lastFb1: -1, lastFb2: -1, lastVisCount: -1, lastOpCount: -1,
             lastPalRef: null, lastVisRef: null, lastOpRef: null,
-            lastIsAtom: false, lastAtomN: -1, lastObj: null, lastFrame: -1, lastCM: null, lastSS: null, lastCols: null,
+            lastIsAtom: false, lastAtomN: -1, lastObj: null, lastFrame: -1, lastCM: null, lastSS: null, lastCols: null, lastColVer: -999,
         };
         surfPalMap.set(pk, rec);
     }
@@ -413,7 +422,7 @@ function syncSurfPaletteTex(gl, surfPalMap, renderer, st, ownerKey) {
         && rec.lastIsAtom === isAtomPalette
         && (!isAtomPalette || (
             rec.lastAtomN === atomN && rec.lastObj === atomObj && rec.lastFrame === atomFrame
-            && rec.lastCM === atomCM && rec.lastSS === atomSS && rec.lastCols === cols
+            && rec.lastCM === atomCM && rec.lastSS === atomSS && rec.lastCols === cols && rec.lastColVer === colVer
         ))
     );
     if (fastMatch) {
@@ -424,7 +433,7 @@ function syncSurfPaletteTex(gl, surfPalMap, renderer, st, ownerKey) {
     const visSig = visCount ? Object.keys(catVis).sort().map((k) => `${k}:${catVis[k] ? 1 : 0}`).join(',') : '';
     const opSig = opCount ? Object.keys(catOp).sort().map((k) => `${k}:${catOp[k]}`).join(',') : '';
     const atomSig = isAtomPalette
-        ? `${atomN}:${atomObj}:${atomFrame}:${atomCM}:${atomSS}:${cols ? cols.length : 0}`
+        ? `${atomN}:${atomObj}:${atomFrame}:${atomCM}:${atomSS}:${colVer}:${cols ? cols.length : 0}`
         : 'noatom';
     const sig = `${palVer}:${fb0},${fb1},${fb2}:${visSig}:${opSig}:${atomSig}`;
     if (rec.sig !== sig) {
@@ -486,7 +495,7 @@ function syncSurfPaletteTex(gl, surfPalMap, renderer, st, ownerKey) {
     rec.lastPalRef = pal; rec.lastVisRef = catVis; rec.lastOpRef = catOp;
     rec.lastIsAtom = isAtomPalette;
     rec.lastAtomN = atomN; rec.lastObj = atomObj; rec.lastFrame = atomFrame;
-    rec.lastCM = atomCM; rec.lastSS = atomSS; rec.lastCols = cols;
+    rec.lastCM = atomCM; rec.lastSS = atomSS; rec.lastCols = cols; rec.lastColVer = colVer;
     return { tex: rec.tex, hasTranslucent: rec.hasTranslucent };
 }
 
@@ -537,7 +546,7 @@ function buildQuadWireframeIndices(indices, vCount) {
 }
 
 function drawPlanarClipCaps(gl, ctx) {
-    const { progCap, capLocs, progSurf, surfLocs, unitDummyDepthTex, params, bucket, rec, st, palTex, bindDummyDepthSamplers, clipBuf, invalidateFbo, recordFboPeak } = ctx;
+    const { progCap, capLocs, progSurf, surfLocs, unitDummyDepthTex, params, bucket, rec, vao, st, palTex, bindDummyDepthSamplers, clipBuf, invalidateFbo, recordFboPeak } = ctx;
     if (!progCap || !capLocs || !Array.isArray(params.clipPlanes) || !params.clipPlanes.length) return;
     const cp = params.clipPlanes;
     const nCp = Math.min(4, cp.length);
@@ -553,6 +562,7 @@ function drawPlanarClipCaps(gl, ctx) {
 
     // Pass A: rasterize front/back parity mask once across all active clip planes for this surface
     gl.bindFramebuffer(gl.FRAMEBUFFER, bucket.capMaskFbo);
+    gl.disable(gl.SCISSOR_TEST);
     gl.viewport(0, 0, params.w, params.h);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -564,7 +574,7 @@ function drawPlanarClipCaps(gl, ctx) {
     gl.colorMask(true, true, false, false);
 
     gl.useProgram(progSurf);
-    gl.bindVertexArray(rec.vao);
+    gl.bindVertexArray(vao || rec.vao);
     gl.activeTexture(gl.TEXTURE6);
     gl.bindTexture(gl.TEXTURE_2D, palTex);
     gl.uniform1i(surfLocs.uResPalTex, 6);

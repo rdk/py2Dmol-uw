@@ -577,9 +577,9 @@ function _py2dmolInitSurfaceMesher() {
                 : null;
             const srRaw = fieldSpec.splatRadius ?? o.splatRadius;
             const splatRadius = (typeof srRaw === 'number' && Number.isFinite(srRaw) && srRaw > 0.1) ? srRaw : null;
-            const smoothPasses = fieldSpec.smoothPasses !== undefined
+            const smoothPasses = fieldSpec.smoothPasses != null
                 ? (fieldSpec.smoothPasses | 0)
-                : ((o.smoothPasses !== null && o.smoothPasses !== undefined) ? (o.smoothPasses | 0) : 1);
+                : ((o.smoothPasses != null) ? (o.smoothPasses | 0) : 1);
             return {
                 kind: 'isosurface',
                 mode: 'points',
@@ -1103,12 +1103,10 @@ function _py2dmolInitSurfaceMesher() {
         }
         if (byChain.size === 0) return null;
 
-        const ob = _makeOutBuffers(Math.max(4096, Math.min(262144, totalAtoms * 4)));
         const splatScratch = { cap: 0, ex: null, ey: null, ez: null, dy2: null, dz2: null };
-
-        for (const atomIndices of byChain.values()) {
+        const meshChainInto = (atomIndices, targetOb) => {
             const nAtoms = atomIndices.length;
-            if (!nAtoms) continue;
+            if (!nAtoms) return false;
             let loX = Infinity, loY = Infinity, loZ = Infinity;
             let hiX = -Infinity, hiY = -Infinity, hiZ = -Infinity;
             for (let a = 0; a < nAtoms; a++) {
@@ -1138,7 +1136,7 @@ function _py2dmolInitSurfaceMesher() {
                     cut = 3.5 * sigma;
                 }
             }
-            if (countPts(h, cut) > o.maxPoints) continue;
+            if (countPts(h, cut) > o.maxPoints) return false;
 
             const nx = Math.ceil((hiX - loX + 2 * (cut + 2 * h)) / h) + 1;
             const ny = Math.ceil((hiY - loY + 2 * (cut + 2 * h)) / h) + 1;
@@ -1243,7 +1241,31 @@ function _py2dmolInitSurfaceMesher() {
 
             _extractSurfaceNetsPass(V, nx, ny, nz, orgX, orgY, orgZ, h, h, h, iso, 1, {
                 W, O, gradEx: gradE, gradEy: gradE, gradEz: gradE, sampleAo,
-            }, ob);
+            }, targetOb);
+            return true;
+        };
+
+        const orderByCid = Array.isArray(atomData.chainOrders) ? new Map(atomData.chainOrders) : null;
+        if (o._rawWorld && o._perChain && orderByCid) {
+            const perChainParts = [];
+            let allClosed = true;
+            for (const [cid, atomIndices] of byChain.entries()) {
+                if (!atomIndices.length) continue;
+                const chainOb = _makeOutBuffers(Math.max(4096, Math.min(262144, atomIndices.length * 4)));
+                if (!meshChainInto(atomIndices, chainOb)) continue;
+                const cOrder = orderByCid.has(cid) ? orderByCid.get(cid) : cid;
+                const pm = _finalizeSurfaceNetsMesh(chainOb, caOnly, { closed: true, _rawWorld: true, chainOrder: cOrder });
+                if (pm) {
+                    if (pm.closed === false) allClosed = false;
+                    perChainParts.push(pm);
+                }
+            }
+            return perChainParts.length ? { _perChainParts: perChainParts, caOnly, closed: allClosed } : null;
+        }
+
+        const ob = _makeOutBuffers(Math.max(4096, Math.min(262144, totalAtoms * 4)));
+        for (const atomIndices of byChain.values()) {
+            meshChainInto(atomIndices, ob);
         }
 
         return _finalizeSurfaceNetsMesh(ob, caOnly, o._rawWorld ? { closed: true, _rawWorld: true } : { closed: true });
@@ -1281,8 +1303,9 @@ function _py2dmolInitSurfaceMesher() {
         let significant = 0;
         let maxChainLen = 0;
         const chainGroups = [];
+        let cOrder = 0;
         for (const [cid, atoms] of byChain.entries()) {
-            chainGroups.push({ cid, atoms });
+            chainGroups.push({ cid, atoms, order: cOrder++ });
             if (atoms.length >= 250) significant++;
             if (atoms.length > maxChainLen) maxChainLen = atoms.length;
         }
@@ -1293,12 +1316,13 @@ function _py2dmolInitSurfaceMesher() {
             || (atomData.chainNames && atomData.chainNames.length > 65535));
         const nShards = Math.min(limit, chainGroups.length);
         const buckets = new Array(nShards);
-        for (let i = 0; i < nShards; i++) buckets[i] = { count: 0, lists: [] };
+        for (let i = 0; i < nShards; i++) buckets[i] = { count: 0, lists: [], orders: [] };
 
         if (chainGroups.length <= limit) {
             for (let i = 0; i < chainGroups.length; i++) {
                 buckets[i].count = chainGroups[i].atoms.length;
                 buckets[i].lists.push(chainGroups[i].atoms);
+                buckets[i].orders.push([chainGroups[i].cid, chainGroups[i].order]);
             }
         } else {
             const sorted = chainGroups.slice().sort((a, b) => b.atoms.length - a.atoms.length);
@@ -1308,6 +1332,7 @@ function _py2dmolInitSurfaceMesher() {
                     if (buckets[b].count < buckets[best].count) best = b;
                 }
                 buckets[best].lists.push(sorted[g].atoms);
+                buckets[best].orders.push([sorted[g].cid, sorted[g].order]);
                 buckets[best].count += sorted[g].atoms.length;
             }
         }
@@ -1340,6 +1365,7 @@ function _py2dmolInitSurfaceMesher() {
                 owners,
                 chains,
                 chainNames,
+                chainOrders: buckets[s].orders,
                 caOnly,
                 nResidues: nRes,
             };
@@ -1353,14 +1379,27 @@ function _py2dmolInitSurfaceMesher() {
         let totalV = 0;
         let totalI = 0;
         const valid = [];
-        for (let k = 0; k < parts.length; k++) {
-            const p = parts[k];
-            if (!p || !(p.vertexCount > 0) || !p.indices || !p.indices.length) continue;
+        let hasAllOrders = true;
+        const pushPart = (p) => {
+            if (!p || !(p.vertexCount > 0) || !p.indices || !p.indices.length) return;
+            if (typeof p.chainOrder !== 'number') hasAllOrders = false;
             valid.push(p);
             totalV += p.vertexCount;
             totalI += p.indices.length;
+        };
+        for (let k = 0; k < parts.length; k++) {
+            const p = parts[k];
+            if (!p) continue;
+            if (Array.isArray(p._perChainParts)) {
+                for (let j = 0; j < p._perChainParts.length; j++) pushPart(p._perChainParts[j]);
+            } else {
+                pushPart(p);
+            }
         }
         if (valid.length === 0 || !totalV || !totalI) return null;
+        if (hasAllOrders && valid.length > 1) {
+            valid.sort((a, b) => a.chainOrder - b.chainOrder);
+        }
 
         let minX = Infinity, minY = Infinity, minZ = Infinity;
         let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -1675,8 +1714,8 @@ function _py2dmolInitSurfaceMesher() {
                     V[q] = (V[q] / w) * env;
                 }
             }
-            const sm = fieldSpec.smoothPasses !== undefined ? (fieldSpec.smoothPasses | 0)
-                : (o.smoothPasses !== null ? (o.smoothPasses | 0) : 1);
+            const sm = fieldSpec.smoothPasses != null ? (fieldSpec.smoothPasses | 0)
+                : (o.smoothPasses != null ? (o.smoothPasses | 0) : 1);
             if (sm > 0) V = _smoothField3D(V, nx, ny, nz, Math.min(4, sm));
         } else {
             return null;

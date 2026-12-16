@@ -20,7 +20,7 @@ const ROOT = path.dirname(__dirname);
 // every fresh clone ran it. The input is committed now (tests/fixtures/bcif/,
 // provenance in SOURCES.txt), a missing or altered file fails by name, and a
 // count short of EXPECTED_CHECKS fails the run.
-const EXPECTED_CHECKS = 11;
+const EXPECTED_CHECKS = 15;
 const BCIF_FIXTURES = path.join(__dirname, 'fixtures', 'bcif');
 
 function readBcifFixture(name) {
@@ -994,6 +994,247 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
         assert.strictEqual(cspMesh.triCount, refSingle.triCount);
         envCsp.py2dmolWorkers.terminate();
         console.log('PASS W6 parallel per-chain surface sharding & single-chain / CSP fallback');
+        passed++;
+    }
+
+    // 12. WORKER-1 + WORKER-8: superseding sharded build with same cancelKey cancels active shards & completes newer build cleanly
+    {
+        const envSup = loadEnv('ok');
+        envSup.navigator.hardwareConcurrency = 4;
+        const OrigW = envSup.Worker;
+        const spawned = [];
+        envSup.Worker = function WrappedSupWorker(url) {
+            const w = new OrigW(url);
+            spawned.push(w);
+            const origPost = w.postMessage.bind(w);
+            w.postMessage = (msg, tf) => {
+                if (msg && msg.id === '__init_ping__') return origPost(msg, tf);
+                const isFirstBatch = spawned.length <= 4;
+                setTimeout(() => {
+                    if (!w._dead) origPost(msg, tf);
+                }, isFirstBatch ? 40 : 0);
+            };
+            return w;
+        };
+        const mkMulti = (counts) => {
+            let total = 0;
+            for (const c of counts) total += c;
+            const coords = new Float32Array(total * 3);
+            const owners = new Int32Array(total);
+            const chains = new Uint16Array(total);
+            const chainNames = counts.map((_, ci) => String.fromCharCode(65 + ci));
+            let k = 0;
+            for (let ci = 0; ci < counts.length; ci++) {
+                const ox = (ci % 2) * 35;
+                const oy = ((ci / 2) | 0) * 35;
+                for (let j = 0; j < counts[ci]; j++) {
+                    coords[k * 3] = ox + (j % 10) * 1.4;
+                    coords[k * 3 + 1] = oy + (((j / 10) | 0) % 10) * 1.4;
+                    coords[k * 3 + 2] = ((j / 100) | 0) * 1.4;
+                    owners[k] = ci * 200 + ((j / 8) | 0);
+                    chains[k] = ci;
+                    k++;
+                }
+            }
+            return { coords, owners, chains, chainNames, caOnly: false };
+        };
+        const multi4k = mkMulti([1000, 1000, 1000, 1000]);
+        const pOld = envSup.py2dmolWorkers.buildSurfaceAsync(multi4k, { spacing: 1.8, cancelKey: 'sup-k' });
+        await new Promise((r) => setTimeout(r, 10));
+        const activeBeforeSup = spawned.length;
+        assert.strictEqual(activeBeforeSup, 4, 'WORKER-1 setup: 4 shard workers active');
+        const pNew = envSup.py2dmolWorkers.buildSurfaceAsync(multi4k, { spacing: 2.0, cancelKey: 'sup-k' });
+        const [oldRes, newRes] = await Promise.all([pOld, pNew]);
+        assert.strictEqual(oldRes, null, 'WORKER-1/8: superseded sharded build returns null cleanly without fallback');
+        assert(newRes && newRes.vertexCount > 100, 'WORKER-1/8: superseding sharded build resolves cleanly');
+        assert(spawned.slice(0, 4).every((w) => w._dead === true), 'WORKER-1/8: old active shard workers terminated');
+        assert.strictEqual(envSup.py2dmolWorkers.getStats().activeWorkers, 0, 'WORKER-1/8: no dangling activeWorkers');
+        envSup.py2dmolWorkers.terminate();
+        console.log('PASS WORKER-1/8 sharded build cancelByKey & clean replacement');
+        passed++;
+    }
+
+    // 13. WORKER-2: shared AbortSignal abort across queued & active tasks spawns 0 replacements on empty queue
+    {
+        const envQ = loadEnv('ok');
+        envQ.navigator.hardwareConcurrency = 2;
+        const OrigW = envQ.Worker;
+        const spawned = [];
+        envQ.Worker = function WrappedQWorker(url) {
+            const w = new OrigW(url);
+            spawned.push(w);
+            const origPost = w.postMessage.bind(w);
+            w.postMessage = (msg, tf) => {
+                if (msg && msg.id === '__init_ping__') return origPost(msg, tf);
+                setTimeout(() => {
+                    if (!w._dead) origPost(msg, tf);
+                }, 400);
+            };
+            return w;
+        };
+        const cif = buildTestCif();
+        const ac = new AbortController();
+        require('events').setMaxListeners(20, ac.signal);
+        const tasks = [];
+        for (let i = 0; i < 12; i++) {
+            tasks.push(envQ.py2dmolWorkers.parseTextAsync(cif, { format: 'cif', signal: ac.signal }));
+        }
+        await new Promise((r) => setTimeout(r, 15));
+        const workersBeforeAbort = spawned.length;
+        assert.strictEqual(workersBeforeAbort, 2, 'WORKER-2 setup: capped at 2 workers');
+        ac.abort();
+        const settled = await Promise.allSettled(tasks);
+        assert(settled.every((s) => s.status === 'rejected' && s.reason && s.reason.name === 'AbortError'),
+            'WORKER-2: all 12 tasks reject with AbortError');
+        assert.strictEqual(spawned.length, workersBeforeAbort,
+            `WORKER-2: aborting empty queue must spawn 0 replacement workers (created ${spawned.length - workersBeforeAbort})`);
+        assert.strictEqual(envQ.py2dmolWorkers.getStats().activeWorkers, 0);
+        envQ.py2dmolWorkers.terminate();
+        console.log('PASS WORKER-2 lazy abort queue pruning & zero eager replacement spawn');
+        passed++;
+    }
+
+    // 14. WORKER-3 + WORKER-4: 6-chain >4-worker sharding parity & omitted owners default to -1
+    {
+        const env6 = loadEnv('ok');
+        env6.navigator.hardwareConcurrency = 4;
+        const chainCounts = [700, 700, 700, 700, 700, 700];
+        const total = chainCounts.reduce((a, b) => a + b, 0);
+        const coords = new Float32Array(total * 3);
+        const owners = new Int32Array(total);
+        const chains = new Uint16Array(total);
+        const chainNames = chainCounts.map((_, ci) => String.fromCharCode(65 + ci));
+        let k = 0;
+        for (let ci = 0; ci < chainCounts.length; ci++) {
+            const ox = (ci % 3) * 35;
+            const oy = ((ci / 3) | 0) * 35;
+            for (let j = 0; j < chainCounts[ci]; j++) {
+                coords[k * 3] = ox + (j % 10) * 1.4;
+                coords[k * 3 + 1] = oy + (((j / 10) | 0) % 10) * 1.4;
+                coords[k * 3 + 2] = ((j / 100) | 0) * 1.4;
+                owners[k] = ci * 200 + ((j / 8) | 0);
+                chains[k] = ci;
+                k++;
+            }
+        }
+        const multi6 = { coords, owners, chains, chainNames, caOnly: false };
+        const opts6 = { spacing: 1.8 };
+        const ref6 = env6.py2dmolSurfaceMesher.buildGaussianSurface(multi6, opts6);
+        env6.py2dmolWorkers.resetStats();
+        const got6 = await env6.py2dmolWorkers.buildSurfaceAsync(multi6, opts6);
+        assert.strictEqual(env6.py2dmolWorkers.getStats().dispatched, 4, 'WORKER-3: 6 chains packed into 4 shard tasks');
+        assert.strictEqual(got6.vertexCount, ref6.vertexCount);
+        assert.strictEqual(got6.triCount, ref6.triCount);
+        assert.strictEqual(Buffer.compare(Buffer.from(got6.positions.buffer), Buffer.from(ref6.positions.buffer)), 0);
+        assert.strictEqual(Buffer.compare(Buffer.from(got6.indices.buffer), Buffer.from(ref6.indices.buffer)), 0);
+        assert.strictEqual(Buffer.compare(Buffer.from(got6.normalsOct.buffer), Buffer.from(ref6.normalsOct.buffer)), 0);
+        assert.strictEqual(Buffer.compare(Buffer.from(got6.resIds.buffer), Buffer.from(ref6.resIds.buffer)), 0);
+
+        // WORKER-4: omitted owners defaults to -1 (not 0)
+        const noOwnInput = {
+            coords: new Float32Array([0, 0, 0, 2, 0, 0, 0, 2, 0, 2, 2, 0]),
+            chains: new Uint16Array([0, 0, 0, 0]),
+            chainNames: ['A'],
+            caOnly: false,
+        };
+        const noOwnMesh = await env6.py2dmolWorkers.buildSurfaceAsync(noOwnInput, { spacing: 1.5 });
+        assert(noOwnMesh && noOwnMesh.resIds && noOwnMesh.resIds.length > 0);
+        assert(noOwnMesh.resIds.every((v) => v === -1), 'WORKER-4: omitted owners must default to -1');
+        env6.py2dmolWorkers.terminate();
+        console.log('PASS WORKER-3/4 6-chain sharding parity & -1 omitted owners');
+        passed++;
+    }
+
+    // 15. WORKER-6 + WORKER-7 + WORKER-9: PDB worker skip, init-ping guard + onmessageerror eviction, prewarm(0) & empty CIF
+    {
+        const envMisc = loadEnv('ok');
+        const cif = buildTestCif();
+        const OrigW = envMisc.Worker;
+        const spawned = [];
+        let pingOk = true;
+        envMisc.Worker = function WrappedMiscWorker(url) {
+            const w = new OrigW(url);
+            spawned.push(w);
+            const origPost = w.postMessage.bind(w);
+            w.postMessage = (msg, tf) => {
+                if (msg && msg.id === '__init_ping__') {
+                    if (pingOk) return origPost(msg, tf);
+                    return;
+                }
+                if (w._injectOnErrorOnce) {
+                    w._injectOnErrorOnce = false;
+                    setTimeout(() => {
+                        if (!w._dead && w.onerror) w.onerror(new Error('transient-worker-crash'));
+                    }, 5);
+                    return;
+                }
+                if (w._injectMsgErrOnce) {
+                    w._injectMsgErrOnce = false;
+                    setTimeout(() => {
+                        if (!w._dead && w.onmessageerror) w.onmessageerror(new Error('deser-boom'));
+                    }, 5);
+                    return;
+                }
+                return origPost(msg, tf);
+            };
+            return w;
+        };
+
+        // WORKER-9: prewarm(0) spawns 0 workers
+        envMisc.py2dmolWorkers.prewarm(0);
+        assert.strictEqual(spawned.length, 0, 'WORKER-9: prewarm(0) must spawn 0 workers');
+
+        // WORKER-6: PDB text skips worker dispatch entirely
+        const pdbText = [
+            'ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00 80.00           N  ',
+            'ATOM      2  CA  ALA A   1       1.458   0.000   0.000  1.00 80.00           C  ',
+            'ATOM      3  C   ALA A   1       2.009   1.420   0.000  1.00 80.00           C  ',
+            'END',
+        ].join('\n');
+        envMisc.py2dmolWorkers.resetStats();
+        let pdbFallbackCalls = 0;
+        const pdbFrames = await envMisc.py2dmolWorkers.parseTextAsync(pdbText, { format: 'auto' }, (t) => {
+            pdbFallbackCalls++;
+            const parsed = envMisc.parsePDB(t);
+            const list = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.models) ? parsed.models : [parsed]);
+            return list.map((m) => envMisc.convertParsedToFrameData(m));
+        });
+        assert.strictEqual(pdbFallbackCalls, 1, 'WORKER-6: PDB text routes to synchronous mainFallbackFn');
+        assert(Array.isArray(pdbFrames) && pdbFrames.length === 1 && pdbFrames[0].coords.length >= 1, 'WORKER-6: PDB parsed cleanly');
+        assert.strictEqual(envMisc.py2dmolWorkers.getStats().dispatched, 0, 'WORKER-6: PDB text skips worker dispatch');
+        assert.strictEqual(spawned.length, 0, 'WORKER-6: PDB parse spawned 0 workers');
+
+        // WORKER-7: __init_ping__ marks pool ready so subsequent onerror before first task completion does NOT trip workerBlocked
+        envMisc.py2dmolWorkers.prewarm(1);
+        await new Promise((r) => setTimeout(r, 15)); // allow __init_ping__ roundtrip
+        const wFirst = spawned[0];
+        assert(wFirst, 'WORKER-7 setup: 1 prewarmed worker');
+        wFirst._injectOnErrorOnce = true;
+        await assert.rejects(() => envMisc.py2dmolWorkers.parseTextAsync(cif, { format: 'cif' }));
+        assert.strictEqual(envMisc.py2dmolWorkers.getStats().workerBlocked, false,
+            'WORKER-7: onerror after __init_ping__ must NOT permanently block workers');
+
+        // Subsequent task succeeds on fresh worker
+        const recovered = await envMisc.py2dmolWorkers.parseTextAsync(cif, { format: 'cif' });
+        assert(Array.isArray(recovered) && recovered.length === 1, 'WORKER-7: recovers cleanly after pre-completion crash');
+
+        // WORKER-7: onmessageerror evicts worker slot cleanly and subsequent work still succeeds
+        const wLive = spawned.find((w) => !w._dead);
+        assert(wLive, 'WORKER-7 setup: live worker present');
+        wLive._injectMsgErrOnce = true;
+        await assert.rejects(() => envMisc.py2dmolWorkers.parseTextAsync(cif, { format: 'cif' }));
+        assert.strictEqual(wLive._dead, true, 'WORKER-7: onmessageerror evicts slot cleanly');
+        const postMsgErr = await envMisc.py2dmolWorkers.parseTextAsync(cif, { format: 'cif' });
+        assert(Array.isArray(postMsgErr) && postMsgErr.length === 1, 'WORKER-7: pool recovers after onmessageerror');
+
+        // WORKER-9: empty CIF aligns error message prefix with synchronous parseCIF
+        await assert.rejects(
+            () => envMisc.py2dmolWorkers.parseTextAsync('data_empty\n', { format: 'cif' }),
+            (e) => e && /py2Dmol:.*empty/i.test(String(e.message || e))
+        );
+
+        envMisc.py2dmolWorkers.terminate();
+        console.log('PASS WORKER-6/7/9 PDB skip, init-ping & onmessageerror recovery, prewarm(0) & empty CIF');
         passed++;
     }
 

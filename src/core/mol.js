@@ -1946,6 +1946,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             // Flags to track when color arrays need recalculation
             this.colorsNeedUpdate = true;
             this.plddtColorsNeedUpdate = true;
+            this._colorVersion = 0;
 
             // Allocation-free rendering
             // Pre-allocated arrays to replace Maps/Sets in render loop
@@ -5274,6 +5275,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 }
                 object._stationEligible = true;
                 this._coordsVersion = (this._coordsVersion || 0) + 1;
+                target._coordsVersion = (target._coordsVersion || 0) + 1;
                 this._gpuFastSnap = null;
                 if (typeof this._invalidateScreenProjection === 'function') {
                     this._invalidateScreenProjection();
@@ -5300,6 +5302,8 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             if (this._frameSums && data.coords) {
                 this._frameSums.delete(data.coords);
             }
+            this._coordsVersion = (this._coordsVersion || 0) + 1;
+            data._coordsVersion = (data._coordsVersion || 0) + 1;
             object.frames[fi] = data;
 
             if (hasSidechainsOpt) {
@@ -8724,7 +8728,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             const sc = (typeof window !== 'undefined') ? window.py2dmolSurfaceCache : null;
             if (this._surfaceLayers && this._surfaceLayers.size > 0) {
                 for (const [slotId, st] of this._surfaceLayers) {
-                    if (!st) continue;
+                    if (!st || st.atomSource === 'explicit' || st.source === 'isosurface') continue;
                     const syncedToRemoved = st._syncObj === name
                         || (st._syncShownSig && st._syncShownSig.split('|').includes(name));
                     if (!syncedToRemoved) continue;
@@ -8732,12 +8736,23 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                         this._surfaceBuildGens.set(slotId, (this._surfaceBuildGens.get(slotId) || 0) + 1);
                     }
                     if (this._surfaceInFlightGens) this._surfaceInFlightGens.set(slotId, 0);
+                    if (this._surfaceInFlightPromises) this._surfaceInFlightPromises.delete(slotId);
                     if (sc && typeof sc.releaseLease === 'function') sc.releaseLease(this, slotId);
+                    const hadMesh = !!st.mesh;
+                    st.mesh = null;
+                    st.meshKey = '';
                     st.building = false;
                     st.pendingMeshKey = '';
+                    st._pendingSync = null;
                     st._syncObj = null;
                     st._syncShownSig = '';
                     st._syncCoordsRef = null;
+                    st._syncCoordsVer = -1;
+                    if (hadMesh) st.version = (st.version || 0) + 1;
+                    const layers = (typeof window !== 'undefined') ? window.py2dmolLayers : null;
+                    if (hadMesh && layers && typeof layers.releaseSurface === 'function') {
+                        layers.releaseSurface(this, slotId);
+                    }
                 }
             }
             this._surfMergedFrame = null;
@@ -8816,6 +8831,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 }
             }
             if (this._surfaceInFlightGens) this._surfaceInFlightGens.clear();
+            if (this._surfaceInFlightPromises) this._surfaceInFlightPromises.clear();
             this._surfaceLayer = null;
             if (this._surfaceLayers) this._surfaceLayers.clear();
             this._surfaceCache = null;
@@ -10471,6 +10487,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             if (colourKey === null || colourKey !== this._segmentColourKeyValue
                 || !this.colors || this.colors.length !== m) {
                 this.colors = this._calculateSegmentColors();
+                this._colorVersion = (this._colorVersion || 0) + 1;
                 this._segmentColourKeyValue = colourKey;
                 if (typeof window !== 'undefined') {
                     window.__colourBuilds = (window.__colourBuilds || 0) + 1;
@@ -14900,6 +14917,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             if (effectiveColorMode === 'plddt' || effectiveColorMode === 'deepmind') {
                 if (!this.plddtColors || this.plddtColors.length !== n || this.plddtColorsNeedUpdate) {
                     this.plddtColors = this._calculatePlddtColors();
+                    this._colorVersion = (this._colorVersion || 0) + 1;
                     this.plddtColorsNeedUpdate = false;
                 }
                 colors = this.plddtColors;
@@ -14907,6 +14925,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 if (!this.colors || this.colors.length !== n || this.colorsNeedUpdate) {
                     // Pass effectiveColorMode to avoid redundant _getEffectiveColorMode() calls
                     this.colors = this._calculateSegmentColors(effectiveColorMode);
+                    this._colorVersion = (this._colorVersion || 0) + 1;
                     this.colorsNeedUpdate = false;
                 }
                 colors = this.colors;
@@ -14917,6 +14936,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 console.warn("Color array mismatch, recalculating.");
                 this.colors = this._calculateSegmentColors(effectiveColorMode);
                 this.plddtColors = this._calculatePlddtColors();
+                this._colorVersion = (this._colorVersion || 0) + 1;
                 this.colorsNeedUpdate = false;
                 this.plddtColorsNeedUpdate = false;
                 colors = (effectiveColorMode === 'plddt' || effectiveColorMode === 'deepmind') ? this.plddtColors : this.colors;

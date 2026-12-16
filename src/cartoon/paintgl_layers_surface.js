@@ -25,7 +25,14 @@ let _projPackScratch = null;
 
 let meshGlMap = new WeakMap();
 const meshGlLru = [];
-const MAX_MESH_GL_LRU = 24;
+const MAX_MESH_GL_LRU = 64;
+const MAX_MESH_GL_BYTES = 64 * 1024 * 1024;
+const MAX_UNOWNED_MESH_GL_BYTES = 16 * 1024 * 1024;
+const MAX_PROJ_ENTRIES_PER_MESH = 8;
+let meshGlTotalBytes = 0;
+let surfCycleId = 1;
+const surfCycleRenderers = new Set();
+const _surfNeedScratch = { main: true, z: false, peel: false, cap: false };
 
 const resPalMap = new Map();
 const surfPalMap = new Map();
@@ -47,8 +54,32 @@ function _surfColorModeIndex(name) {
     return 0;
 }
 
+function _meshBaseBytes(mesh) {
+    if (!mesh) return 0;
+    return (mesh.positions ? mesh.positions.byteLength : 0)
+        + (mesh.normalsOct ? mesh.normalsOct.byteLength : 0)
+        + (mesh.enclosure ? mesh.enclosure.byteLength : 0)
+        + (mesh.resIds ? mesh.resIds.byteLength : 0)
+        + (mesh.indices ? mesh.indices.byteLength : 0);
+}
+
+function _touchSurfCycle(renderer) {
+    if (!renderer) return;
+    if (surfCycleRenderers.has(renderer)) {
+        surfCycleId++;
+        surfCycleRenderers.clear();
+    }
+    surfCycleRenderers.add(renderer);
+}
+
 function _deleteMeshRec(gl, rec) {
-    if (!rec || !gl) return;
+    if (!rec) return;
+    meshGlTotalBytes = Math.max(0, meshGlTotalBytes - (rec.gpuBytes | 0));
+    rec.gpuBytes = 0;
+    if (!gl) {
+        if (rec.projMap) rec.projMap.clear();
+        return;
+    }
     try {
         if (rec.vao) gl.deleteVertexArray(rec.vao);
         if (rec.vaoZ) gl.deleteVertexArray(rec.vaoZ);
@@ -57,9 +88,76 @@ function _deleteMeshRec(gl, rec) {
         if (rec.vboEnc) gl.deleteBuffer(rec.vboEnc);
         if (rec.vboRes) gl.deleteBuffer(rec.vboRes);
         if (rec.vboProj) gl.deleteBuffer(rec.vboProj);
+        if (rec.projMap) {
+            for (const pe of rec.projMap.values()) {
+                if (pe.vao) try { gl.deleteVertexArray(pe.vao); } catch (_) {}
+                if (pe.vbo) try { gl.deleteBuffer(pe.vbo); } catch (_) {}
+            }
+            rec.projMap.clear();
+        }
         if (rec.ibo) gl.deleteBuffer(rec.ibo);
         if (rec.wireIbo) gl.deleteBuffer(rec.wireIbo);
     } catch (_) {}
+}
+
+function _evictMeshLru(gl, canDel, keepRec) {
+    const countUnownedBytes = () => {
+        let b = 0;
+        for (let i = 0; i < meshGlLru.length; i++) {
+            const r = meshGlLru[i];
+            if (r && (!r.owners || r.owners.size === 0)) b += (r.gpuBytes | 0);
+        }
+        return b;
+    };
+    const removeIdx = (i) => {
+        const ev = meshGlLru[i];
+        meshGlLru.splice(i, 1);
+        if (!ev) return;
+        meshGlMap.delete(ev.mesh);
+        if (canDel) _deleteMeshRec(gl, ev);
+        else {
+            meshGlTotalBytes = Math.max(0, meshGlTotalBytes - (ev.gpuBytes | 0));
+            ev.gpuBytes = 0;
+            if (ev.projMap) ev.projMap.clear();
+        }
+    };
+
+    // Pass 1: evict oldest unowned entries above unowned cap or global caps, skipping current cycle
+    while (meshGlLru.length > 1) {
+        const overUnowned = countUnownedBytes() > MAX_UNOWNED_MESH_GL_BYTES;
+        const overTotal = meshGlLru.length > MAX_MESH_GL_LRU || meshGlTotalBytes > MAX_MESH_GL_BYTES;
+        if (!overUnowned && !overTotal) break;
+        let idx = -1;
+        for (let i = 0; i < meshGlLru.length; i++) {
+            const r = meshGlLru[i];
+            if (r && r !== keepRec && (!r.owners || r.owners.size === 0) && (r.lastCycle | 0) < surfCycleId - 1) {
+                idx = i;
+                break;
+            }
+        }
+        if (idx < 0 && overUnowned) {
+            for (let i = 0; i < meshGlLru.length; i++) {
+                const r = meshGlLru[i];
+                if (r && r !== keepRec && (!r.owners || r.owners.size === 0)) { idx = i; break; }
+            }
+        }
+        if (idx < 0) break;
+        removeIdx(idx);
+    }
+
+    // Pass 2: evict oldest inactive-cycle entries if total caps still exceeded
+    while ((meshGlLru.length > MAX_MESH_GL_LRU || meshGlTotalBytes > MAX_MESH_GL_BYTES) && meshGlLru.length > 1) {
+        let idx = -1;
+        for (let i = 0; i < meshGlLru.length; i++) {
+            const r = meshGlLru[i];
+            if (r && r !== keepRec && (r.lastCycle | 0) < surfCycleId - 1) {
+                idx = i;
+                break;
+            }
+        }
+        if (idx < 0) break;
+        removeIdx(idx);
+    }
 }
 
 function ensurePrograms(B, gl, aux, need) {
@@ -163,6 +261,7 @@ function _ensureVaoZ(gl, rec) {
 }
 
 function _ensureMeshBuffers(gl, mesh, surfState, renderer, aux) {
+    _touchSurfCycle(renderer);
     let rec = meshGlMap.get(mesh);
     if (!rec) {
         const vao = gl.createVertexArray();
@@ -178,34 +277,33 @@ function _ensureMeshBuffers(gl, mesh, surfState, renderer, aux) {
         const ibo = aux.makeStaticVbo(gl, gl.ELEMENT_ARRAY_BUFFER, mesh.indices);
         gl.bindVertexArray(null);
 
-        const vaoZ = null;
-
+        const baseBytes = _meshBaseBytes(mesh);
         const idxType = mesh.indexBits === 32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
         rec = {
-            mesh, vao, vaoZ, vboPos, vboNorm, vboEnc, vboRes,
+            mesh, vao, vaoZ: null, vboPos, vboNorm, vboEnc, vboRes,
             vboProj: null,
+            projMap: new Map(),
+            activeVao: vao,
             ibo,
             wireIbo: null,
             wireCount: 0,
             wireIdxType: idxType,
+            baseBytes,
+            wireBytes: 0,
+            projBytes: 0,
+            gpuBytes: baseBytes,
+            lastCycle: surfCycleId,
             idxType,
             idxCount: mesh.indices.length,
-            projValsRef: null,
-            projBufVerts: 0,
-            hasProj: false,
             owners: new Set(),
         };
         if (renderer) rec.owners.add(renderer);
+        meshGlTotalBytes += baseBytes;
         meshGlMap.set(mesh, rec);
         meshGlLru.push(rec);
-        while (meshGlLru.length > MAX_MESH_GL_LRU) {
-            const ev = meshGlLru.shift();
-            if (ev && ev !== rec) {
-                meshGlMap.delete(ev.mesh);
-                _deleteMeshRec(gl, ev);
-            }
-        }
+        _evictMeshLru(gl, true, rec);
     } else {
+        rec.lastCycle = surfCycleId;
         if (renderer && rec.owners) rec.owners.add(renderer);
         const idx = meshGlLru.indexOf(rec);
         if (idx >= 0 && idx < meshGlLru.length - 1) {
@@ -216,43 +314,80 @@ function _ensureMeshBuffers(gl, mesh, surfState, renderer, aux) {
 
     const proj = surfState.projection;
     const wantProj = !!(proj && proj.vals && proj.vals.length === mesh.vertexCount);
-    if (wantProj && rec.projValsRef !== proj.vals) {
-        const need = mesh.vertexCount * 2;
-        if (!_projPackScratch || _projPackScratch.length < need) {
-            _projPackScratch = new Float32Array(need);
-        }
-        const packed = _projPackScratch.subarray(0, need);
-        const vals = proj.vals;
-        for (let i = 0; i < mesh.vertexCount; i++) {
-            const v = vals[i];
-            if (Number.isFinite(v)) { packed[i * 2] = v; packed[i * 2 + 1] = 1.0; }
-            else { packed[i * 2] = 0.0; packed[i * 2 + 1] = 0.0; }
-        }
-        if (!rec.vboProj) rec.vboProj = gl.createBuffer();
-        gl.bindVertexArray(rec.vao);
-        gl.bindBuffer(gl.ARRAY_BUFFER, rec.vboProj);
-        if (rec.projBufVerts === mesh.vertexCount) {
-            gl.bufferSubData(gl.ARRAY_BUFFER, 0, packed);
+    if (wantProj) {
+        let pe = rec.projMap.get(proj.vals);
+        if (pe) {
+            rec.projMap.delete(proj.vals);
+            rec.projMap.set(proj.vals, pe);
         } else {
-            gl.bufferData(gl.ARRAY_BUFFER, packed, gl.DYNAMIC_DRAW);
-            rec.projBufVerts = mesh.vertexCount;
+            const need = mesh.vertexCount * 2;
+            if (!_projPackScratch || _projPackScratch.length < need) {
+                _projPackScratch = new Float32Array(need);
+            }
+            const packed = _projPackScratch.subarray(0, need);
+            const vals = proj.vals;
+            for (let i = 0; i < mesh.vertexCount; i++) {
+                const v = vals[i];
+                if (Number.isFinite(v)) { packed[i * 2] = v; packed[i * 2 + 1] = 1.0; }
+                else { packed[i * 2] = 0.0; packed[i * 2 + 1] = 0.0; }
+            }
+            const vaoP = gl.createVertexArray();
+            const vboP = gl.createBuffer();
+            gl.bindVertexArray(vaoP);
+            if (surfLocs.aPos >= 0) {
+                gl.bindBuffer(gl.ARRAY_BUFFER, rec.vboPos);
+                gl.enableVertexAttribArray(surfLocs.aPos);
+                gl.vertexAttribPointer(surfLocs.aPos, 3, gl.FLOAT, false, 0, 0);
+            }
+            if (surfLocs.aNormOct >= 0) {
+                gl.bindBuffer(gl.ARRAY_BUFFER, rec.vboNorm);
+                gl.enableVertexAttribArray(surfLocs.aNormOct);
+                gl.vertexAttribPointer(surfLocs.aNormOct, 2, gl.SHORT, false, 0, 0);
+            }
+            if (surfLocs.aEnc >= 0) {
+                gl.bindBuffer(gl.ARRAY_BUFFER, rec.vboEnc);
+                gl.enableVertexAttribArray(surfLocs.aEnc);
+                gl.vertexAttribPointer(surfLocs.aEnc, 4, gl.UNSIGNED_BYTE, true, 0, 0);
+            }
+            if (surfLocs.aResId >= 0) {
+                gl.bindBuffer(gl.ARRAY_BUFFER, rec.vboRes);
+                gl.enableVertexAttribArray(surfLocs.aResId);
+                gl.vertexAttribPointer(surfLocs.aResId, 1, gl.FLOAT, false, 0, 0);
+            }
+            gl.bindBuffer(gl.ARRAY_BUFFER, vboP);
+            gl.bufferData(gl.ARRAY_BUFFER, packed, gl.STATIC_DRAW);
+            if (surfLocs.aProj >= 0) {
+                gl.enableVertexAttribArray(surfLocs.aProj);
+                gl.vertexAttribPointer(surfLocs.aProj, 2, gl.FLOAT, false, 0, 0);
+            }
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rec.ibo);
+            gl.bindVertexArray(null);
+            const pBytes = packed.byteLength;
+            pe = { vao: vaoP, vbo: vboP, bytes: pBytes };
+            rec.projMap.set(proj.vals, pe);
+            rec.projBytes += pBytes;
+            rec.gpuBytes += pBytes;
+            meshGlTotalBytes += pBytes;
+            while (rec.projMap.size > MAX_PROJ_ENTRIES_PER_MESH) {
+                const oldKey = rec.projMap.keys().next().value;
+                if (oldKey === proj.vals) break;
+                const oldPe = rec.projMap.get(oldKey);
+                rec.projMap.delete(oldKey);
+                if (oldPe) {
+                    try {
+                        if (oldPe.vao) gl.deleteVertexArray(oldPe.vao);
+                        if (oldPe.vbo) gl.deleteBuffer(oldPe.vbo);
+                    } catch (_) {}
+                    rec.projBytes = Math.max(0, rec.projBytes - oldPe.bytes);
+                    rec.gpuBytes = Math.max(0, rec.gpuBytes - oldPe.bytes);
+                    meshGlTotalBytes = Math.max(0, meshGlTotalBytes - oldPe.bytes);
+                }
+            }
+            _evictMeshLru(gl, true, rec);
         }
-        if (surfLocs.aProj >= 0) {
-            gl.enableVertexAttribArray(surfLocs.aProj);
-            gl.vertexAttribPointer(surfLocs.aProj, 2, gl.FLOAT, false, 0, 0);
-        }
-        gl.bindVertexArray(null);
-        rec.projValsRef = proj.vals;
-        rec.hasProj = true;
-    } else if (!wantProj && rec.hasProj) {
-        gl.bindVertexArray(rec.vao);
-        if (surfLocs.aProj >= 0) {
-            gl.disableVertexAttribArray(surfLocs.aProj);
-            gl.vertexAttrib2f(surfLocs.aProj, 0.0, 0.0);
-        }
-        gl.bindVertexArray(null);
-        rec.projValsRef = null;
-        rec.hasProj = false;
+        rec.activeVao = pe.vao;
+    } else {
+        rec.activeVao = rec.vao;
     }
     if ((surfState.style === 'wireframe' || surfState.style === 'mesh') && !rec.wireIbo && mesh.indices) {
         const wIdx = aux.buildQuadWireframeIndices(mesh.indices, mesh.vertexCount);
@@ -260,6 +395,9 @@ function _ensureMeshBuffers(gl, mesh, surfState, renderer, aux) {
         rec.wireIdxType = (wIdx instanceof Uint32Array) ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
         rec.wireIbo = aux.makeStaticVbo(gl, gl.ELEMENT_ARRAY_BUFFER, wIdx);
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
+        rec.wireBytes = wIdx.byteLength;
+        rec.gpuBytes += rec.wireBytes;
+        meshGlTotalBytes += rec.wireBytes;
     }
     return rec;
 }
@@ -364,7 +502,7 @@ function _bindDepthProgFrameUniforms(gl, locs, mesh, params, aux, shared) {
 
 function _drawSurfaceWire(gl, rec, st, palTex, cm, shared) {
     if (!rec.wireIbo || !rec.wireCount) return;
-    gl.bindVertexArray(rec.vao);
+    gl.bindVertexArray(rec.activeVao || rec.vao);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rec.wireIbo);
     try {
         gl.uniform1i(surfLocs.uWireOnly, 1);
@@ -415,8 +553,13 @@ function drawSurface(gl, renderer, params, bucket, st, forceWireOnly, preCls, au
     const needCap = !isWireOnly && !translucent && !!bucket && nCpHint > 0 && st.clipCap === 'planar';
     const needZ = !isWireOnly && translucent && !!bucket && !hasAlphaDiscard && !hasAnyClip;
     const needPeel = !isWireOnly && translucent && !!bucket && (styleIdx === 2) && !hasAlphaDiscard;
-    if (!ensurePrograms(shared.bridge, gl, aux, { main: true, z: needZ, peel: needPeel, cap: needCap })) return;
+    _surfNeedScratch.main = true;
+    _surfNeedScratch.z = needZ;
+    _surfNeedScratch.peel = needPeel;
+    _surfNeedScratch.cap = needCap;
+    if (!ensurePrograms(shared.bridge, gl, aux, _surfNeedScratch)) return;
     const rec = _ensureMeshBuffers(gl, mesh, st, renderer, aux);
+    const drawVao = rec.activeVao || rec.vao;
 
     gl.useProgram(progSurf);
     const nCp = aux.bindCommonFrameUniforms(gl, surfLocs, params, shared.rotBuf, shared.clipBuf);
@@ -450,7 +593,7 @@ function drawSurface(gl, renderer, params, bucket, st, forceWireOnly, preCls, au
     const canCullBack = !!(mesh.closed && !hasAnyClip && !usePalAlpha && !hasScalarAlpha);
 
     if (!translucent || !bucket) {
-        gl.bindVertexArray(rec.vao);
+        gl.bindVertexArray(drawVao);
         shared.bindDummyDepthSamplers(gl, surfLocs);
         gl.uniform1i(surfLocs.uHasPeel, 0);
         gl.uniform1i(surfLocs.uWireOnly, 0);
@@ -479,6 +622,7 @@ function drawSurface(gl, renderer, params, bucket, st, forceWireOnly, preCls, au
                 params,
                 bucket,
                 rec,
+                vao: drawVao,
                 st,
                 palTex,
                 bindDummyDepthSamplers: (g, u) => shared.bindDummyDepthSamplers(g, u ? surfLocs : null),
@@ -523,7 +667,7 @@ function drawSurface(gl, renderer, params, bucket, st, forceWireOnly, preCls, au
         _bindDepthProgFrameUniforms(gl, surfZLocs, mesh, params, aux, shared);
         gl.drawElements(gl.TRIANGLES, rec.idxCount, rec.idxType, 0);
     } else {
-        gl.bindVertexArray(rec.vao);
+        gl.bindVertexArray(drawVao);
         shared.bindDummyDepthSamplers(gl, surfLocs);
         gl.uniform1i(surfLocs.uHasPeel, 1);
         gl.uniform1i(surfLocs.uWireOnly, 0);
@@ -556,7 +700,7 @@ function drawSurface(gl, renderer, params, bucket, st, forceWireOnly, preCls, au
             gl.drawElements(gl.TRIANGLES, rec.idxCount, rec.idxType, 0);
         } else {
             gl.useProgram(progSurf);
-            gl.bindVertexArray(rec.vao);
+            gl.bindVertexArray(drawVao);
             gl.activeTexture(gl.TEXTURE7);
             gl.bindTexture(gl.TEXTURE_2D, bucket.frontDepthTex);
             gl.activeTexture(gl.TEXTURE8);
@@ -571,7 +715,7 @@ function drawSurface(gl, renderer, params, bucket, st, forceWireOnly, preCls, au
 
     // Pass 3: shade front shell with Beer-Lambert thickness + Fresnel + enclosure AO
     gl.useProgram(progSurf);
-    gl.bindVertexArray(rec.vao);
+    gl.bindVertexArray(drawVao);
     gl.bindFramebuffer(gl.FRAMEBUFFER, bucket.fbo);
     gl.viewport(0, 0, params.w, params.h);
     gl.colorMask(true, true, true, true);
@@ -655,6 +799,11 @@ function releaseSurface(gl, canDel, renderer, id, aux) {
             if (rec.owners.size === 0) {
                 meshGlMap.delete(rec.mesh);
                 if (canDel) _deleteMeshRec(gl, rec);
+                else {
+                    meshGlTotalBytes = Math.max(0, meshGlTotalBytes - (rec.gpuBytes | 0));
+                    rec.gpuBytes = 0;
+                    if (rec.projMap) rec.projMap.clear();
+                }
                 meshGlLru.splice(i, 1);
             }
         }
@@ -680,10 +829,35 @@ function releaseOwner(gl, canDel, renderer) {
             if (rec.owners.size === 0) {
                 meshGlMap.delete(rec.mesh);
                 if (canDel) _deleteMeshRec(gl, rec);
+                else {
+                    meshGlTotalBytes = Math.max(0, meshGlTotalBytes - (rec.gpuBytes | 0));
+                    rec.gpuBytes = 0;
+                    if (rec.projMap) rec.projMap.clear();
+                }
                 meshGlLru.splice(i, 1);
             }
         }
     }
+}
+
+function releaseUnusedMeshes(gl, canDel, renderer) {
+    if (!renderer) return;
+    const keepMeshes = new Set();
+    if (renderer._surfaceLayers) {
+        for (const st of renderer._surfaceLayers.values()) {
+            if (st && st.mesh) keepMeshes.add(st.mesh);
+        }
+    }
+    if (renderer._surfaceLayer && renderer._surfaceLayer.mesh) {
+        keepMeshes.add(renderer._surfaceLayer.mesh);
+    }
+    for (let i = meshGlLru.length - 1; i >= 0; i--) {
+        const rec = meshGlLru[i];
+        if (rec && rec.owners && rec.owners.has(renderer) && !keepMeshes.has(rec.mesh)) {
+            rec.owners.delete(renderer);
+        }
+    }
+    _evictMeshLru(gl, canDel, null);
 }
 
 function resetGL(gl, canDel) {
@@ -701,6 +875,9 @@ function resetGL(gl, canDel) {
     _projPackScratch = null;
     meshGlMap = new WeakMap();
     meshGlLru.length = 0;
+    meshGlTotalBytes = 0;
+    surfCycleId = 1;
+    surfCycleRenderers.clear();
     resPalMap.clear();
     surfPalMap.clear();
 }
@@ -713,6 +890,7 @@ function stats() {
     return {
         surfacePalCount: surfPalMap.size,
         meshLruCount: meshGlLru.length,
+        meshGlBytes: meshGlTotalBytes,
     };
 }
 
@@ -725,6 +903,7 @@ window.py2dmolLayerSurface = {
     drawSurface,
     extentForSurfaces,
     releaseSurface,
+    releaseUnusedMeshes,
     releaseOwner,
     resetGL,
     isEmpty,

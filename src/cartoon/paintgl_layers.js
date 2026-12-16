@@ -49,11 +49,31 @@ const _layerPassScratch = {
 };
 
 const MAX_FBO_BUCKETS = 8;
+const HARD_MAX_FBO_BUCKETS = 16;
 const MAX_FBO_POOL_BYTES = 256 * 1024 * 1024;
 const fboPool = new Map();
 const fboByHandle = new WeakMap();
+const fboCycleRenderers = new Set();
+let fboCycleId = 1;
 let lastBucketKey = null;
 let peakFboBytes = 0;
+
+function _fboBucketDim(n, B) {
+    const req = Math.max(1, Math.round(n));
+    const maxDim = (B && typeof B.maxBackingDim === 'function') ? B.maxBackingDim() : 4096;
+    if (req >= maxDim) return maxDim;
+    const step = req > 2048 ? 256 : (req > 512 ? 128 : 64);
+    return Math.min(maxDim, Math.ceil(req / step) * step);
+}
+
+function _touchFboCycle(renderer) {
+    if (!renderer) return;
+    if (fboCycleRenderers.has(renderer)) {
+        fboCycleId++;
+        fboCycleRenderers.clear();
+    }
+    fboCycleRenderers.add(renderer);
+}
 
 function _bucketBytes(b) {
     if (!b) return 0;
@@ -74,7 +94,24 @@ function _currentFboBytes() {
 }
 
 function _evictBucketsExcept(gl, keepKey) {
+    // Pass 1: evict only LRU buckets inactive for at least one full cycle
     while ((fboPool.size > MAX_FBO_BUCKETS || _currentFboBytes() > MAX_FBO_POOL_BYTES) && fboPool.size > 1) {
+        let victimKey = null;
+        let victimB = null;
+        for (const [k, oldB] of fboPool.entries()) {
+            if (k === keepKey) continue;
+            if ((oldB.lastCycle | 0) < fboCycleId - 1) {
+                victimKey = k;
+                victimB = oldB;
+                break;
+            }
+        }
+        if (!victimKey) break;
+        fboPool.delete(victimKey);
+        _deleteFboBucket(gl, victimB);
+    }
+    // Pass 2: hard upper bound across extreme distinct bucket counts
+    while (fboPool.size > HARD_MAX_FBO_BUCKETS && fboPool.size > 1) {
         let evicted = false;
         for (const [k, oldB] of fboPool.entries()) {
             if (k === keepKey) continue;
@@ -148,6 +185,8 @@ function _deleteAllResources(glNow) {
     unitDummyCatTex = null;
     unitDummyDepthTex = null;
     fboPool.clear();
+    fboCycleRenderers.clear();
+    fboCycleId = 1;
     lastBucketKey = null;
     peakFboBytes = 0;
     cmapTexMap.clear();
@@ -209,17 +248,20 @@ function _ensureDepthFbo(gl, fbo, depthTex, dummyCol, w, h) {
     return { f, dt, colRb };
 }
 
-function _ensureSceneFbo(gl, w, h, wantMsaa) {
-    const key = `${w}x${h}:${wantMsaa ? 1 : 0}`;
+function _ensureSceneFbo(gl, w, h, wantMsaa, B) {
+    const bw = _fboBucketDim(w, B);
+    const bh = _fboBucketDim(h, B);
+    const key = `${bw}x${bh}:${wantMsaa ? 1 : 0}`;
     let b = fboPool.get(key);
     if (b) {
+        b.lastCycle = fboCycleId;
         fboPool.delete(key);
         fboPool.set(key, b);
     } else {
         const aux = _aux();
         const fbo = gl.createFramebuffer();
-        const colorTex = aux.makeNearestTex(gl, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, w, h);
-        const depthTex = aux.makeNearestTex(gl, gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, w, h);
+        const colorTex = aux.makeNearestTex(gl, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bw, bh);
+        const depthTex = aux.makeNearestTex(gl, gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, bw, bh);
         gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, colorTex, 0);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depthTex, 0);
@@ -230,7 +272,6 @@ function _ensureSceneFbo(gl, w, h, wantMsaa) {
             return null;
         }
         let msaaFbo = null, msaaColRb = null, msaaDepthRb = null, samples = 0;
-        const B = _bridge();
         const isSw = !!(B && B.isSoftwareGL && B.isSoftwareGL());
         const ctxAttrs = (!isSw && typeof gl.getContextAttributes === 'function') ? gl.getContextAttributes() : null;
         const allowMsaa = wantMsaa && !isSw && (!ctxAttrs || ctxAttrs.antialias !== false);
@@ -242,9 +283,9 @@ function _ensureSceneFbo(gl, w, h, wantMsaa) {
             msaaColRb = gl.createRenderbuffer();
             msaaDepthRb = gl.createRenderbuffer();
             gl.bindRenderbuffer(gl.RENDERBUFFER, msaaColRb);
-            gl.renderbufferStorageMultisample(gl.RENDERBUFFER, targetSamples, gl.RGBA8, w, h);
+            gl.renderbufferStorageMultisample(gl.RENDERBUFFER, targetSamples, gl.RGBA8, bw, bh);
             gl.bindRenderbuffer(gl.RENDERBUFFER, msaaDepthRb);
-            gl.renderbufferStorageMultisample(gl.RENDERBUFFER, targetSamples, gl.DEPTH_COMPONENT24, w, h);
+            gl.renderbufferStorageMultisample(gl.RENDERBUFFER, targetSamples, gl.DEPTH_COMPONENT24, bw, bh);
             gl.bindFramebuffer(gl.FRAMEBUFFER, msaaFbo);
             gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, msaaColRb);
             gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, msaaDepthRb);
@@ -258,7 +299,7 @@ function _ensureSceneFbo(gl, w, h, wantMsaa) {
         }
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         b = {
-            key, w, h, fbo, colorTex, depthTex,
+            key, w: bw, h: bh, lastCycle: fboCycleId, fbo, colorTex, depthTex,
             msaaFbo, msaaColRb, msaaDepthRb, samples,
             frontFbo: null, frontDepthTex: null, frontDummyCol: null,
             peelFbo: null, peelDepthTex: null, peelDummyCol: null,
@@ -392,6 +433,8 @@ function _cleanupEmptyFboPool(gl, canDel) {
             for (const b of fboPool.values()) _deleteFboBucket(gl, b);
         }
         fboPool.clear();
+        fboCycleRenderers.clear();
+        fboCycleId = 1;
         lastBucketKey = null;
     }
 }
@@ -442,7 +485,8 @@ window.py2dmolLayers = {
             lastBeginUsedFbo = false;
             return null;
         }
-        const b = _ensureSceneFbo(gl, w, h, true);
+        _touchFboCycle(renderer);
+        const b = _ensureSceneFbo(gl, w, h, true, B);
         lastBeginUsedFbo = !!b;
         return b ? (b.msaaFbo || b.fbo) : null;
     },
@@ -456,7 +500,7 @@ window.py2dmolLayers = {
         if (renderer) activeOwners.add(renderer);
         let bucket = null;
         if (params.fbo) {
-            bucket = fboByHandle.get(params.fbo) || _ensureSceneFbo(gl, params.w, params.h, false);
+            bucket = fboByHandle.get(params.fbo) || _ensureSceneFbo(gl, params.w, params.h, false, B);
             if (!bucket) return false;
         }
         const pts = _pts();
@@ -465,7 +509,7 @@ window.py2dmolLayers = {
                 if (bucket.msaaFbo && params.fbo === bucket.msaaFbo) {
                     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, bucket.msaaFbo);
                     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, bucket.fbo);
-                    gl.blitFramebuffer(0, 0, bucket.w, bucket.h, 0, 0, bucket.w, bucket.h, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+                    gl.blitFramebuffer(0, 0, params.w, params.h, 0, 0, params.w, params.h, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
                     _invalidateFbo(gl, gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
                 }
                 gl.bindFramebuffer(gl.FRAMEBUFFER, bucket.fbo);
@@ -665,7 +709,8 @@ window.py2dmolLayers = {
         if (!gl || !_ensurePrograms(B, gl)) return false;
         const clipPlanesNow = B.getClipPlanes ? B.getClipPlanes() : [];
         const needFbo = _surf().needsOffscreenTarget(gl, renderer, clipPlanesNow, _aux(), _sharedCtx());
-        const bucket = needFbo ? _ensureSceneFbo(gl, vp.w, vp.h, false) : null;
+        if (needFbo) _touchFboCycle(renderer);
+        const bucket = needFbo ? _ensureSceneFbo(gl, vp.w, vp.h, false, B) : null;
         if (needFbo && !bucket) return false;
         const fbo = bucket ? bucket.fbo : null;
         const extR = _layerExtentAt(renderer, fr.centre);
@@ -724,6 +769,15 @@ window.py2dmolLayers = {
         if (surf) surf.releaseSurface(gl, _canDeleteGL(gl), renderer, id, _aux());
     },
 
+    releaseUnusedSurfaceMeshes(renderer) {
+        const B = _bridge();
+        const gl = B ? B.getGL() : null;
+        const surf = _surf();
+        if (surf && typeof surf.releaseUnusedMeshes === 'function') {
+            surf.releaseUnusedMeshes(gl, _canDeleteGL(gl), renderer);
+        }
+    },
+
     releaseShape(renderer, id) {
         const B = _bridge();
         const gl = B ? B.getGL() : null;
@@ -772,7 +826,7 @@ window.py2dmolLayers = {
         else if (fboPool.size > 0) {
             for (const b of fboPool.values()) lastB = b;
         }
-        const surfStats = _surf() ? _surf().stats() : { surfacePalCount: 0, meshLruCount: 0 };
+        const surfStats = _surf() ? _surf().stats() : { surfacePalCount: 0, meshLruCount: 0, meshGlBytes: 0 };
         const pts = _pts();
         const shapes = _shapes();
         return {
@@ -789,6 +843,7 @@ window.py2dmolLayers = {
             shapeCount: shapes && typeof shapes.count === 'function' ? shapes.count() : 0,
             cmapCount: cmapTexMap.size,
             meshLruCount: surfStats.meshLruCount,
+            meshGlBytes: surfStats.meshGlBytes || 0,
             ownerCount: activeOwners.size,
             epoch: stLastEpoch,
         };

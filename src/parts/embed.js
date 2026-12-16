@@ -265,8 +265,8 @@ async function mountGridAsync(items, options) {
         throw _abortedError('py2Dmol.mountGridAsync', globalSignal);
     }
     const sliceBudgetMs = Math.max(2, globalOpts.sliceBudgetMs || 8);
-    if (typeof window !== 'undefined' && window.py2dmolWorkers && globalOpts.prewarm !== false) {
-        window.py2dmolWorkers.prewarm(Math.min(list.length || 4, 8));
+    if (list.length > 0 && typeof window !== 'undefined' && window.py2dmolWorkers && globalOpts.prewarm !== false) {
+        window.py2dmolWorkers.prewarm(Math.min(list.length, 8));
     }
 
     const cleanups = [];

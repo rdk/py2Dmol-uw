@@ -33,6 +33,7 @@ const MAX_EXACT_GAUSSIAN_SNAPSHOT_BYTES = 8 * 1024 * 1024;
 const MAX_EXACT_ISO_SNAPSHOT_BYTES = 1 * 1024 * 1024;
 
 let _nextMeshId = 1;
+let _nextBuildKeyId = 1;
 
 function _mesher() {
     return (typeof window !== 'undefined') ? window.py2dmolSurfaceMesher : null;
@@ -89,6 +90,7 @@ function _ensureSurfaceSlots(renderer) {
     if (!renderer._surfaceLayers) renderer._surfaceLayers = new Map();
     if (!renderer._surfaceBuildGens) renderer._surfaceBuildGens = new Map();
     if (!renderer._surfaceInFlightGens) renderer._surfaceInFlightGens = new Map();
+    if (!renderer._surfaceInFlightPromises) renderer._surfaceInFlightPromises = new Map();
     return renderer._surfaceLayers;
 }
 
@@ -125,6 +127,7 @@ function _cloneTransformSpec(raw) {
 }
 
 function _normIsoSpec(o, prevSpec) {
+    if (prevSpec && !_rawOptsTouchesIsoGeom(o)) return prevSpec;
     const src = o.field || o.grid || o;
     const base = prevSpec ? Object.assign({}, prevSpec) : {
         cloudId: null,
@@ -277,6 +280,9 @@ function _normSurfaceStyle(raw, prev, slotId) {
         out.style = o.style === 'glass' ? 'fresnel' : o.style;
     }
     if (typeof o.colorMode === 'string') out.colorMode = o.colorMode;
+    if (o.projection === null || (typeof o.colorMode === 'string' && o.colorMode !== 'scalar')) {
+        out.projection = null;
+    }
     if (o.solidColor !== undefined) out.solidColor = _parseColor3(o.solidColor, out.solidColor);
     if (o.palette !== undefined) {
         out.palette = o.palette == null
@@ -531,6 +537,51 @@ function _cloneIsolatedTyped(arr) {
     return arr.slice();
 }
 
+const SAMPLE_FP_COUNT = 32;
+function _sampleFingerprint(arr) {
+    if (!arr || !arr.length) return null;
+    const n = arr.length;
+    const count = Math.min(n, SAMPLE_FP_COUNT);
+    const out = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+        const idx = count === n ? i : Math.floor((i * (n - 1)) / Math.max(1, count - 1));
+        out[i] = Number(arr[idx]);
+    }
+    return out;
+}
+
+function _sampleFpEqual(a, b) {
+    if (a === b) return true;
+    if (!a || !b) return !a && !b;
+    return _typedFloatEqual(a, b);
+}
+
+function _measureCacheInputBytes(input) {
+    if (!input || typeof input !== 'object') return 0;
+    if (input.kind === 'gaussian') {
+        const ad = input.atomData;
+        if (!ad) return 0;
+        return (ad.coords ? ad.coords.byteLength : 0)
+            + (ad.owners ? ad.owners.byteLength : 0)
+            + (ad.chains ? ad.chains.byteLength : 0);
+    }
+    if (input.kind === 'isosurface') {
+        return (input.values ? input.values.byteLength : 0)
+            + (input.points ? input.points.byteLength : 0);
+    }
+    return 0;
+}
+
+function _stripInputTypedArrays(input) {
+    if (!input || typeof input !== 'object') return input;
+    if (input.kind === 'gaussian') {
+        if (!input.atomData) return input;
+        return Object.assign({}, input, { atomData: null });
+    }
+    if (!input.values && !input.points) return input;
+    return Object.assign({}, input, { values: null, points: null });
+}
+
 function _typedFloatEqual(a, b) {
     if (a === b) return true;
     if (!a || !b || a.length !== b.length) return false;
@@ -588,8 +639,12 @@ function _gaussianCacheInputsEqual(a, b) {
         return false;
     }
     if (a.atomCount !== b.atomCount || a.nResidues !== b.nResidues || a.caOnly !== b.caOnly) return false;
+    // Above MAX_EXACT_GAUSSIAN_SNAPSHOT_BYTES (8 MiB) or when inputs were stripped to fit maxBytes,
+    // full typed arrays are omitted and identity checks rely on the 128-bit digest + optional sampleFp.
     if (!a.atomData || !b.atomData) {
-        return !a.atomData && !b.atomData && a.digest === b.digest;
+        if (a.digest !== b.digest) return false;
+        if (a.sampleFp && b.sampleFp && !_sampleFpEqual(a.sampleFp, b.sampleFp)) return false;
+        return true;
     }
     return _strArrEqual(a.atomData.chainNames, b.atomData.chainNames)
         && _typedFloatEqual(a.atomData.coords, b.atomData.coords)
@@ -615,8 +670,12 @@ function _isoCacheInputsEqual(a, b) {
         return false;
     }
     if (!_transformEqual(a.transform, b.transform)) return false;
+    // Above MAX_EXACT_ISO_SNAPSHOT_BYTES (1 MiB) or when inputs were stripped to fit maxBytes,
+    // fall back to the 128-bit digest + optional sampleFp.
     if (!a.values || !b.values) {
-        return !a.values && !b.values && a.digest === b.digest;
+        if (a.digest !== b.digest) return false;
+        if (a.sampleFp && b.sampleFp && !_sampleFpEqual(a.sampleFp, b.sampleFp)) return false;
+        return true;
     }
     if (!_typedFloatEqual(a.values, b.values)) return false;
     if (a.points || b.points) {
@@ -658,9 +717,14 @@ function _computeGaussianIdentity(extracted) {
     const key = `g|${optSig}|${atomCount}:${ad.nResidues}:${ad.caOnly ? 1 : 0}:${(ad.chainNames || []).length}|${digest}`;
     const totalBytes = ad.coords.byteLength + ad.owners.byteLength + ad.chains.byteLength;
     const keepExact = totalBytes <= MAX_EXACT_GAUSSIAN_SNAPSHOT_BYTES;
+    const sampleFp = keepExact ? null : _sampleFingerprint(ad.coords);
     return {
         key,
         digest,
+        atomCount,
+        nResidues: ad.nResidues | 0,
+        caOnly: !!ad.caOnly,
+        sampleFp,
         cacheInput: {
             kind: 'gaussian',
             digest,
@@ -668,6 +732,7 @@ function _computeGaussianIdentity(extracted) {
             atomCount,
             nResidues: ad.nResidues | 0,
             caOnly: !!ad.caOnly,
+            sampleFp,
             atomData: keepExact ? {
                 coords: _cloneIsolatedTyped(ad.coords),
                 owners: _cloneIsolatedTyped(ad.owners),
@@ -727,6 +792,7 @@ function _computeIsosurfaceIdentity(extracted) {
     const key = `iso|${extracted.mode}|${extracted.iso}|${extracted.sign || ''}|${extracted.smoothPasses}|${extracted.posOwner}|${extracted.negOwner}|${extracted.maxPoints}|${valuesLen}:${pointsLen}|${digest}`;
     const totalBytes = (extracted.values ? extracted.values.byteLength : 0) + (extracted.points ? extracted.points.byteLength : 0);
     const keepExact = totalBytes <= MAX_EXACT_ISO_SNAPSHOT_BYTES;
+    const sampleFp = keepExact ? null : _sampleFingerprint(extracted.values);
     return {
         key,
         digest,
@@ -747,6 +813,7 @@ function _computeIsosurfaceIdentity(extracted) {
             maxPoints: extracted.maxPoints,
             valuesLen,
             pointsLen,
+            sampleFp,
             values: keepExact ? _cloneIsolatedTyped(extracted.values) : null,
             points: (keepExact && extracted.points) ? _cloneIsolatedTyped(extracted.points) : null,
         },
@@ -823,16 +890,21 @@ class SurfaceMeshCache {
             if (rec.leases && rec.leases.size === 0 && !rec.settled) {
                 rec.cancelled = true;
                 this._removePendingRecord(rec.key, rec);
+                const workers = (typeof window !== 'undefined') ? window.py2dmolWorkers : null;
+                if (rec.buildCancelKey && workers && typeof workers.cancelByKey === 'function') {
+                    workers.cancelByKey(rec.buildCancelKey);
+                }
             }
         }
     }
 
-    releaseLease(viewer, slotId) {
+    releaseLease(viewer, slotId, expectedLease) {
         if (!viewer) return false;
         const m = this._viewerLeases.get(viewer);
         if (!m) return false;
         const lease = m.get(slotId);
         if (!lease) return false;
+        if (expectedLease !== undefined && lease !== expectedLease) return false;
         m.delete(slotId);
         this._clearLeaseFromRecord(lease);
         return true;
@@ -963,12 +1035,32 @@ class SurfaceMeshCache {
         }
     }
 
+    hasEntry(entry) {
+        return !!(entry && this._lruOrder.has(entry));
+    }
+
+    hasKeyOrPending(key) {
+        return !!(key && (this._finished.has(key) || this._pending.has(key)));
+    }
+
     _storeFinished(key, input, mesh) {
         if (!key || !mesh) return null;
-        const bytes = _measureMeshTypedBytes(mesh);
-        const existing = this._findFinished(key, input);
+        const meshBytes = _measureMeshTypedBytes(mesh);
+        const inputBytes = _measureCacheInputBytes(input);
+        if (this._maxBytes <= 0 || this._maxEntries <= 0 || meshBytes > this._maxBytes) {
+            this._evict(null);
+            return null;
+        }
+        let storedInput = input;
+        let bytes = meshBytes + inputBytes;
+        if (bytes > this._maxBytes) {
+            storedInput = _stripInputTypedArrays(input);
+            bytes = meshBytes;
+        }
+        const existing = this._findFinished(key, storedInput);
         if (existing) {
             existing.mesh = mesh;
+            existing.input = storedInput;
             this._retainedBytes += bytes - existing.bytes;
             existing.bytes = bytes;
             this._lruOrder.delete(existing);
@@ -976,11 +1068,7 @@ class SurfaceMeshCache {
             this._evict(existing);
             return this._lruOrder.has(existing) ? existing : null;
         }
-        if (this._maxBytes <= 0 || this._maxEntries <= 0 || bytes > this._maxBytes) {
-            this._evict(null);
-            return null;
-        }
-        const entry = { key, input, mesh, bytes, leases: new Set() };
+        const entry = { key, input: storedInput, mesh, bytes, leases: new Set() };
         let list = this._finished.get(key);
         if (!list) {
             list = [];
@@ -993,35 +1081,40 @@ class SurfaceMeshCache {
         return this._lruOrder.has(entry) ? entry : null;
     }
 
-    acquire({ key, input, viewer, slotId, gen, noWorker, buildFn }) {
+    acquire({ key, input, viewer, slotId, gen, noWorker, buildFn, onStored }) {
         const hit = this._findFinished(key, input);
         if (hit) {
             this._hits++;
             this._lruOrder.delete(hit);
             this._lruOrder.add(hit);
-            this._attachLease('finished', hit, viewer, slotId, gen);
-            return { hit: true, sharedPending: false, mesh: hit.mesh, promise: null };
+            const lease = this._attachLease('finished', hit, viewer, slotId, gen);
+            if (typeof onStored === 'function') onStored(hit);
+            return { hit: true, sharedPending: false, mesh: hit.mesh, promise: null, lease };
         }
 
         if (!noWorker) {
             const pendingHit = this._findPending(key, input);
             if (pendingHit) {
                 this._hits++;
-                this._attachLease('pending', pendingHit, viewer, slotId, gen);
-                return { hit: false, sharedPending: true, mesh: null, promise: pendingHit.promise };
+                const lease = this._attachLease('pending', pendingHit, viewer, slotId, gen);
+                if (typeof onStored === 'function') pendingHit.onStoredList.push(onStored);
+                return { hit: false, sharedPending: true, mesh: null, promise: pendingHit.promise, lease };
             }
         }
 
         this._misses++;
+        const buildCancelKey = 'surfBuild:' + (_nextBuildKeyId++);
         const rec = {
             key,
             input,
+            buildCancelKey,
             leases: new Set(),
+            onStoredList: typeof onStored === 'function' ? [onStored] : [],
             promise: null,
             cancelled: false,
             settled: false,
         };
-        this._attachLease('pending', rec, viewer, slotId, gen);
+        const initLease = this._attachLease('pending', rec, viewer, slotId, gen);
         // Publish pending record BEFORE invoking worker or synchronous fallback
         this._addPendingRecord(key, rec);
 
@@ -1035,14 +1128,17 @@ class SurfaceMeshCache {
             settlePending();
             const liveWaiters = [];
             for (const lease of rec.leases) {
+                const vm = this._viewerLeases.get(lease.viewer);
+                const stillCurrent = !!(vm && vm.get(lease.slotId) === lease);
                 this._detachViewerLeaseIfSame(lease);
-                if (!rec.cancelled && _isLeaseLive(lease)) {
+                if (!rec.cancelled && stillCurrent && _isLeaseLive(lease)) {
                     liveWaiters.push(lease);
                 }
             }
             rec.leases.clear();
             if (built) {
                 if (!built._id) built._id = _nextMeshId++;
+                if (!Object.isFrozen(built)) Object.freeze(built);
                 if (!rec.cancelled && liveWaiters.length > 0) {
                     const entry = this._storeFinished(key, input, built);
                     if (entry) {
@@ -1050,30 +1146,35 @@ class SurfaceMeshCache {
                             const lw = liveWaiters[i];
                             this._attachLease('finished', entry, lw.viewer, lw.slotId, lw.gen);
                         }
+                        for (let i = 0; i < rec.onStoredList.length; i++) {
+                            try { rec.onStoredList[i](entry); } catch (_) {}
+                        }
                     }
                 }
             }
+            rec.onStoredList.length = 0;
             return built;
         };
 
         let rawOut;
         try {
-            rawOut = buildFn();
+            rawOut = buildFn(buildCancelKey);
         } catch (syncErr) {
             settlePending();
             for (const lease of rec.leases) this._detachViewerLeaseIfSame(lease);
             rec.leases.clear();
+            rec.onStoredList.length = 0;
             const rej = Promise.reject(syncErr);
             rej.catch(() => {});
             rec.promise = rej;
-            return { hit: false, sharedPending: false, mesh: null, promise: rej };
+            return { hit: false, sharedPending: false, mesh: null, promise: rej, lease: initLease };
         }
 
         if (!rawOut || typeof rawOut.then !== 'function') {
             const built = finalizeBuilt(rawOut || null);
             const resP = Promise.resolve(built);
             rec.promise = resP;
-            return { hit: false, sharedPending: false, mesh: built, promise: resP, synchronous: true };
+            return { hit: false, sharedPending: false, mesh: built, promise: resP, synchronous: true, lease: initLease };
         }
 
         const wrapped = rawOut.then(
@@ -1082,13 +1183,14 @@ class SurfaceMeshCache {
                 settlePending();
                 for (const lease of rec.leases) this._detachViewerLeaseIfSame(lease);
                 rec.leases.clear();
+                rec.onStoredList.length = 0;
                 throw err;
             }
         );
         // Guard against unhandled rejection if all waiters dispose mid-build
         wrapped.catch(() => {});
         rec.promise = wrapped;
-        return { hit: false, sharedPending: false, mesh: null, promise: wrapped };
+        return { hit: false, sharedPending: false, mesh: null, promise: wrapped, lease: initLease };
     }
 
     setConfig(opts) {
@@ -1243,10 +1345,12 @@ function _frameSnapshot(frame) {
         scOnBb: sc ? sc.onBackbone : null,
         scNames: sc ? sc.names : null,
         scCoef: sc ? sc.coef : null,
+        coordsVer: frame ? (frame._coordsVersion || 0) : 0,
     };
 }
 
 function _frameSnapshotMatches(snap, frame) {
+    if ((frame ? (frame._coordsVersion || 0) : 0) !== snap.coordsVer) return false;
     const c = frame ? frame.coords : null;
     const n = c ? c.length : 0;
     if (snap.coords !== c || snap.len !== n) return false;
@@ -1298,6 +1402,107 @@ function _xfMatches(snap, xf) {
         && snap[9] === u[6] && snap[10] === u[7] && snap[11] === u[8];
 }
 
+function _makeMemoEntryMeta(id) {
+    return {
+        key: id.key,
+        digest: id.digest,
+        options: id.options,
+        atomCount: id.atomCount,
+        nResidues: id.nResidues,
+        caOnly: id.caOnly,
+        sampleFp: id.sampleFp,
+        cacheEntryRef: null,
+    };
+}
+
+function _cloneCacheAtomData(ad) {
+    if (!ad) return null;
+    return {
+        coords: _cloneIsolatedTyped(ad.coords),
+        owners: _cloneIsolatedTyped(ad.owners),
+        chains: _cloneIsolatedTyped(ad.chains),
+        chainNames: (ad.chainNames || []).slice(),
+        caOnly: !!ad.caOnly,
+        nResidues: ad.nResidues | 0,
+    };
+}
+
+function _makeResolvedFromMemo(meta, reExtractFn) {
+    const cachedEntry = (meta.cacheEntryRef && typeof meta.cacheEntryRef.deref === 'function')
+        ? meta.cacheEntryRef.deref() : null;
+    const onStored = (entry) => {
+        meta.cacheEntryRef = (entry && typeof WeakRef === 'function') ? new WeakRef(entry) : null;
+    };
+    if (cachedEntry && SURFACE_MESH_CACHE.hasEntry(cachedEntry)) {
+        return {
+            _isResolvedSurfaceInput: true,
+            key: meta.key,
+            cacheInput: cachedEntry.input,
+            options: meta.options,
+            onStored,
+            getAtomData: () => (cachedEntry.input && cachedEntry.input.atomData) || reExtractFn(),
+        };
+    }
+    let extAtomData = null;
+    let cacheInput;
+    if (SURFACE_MESH_CACHE.hasKeyOrPending(meta.key)) {
+        extAtomData = reExtractFn();
+        cacheInput = {
+            kind: 'gaussian',
+            digest: meta.digest,
+            options: meta.options,
+            atomCount: meta.atomCount,
+            nResidues: meta.nResidues,
+            caOnly: meta.caOnly,
+            sampleFp: meta.sampleFp,
+            atomData: extAtomData ? _cloneCacheAtomData(extAtomData) : null,
+        };
+    } else {
+        cacheInput = {
+            kind: 'gaussian',
+            digest: meta.digest,
+            options: meta.options,
+            atomCount: meta.atomCount,
+            nResidues: meta.nResidues,
+            caOnly: meta.caOnly,
+            sampleFp: meta.sampleFp,
+            atomData: null,
+        };
+    }
+    return {
+        _isResolvedSurfaceInput: true,
+        key: meta.key,
+        cacheInput,
+        options: meta.options,
+        onStored,
+        getAtomData: () => {
+            const d = extAtomData || reExtractFn();
+            extAtomData = null;
+            return d;
+        },
+        releaseTransient: () => { extAtomData = null; },
+    };
+}
+
+function _makeResolvedFromId(meta, id) {
+    let pendingAtomData = id.atomData;
+    return {
+        _isResolvedSurfaceInput: true,
+        key: id.key,
+        cacheInput: id.cacheInput,
+        options: id.options,
+        onStored: (entry) => {
+            meta.cacheEntryRef = (entry && typeof WeakRef === 'function') ? new WeakRef(entry) : null;
+        },
+        getAtomData: () => {
+            const d = pendingAtomData;
+            pendingAtomData = null;
+            return d || null;
+        },
+        releaseTransient: () => { pendingAtomData = null; },
+    };
+}
+
 function _extractAndDigestGaussian(frame, st) {
     const m = _mesher();
     if (!m || typeof m.extractGaussianInput !== 'function') return null;
@@ -1314,37 +1519,25 @@ function _resolveGaussianFromFrame(frame, st) {
         for (let i = 0; i < list.length; i++) {
             const e = list[i];
             if (e.optTag === optTag && _frameSnapshotMatches(e.snap, frame)) {
-                return {
-                    _isResolvedSurfaceInput: true,
-                    key: e.id.key,
-                    cacheInput: e.id.cacheInput,
-                    options: e.id.options,
-                    getAtomData: () => {
-                        if (e.id.cacheInput && e.id.cacheInput.atomData) return e.id.cacheInput.atomData;
-                        const ex = _mesher().extractGaussianInput(frame, st);
-                        return ex ? ex.atomData : null;
-                    },
-                };
+                return _makeResolvedFromMemo(e.meta, () => {
+                    const ex = _mesher().extractGaussianInput(frame, st);
+                    return ex ? ex.atomData : null;
+                });
             }
         }
     }
     const id = _extractAndDigestGaussian(frame, st);
     if (!id) return null;
     const snap = _frameSnapshot(frame);
-    const rec = { optTag, snap, id };
+    const meta = _makeMemoEntryMeta(id);
+    const rec = { optTag, snap, meta };
     if (list) {
         if (list.length >= 16) list.shift();
         list.push(rec);
     } else {
         FRAME_INPUT_MEMO.set(frame.coords, [rec]);
     }
-    return {
-        _isResolvedSurfaceInput: true,
-        key: id.key,
-        cacheInput: id.cacheInput,
-        options: id.options,
-        getAtomData: () => id.atomData,
-    };
+    return _makeResolvedFromId(meta, id);
 }
 
 function _resolveExplicitGaussianInput(st) {
@@ -1356,32 +1549,24 @@ function _resolveExplicitGaussianInput(st) {
         for (let i = 0; i < list.length; i++) {
             const e = list[i];
             if (e.optTag === optTag) {
-                return {
-                    _isResolvedSurfaceInput: true,
-                    key: e.id.key,
-                    cacheInput: e.id.cacheInput,
-                    options: e.id.options,
-                    getAtomData: () => e.id.atomData,
-                };
+                return _makeResolvedFromMemo(e.meta, () => {
+                    const ex = _mesher().extractGaussianInput(null, st);
+                    return ex ? ex.atomData : null;
+                });
             }
         }
     }
     const id = _extractAndDigestGaussian(null, st);
     if (!id) return null;
-    const rec = { optTag, id };
+    const meta = _makeMemoEntryMeta(id);
+    const rec = { optTag, meta };
     if (list) {
         if (list.length >= 8) list.shift();
         list.push(rec);
     } else {
         EXPLICIT_INPUT_MEMO.set(exp, [rec]);
     }
-    return {
-        _isResolvedSurfaceInput: true,
-        key: id.key,
-        cacheInput: id.cacheInput,
-        options: id.options,
-        getAtomData: () => id.atomData,
-    };
+    return _makeResolvedFromId(meta, id);
 }
 
 function _resolveMergedSurfaceInput(renderer, st) {
@@ -1431,22 +1616,15 @@ function _resolveMergedSurfaceInput(renderer, st) {
                     }
                 }
                 if (ok) {
-                    return {
-                        _isResolvedSurfaceInput: true,
-                        key: entry.id.key,
-                        cacheInput: entry.id.cacheInput,
-                        options: entry.id.options,
-                        getAtomData: () => {
-                            if (entry.id.cacheInput && entry.id.cacheInput.atomData) return entry.id.cacheInput.atomData;
-                            if (!renderer._surfMergedFrame || renderer._surfMergedCoords !== renderer.coords || renderer._surfMergedSig !== sig) {
-                                renderer._surfMergedCoords = renderer.coords;
-                                renderer._surfMergedSig = sig;
-                                renderer._surfMergedFrame = renderer._mergeObjects(active) || null;
-                            }
-                            const ex = renderer._surfMergedFrame ? _mesher().extractGaussianInput(renderer._surfMergedFrame, st) : null;
-                            return ex ? ex.atomData : null;
-                        },
-                    };
+                    return _makeResolvedFromMemo(entry.meta, () => {
+                        if (!renderer._surfMergedFrame || renderer._surfMergedCoords !== renderer.coords || renderer._surfMergedSig !== sig) {
+                            renderer._surfMergedCoords = renderer.coords;
+                            renderer._surfMergedSig = sig;
+                            renderer._surfMergedFrame = renderer._mergeObjects(active) || null;
+                        }
+                        const ex = renderer._surfMergedFrame ? _mesher().extractGaussianInput(renderer._surfMergedFrame, st) : null;
+                        return ex ? ex.atomData : null;
+                    });
                 }
             }
         }
@@ -1463,20 +1641,15 @@ function _resolveMergedSurfaceInput(renderer, st) {
             node.set(leafKey, bucket);
         }
         if (bucket.length >= 8) bucket.shift();
+        const meta = _makeMemoEntryMeta(id);
         bucket.push({
             optTag,
             mergeFn: renderer._mergeObjects,
             resolveFn: renderer._resolvedFrame,
             sources: sources.map((s) => ({ name: s.name, snap: _frameSnapshot(s.rawFrame), xfSnap: _xfSnapshot(s.xf) })),
-            id,
+            meta,
         });
-        return {
-            _isResolvedSurfaceInput: true,
-            key: id.key,
-            cacheInput: id.cacheInput,
-            options: id.options,
-            getAtomData: () => id.atomData,
-        };
+        return _makeResolvedFromId(meta, id);
     }
 
     if (!renderer._surfMergedFrame || renderer._surfMergedCoords !== renderer.coords || renderer._surfMergedSig !== sig) {
@@ -1505,6 +1678,7 @@ function _resolveGaussianSurfaceInput(renderer, st) {
                 position_names: null,
                 sidechains: renderer.sidechains || null,
                 heavyAtoms: null,
+                _coordsVersion: renderer._coordsVersion || 0,
             }, st);
         }
         return null;
@@ -1533,19 +1707,12 @@ function _resolveGaussianSurfaceInput(renderer, st) {
                 const e = list[i];
                 if (e.optTag === optTag && e.resolveFn === renderer._resolvedFrame
                     && _frameSnapshotMatches(e.snap, rawFrame) && _xfMatches(e.xfSnap, xf)) {
-                    return {
-                        _isResolvedSurfaceInput: true,
-                        key: e.id.key,
-                        cacheInput: e.id.cacheInput,
-                        options: e.id.options,
-                        getAtomData: () => {
-                            if (e.id.cacheInput && e.id.cacheInput.atomData) return e.id.cacheInput.atomData;
-                            const resolved = (typeof renderer._resolvedFrame === 'function')
-                                ? renderer._resolvedFrame(obj, idx) : rawFrame;
-                            const ex = resolved ? _mesher().extractGaussianInput(resolved, st) : null;
-                            return ex ? ex.atomData : null;
-                        },
-                    };
+                    return _makeResolvedFromMemo(e.meta, () => {
+                        const resF = (typeof renderer._resolvedFrame === 'function')
+                            ? renderer._resolvedFrame(obj, idx) : rawFrame;
+                        const ex = resF ? _mesher().extractGaussianInput(resF, st) : null;
+                        return ex ? ex.atomData : null;
+                    });
                 }
             }
         }
@@ -1554,12 +1721,13 @@ function _resolveGaussianSurfaceInput(renderer, st) {
         if (!resolved || !resolved.coords || !resolved.coords.length) return null;
         const id = _extractAndDigestGaussian(resolved, st);
         if (!id) return null;
+        const meta = _makeMemoEntryMeta(id);
         const rec = {
             optTag,
             resolveFn: renderer._resolvedFrame,
             snap: _frameSnapshot(rawFrame),
             xfSnap: _xfSnapshot(xf),
-            id,
+            meta,
         };
         if (list) {
             if (list.length >= 16) list.shift();
@@ -1567,13 +1735,7 @@ function _resolveGaussianSurfaceInput(renderer, st) {
         } else {
             ALIGNED_INPUT_MEMO.set(rawFrame.coords, [rec]);
         }
-        return {
-            _isResolvedSurfaceInput: true,
-            key: id.key,
-            cacheInput: id.cacheInput,
-            options: id.options,
-            getAtomData: () => id.atomData,
-        };
+        return _makeResolvedFromId(meta, id);
     }
 
     const resolved = (typeof renderer._resolvedFrame === 'function')
@@ -1726,22 +1888,64 @@ function _currentSurfaceAlignSig(renderer, shownSig) {
     return sig;
 }
 
-function _updateSyncTracking(renderer, st) {
-    if (!renderer || !st || st.atomSource === 'explicit' || st.source === 'isosurface') return;
-    const shownSig = (renderer.shownObjects instanceof Set && renderer.shownObjects.size > 0)
-        ? Array.from(renderer.shownObjects).join('|') : '';
-    const curFrameIdx = (typeof renderer._parkedFrameIndex === 'function' && renderer.currentObjectName)
-        ? renderer._parkedFrameIndex(renderer.currentObjectName)
+function _captureSyncTuple(renderer) {
+    if (!renderer) return null;
+    let shownSig = '';
+    if (renderer.shownObjects instanceof Set && renderer.shownObjects.size > 0) {
+        for (const nm of renderer.shownObjects) shownSig = shownSig ? (shownSig + '|' + nm) : nm;
+    }
+    const objName = renderer.currentObjectName || null;
+    const frameIdx = (typeof renderer._parkedFrameIndex === 'function' && objName)
+        ? renderer._parkedFrameIndex(objName)
         : (renderer.currentFrame >= 0 ? renderer.currentFrame : 0);
-    st._syncObj = renderer.currentObjectName;
-    st._syncFrameIdx = curFrameIdx;
-    st._syncShownSig = shownSig;
-    st._syncCoordsRef = renderer.coords;
-    st._syncAlignSig = _currentSurfaceAlignSig(renderer, shownSig);
+    return {
+        obj: objName,
+        frameIdx,
+        shownSig,
+        coordsRef: renderer.coords || null,
+        coordsVer: renderer._coordsVersion || 0,
+        alignSig: _currentSurfaceAlignSig(renderer, shownSig),
+    };
 }
 
-function _applyStylePreserveMesh(prev, st) {
+function _applySyncTuple(st, tuple) {
+    if (!st || !tuple) return;
+    st._syncObj = tuple.obj;
+    st._syncFrameIdx = tuple.frameIdx;
+    st._syncShownSig = tuple.shownSig;
+    st._syncCoordsRef = tuple.coordsRef;
+    st._syncCoordsVer = tuple.coordsVer;
+    st._syncAlignSig = tuple.alignSig;
+}
+
+function _syncTupleEquals(a, b) {
+    return !!(a && b
+        && a.obj === b.obj
+        && a.frameIdx === b.frameIdx
+        && a.shownSig === b.shownSig
+        && a.coordsRef === b.coordsRef
+        && a.coordsVer === b.coordsVer
+        && a.alignSig === b.alignSig);
+}
+
+function _syncTuplesMatch(st, tuple) {
+    return !!(st && tuple
+        && st._syncObj === tuple.obj
+        && st._syncFrameIdx === tuple.frameIdx
+        && st._syncShownSig === tuple.shownSig
+        && st._syncCoordsRef === tuple.coordsRef
+        && st._syncCoordsVer === tuple.coordsVer
+        && st._syncAlignSig === tuple.alignSig);
+}
+
+function _updateSyncTracking(renderer, st) {
+    if (!renderer || !st || st.atomSource === 'explicit' || st.source === 'isosurface') return;
+    _applySyncTuple(st, _captureSyncTuple(renderer));
+}
+
+function _applyAllOptionsPreserveMesh(prev, st) {
     prev.enabled = true;
+    prev.source = st.source;
     prev.order = st.order;
     prev.opacity = st.opacity;
     prev.style = st.style;
@@ -1760,6 +1964,24 @@ function _applyStylePreserveMesh(prev, st) {
     prev.clipCapColor = st.clipCapColor;
     prev.wireframeAlpha = st.wireframeAlpha;
     prev.hideCartoon = st.hideCartoon;
+    prev.preset = st.preset;
+    prev.sigma = st.sigma;
+    prev.iso = st.iso;
+    prev.spacing = st.spacing;
+    prev.softProbe = st.softProbe;
+    prev.adaptSmall = st.adaptSmall;
+    prev.caOnly = st.caOnly;
+    prev.maxPoints = st.maxPoints;
+    prev.excludeLigands = st.excludeLigands;
+    prev.includeShortPeptides = st.includeShortPeptides;
+    prev.chains = st.chains ? st.chains.slice() : null;
+    prev.atomSource = st.atomSource;
+    prev.explicitAtoms = st.explicitAtoms;
+    prev.isoSpec = st.isoSpec;
+    if (st.projection === null) {
+        prev.projection = null;
+        prev._projGen = (prev._projGen || 0) + 1;
+    }
     prev.version = (prev.version || 0) + 1;
 }
 
@@ -1878,15 +2100,18 @@ function _lookupSurfaceSlot(renderer, idOrArg, explicitId) {
             const inFlight = this._surfaceInFlightGens.get(id) || 0;
             const isInFlight = !!(inFlight && inFlight === curGen);
 
-            // Preserve in-flight build or cached mesh when only style/colormap/opacity options change
+            // Preserve in-flight build or cached mesh when only style or metadata options change
             if (prev && prev.enabled) {
                 if (isInFlight && prev.pendingMeshKey === key) {
-                    _applyStylePreserveMesh(prev, st);
+                    if (typeof resolved.releaseTransient === 'function') resolved.releaseTransient();
+                    _applyAllOptionsPreserveMesh(prev, st);
                     _syncLegacySurfaceRef(this);
-                    return prev.mesh;
+                    const pInFlight = this._surfaceInFlightPromises && this._surfaceInFlightPromises.get(id);
+                    return pInFlight ? await pInFlight : prev.mesh;
                 }
                 if (!isInFlight && prev.mesh && prev.meshKey === key) {
-                    _applyStylePreserveMesh(prev, st);
+                    if (typeof resolved.releaseTransient === 'function') resolved.releaseTransient();
+                    _applyAllOptionsPreserveMesh(prev, st);
                     _syncLegacySurfaceRef(this);
                     _updateSyncTracking(this, prev);
                     this.render('surface-style');
@@ -1897,108 +2122,168 @@ function _lookupSurfaceSlot(renderer, idOrArg, explicitId) {
             const gen = curGen + 1;
             this._surfaceBuildGens.set(id, gen);
             this._surfaceInFlightGens.set(id, gen);
+            const reqSync = _captureSyncTuple(this);
             st.pendingMeshKey = key;
             st.building = true;
+            st._pendingSync = reqSync;
             slots.set(id, st);
             _syncLegacySurfaceRef(this);
 
             const workers = (typeof window !== 'undefined') ? window.py2dmolWorkers : null;
             const mesher = _mesher();
             const noWorker = !!(rawOpts && rawOpts.sync);
-            let mesh = null;
+            let acqLease = null;
 
-            try {
-                const acq = SURFACE_MESH_CACHE.acquire({
-                    key,
-                    input: resolved.cacheInput,
-                    viewer: this,
-                    slotId: id,
-                    gen,
-                    noWorker,
-                    buildFn: () => {
-                        if (st.source === 'isosurface') {
-                            const fieldSpec = resolved.fieldSpec;
-                            if (!fieldSpec) return null;
-                            const isoOpts = Object.assign({}, resolved.isoOpts, {
-                                noWorker,
-                                cancelKey: null,
-                            });
-                            if (!noWorker && workers && typeof workers.buildIsosurfaceAsync === 'function' && workers.isSupported()) {
-                                return workers.buildIsosurfaceAsync(fieldSpec, isoOpts);
+            const workPromise = (async () => {
+                let mesh = null;
+                try {
+                    const acq = SURFACE_MESH_CACHE.acquire({
+                        key,
+                        input: resolved.cacheInput,
+                        viewer: this,
+                        slotId: id,
+                        gen,
+                        noWorker,
+                        onStored: resolved.onStored,
+                        buildFn: (cancelKey) => {
+                            if (st.source === 'isosurface') {
+                                const fieldSpec = resolved.fieldSpec;
+                                if (!fieldSpec) return null;
+                                const isoOpts = Object.assign({}, resolved.isoOpts, {
+                                    noWorker,
+                                    cancelKey,
+                                });
+                                if (!noWorker && workers && typeof workers.buildIsosurfaceAsync === 'function' && workers.isSupported()) {
+                                    return workers.buildIsosurfaceAsync(fieldSpec, isoOpts);
+                                }
+                                if (mesher && typeof mesher.buildScalarFieldIsosurface === 'function') {
+                                    return mesher.buildScalarFieldIsosurface(fieldSpec, isoOpts);
+                                }
+                                return null;
                             }
-                            if (mesher && typeof mesher.buildScalarFieldIsosurface === 'function') {
-                                return mesher.buildScalarFieldIsosurface(fieldSpec, isoOpts);
+                            const atomData = resolved.getAtomData();
+                            if (!atomData) return null;
+                            const bo = resolved.options;
+                            const buildOpts = {
+                                sigma: bo.sigma,
+                                iso: bo.iso,
+                                spacing: bo.spacing,
+                                softProbe: bo.softProbe,
+                                adaptSmall: bo.adaptSmall,
+                                caOnly: bo.caOnly,
+                                maxPoints: bo.maxPoints,
+                                noWorker,
+                                cancelKey,
+                            };
+                            if (!noWorker && workers && typeof workers.buildSurfaceAsync === 'function' && workers.isSupported()) {
+                                return workers.buildSurfaceAsync(atomData, buildOpts);
+                            }
+                            if (mesher && typeof mesher.buildGaussianSurface === 'function') {
+                                return mesher.buildGaussianSurface(atomData, buildOpts);
                             }
                             return null;
+                        },
+                    });
+                    acqLease = acq.lease || null;
+                    if (typeof resolved.releaseTransient === 'function') resolved.releaseTransient();
+                    mesh = acq.hit ? acq.mesh : (acq.synchronous ? acq.mesh : await acq.promise);
+                } catch (err) {
+                    if (typeof resolved.releaseTransient === 'function') resolved.releaseTransient();
+                    if (this._surfaceInFlightGens.get(id) === gen) {
+                        this._surfaceInFlightGens.set(id, 0);
+                        if (this._surfaceInFlightPromises) this._surfaceInFlightPromises.delete(id);
+                    }
+                    if (!this._disposed && gen === this._surfaceBuildGens.get(id) && slots.get(id) === st) {
+                        SURFACE_MESH_CACHE.releaseLease(this, id, acqLease);
+                        const hadMesh = !!st.mesh;
+                        st.mesh = null;
+                        st.meshKey = '';
+                        st.pendingMeshKey = '';
+                        st.building = false;
+                        st._pendingSync = null;
+                        st._syncObj = null;
+                        st._syncShownSig = '';
+                        st._syncCoordsRef = null;
+                        st._syncCoordsVer = -1;
+                        if (hadMesh) {
+                            st.version = (st.version || 0) + 1;
+                            const layers = (typeof window !== 'undefined') ? window.py2dmolLayers : null;
+                            if (layers && typeof layers.releaseSurface === 'function') layers.releaseSurface(this, id);
                         }
-                        const atomData = resolved.getAtomData();
-                        if (!atomData) return null;
-                        const bo = resolved.options;
-                        const buildOpts = {
-                            sigma: bo.sigma,
-                            iso: bo.iso,
-                            spacing: bo.spacing,
-                            softProbe: bo.softProbe,
-                            adaptSmall: bo.adaptSmall,
-                            caOnly: bo.caOnly,
-                            maxPoints: bo.maxPoints,
-                            noWorker,
-                            cancelKey: null,
-                        };
-                        if (!noWorker && workers && typeof workers.buildSurfaceAsync === 'function' && workers.isSupported()) {
-                            return workers.buildSurfaceAsync(atomData, buildOpts);
-                        }
-                        if (mesher && typeof mesher.buildGaussianSurface === 'function') {
-                            return mesher.buildGaussianSurface(atomData, buildOpts);
-                        }
-                        return null;
-                    },
-                });
-                mesh = acq.hit ? acq.mesh : (acq.synchronous ? acq.mesh : await acq.promise);
-            } finally {
+                    } else {
+                        SURFACE_MESH_CACHE.releaseLease(this, id, acqLease);
+                    }
+                    throw err;
+                }
+
                 if (this._surfaceInFlightGens.get(id) === gen) {
                     this._surfaceInFlightGens.set(id, 0);
+                    if (this._surfaceInFlightPromises) this._surfaceInFlightPromises.delete(id);
                     if (slots.get(id) === st) {
                         st.building = false;
                         st.pendingMeshKey = '';
+                        st._pendingSync = null;
                     }
                 }
-            }
 
-            if (this._disposed || gen !== this._surfaceBuildGens.get(id) || slots.get(id) !== st || !st.enabled) {
-                SURFACE_MESH_CACHE.releaseLease(this, id);
-                return null;
-            }
-            if (!mesh) {
-                SURFACE_MESH_CACHE.releaseLease(this, id);
-                st.mesh = null;
-                st.meshKey = '';
-                st.building = false;
-                st.version = (st.version || 0) + 1;
-                this.render('surface-empty');
-                return null;
-            }
-            if (!mesh._id) mesh._id = _nextMeshId++;
-            st.mesh = mesh;
-            st.meshKey = key;
-            st.building = false;
-            st.version = (st.version || 0) + 1;
-            _updateSyncTracking(this, st);
-
-            if (st.projection) {
-                st.projection = Object.assign({}, st.projection, { vals: null, valid: null });
-                await this.projectPointCloudToSurface(
-                    st.projection.cloudId,
-                    st.projection.channel,
-                    Object.assign({}, st.projection.opts, { surfaceId: id, sync: noWorker })
-                );
                 if (this._disposed || gen !== this._surfaceBuildGens.get(id) || slots.get(id) !== st || !st.enabled) {
-                    SURFACE_MESH_CACHE.releaseLease(this, id);
+                    SURFACE_MESH_CACHE.releaseLease(this, id, acqLease);
                     return null;
                 }
-            }
-            this.render('surface-ready');
-            return mesh;
+                if (!mesh) {
+                    SURFACE_MESH_CACHE.releaseLease(this, id, acqLease);
+                    const hadMesh = !!st.mesh;
+                    st.mesh = null;
+                    st.meshKey = '';
+                    st.building = false;
+                    st.version = (st.version || 0) + 1;
+                    _applySyncTuple(st, reqSync);
+                    const layers = (typeof window !== 'undefined') ? window.py2dmolLayers : null;
+                    if (hadMesh && layers && typeof layers.releaseSurface === 'function') layers.releaseSurface(this, id);
+                    this.render('surface-empty');
+                    return null;
+                }
+                if (!mesh._id) mesh._id = _nextMeshId++;
+                if (!Object.isFrozen(mesh)) Object.freeze(mesh);
+                const prevMesh = st.mesh;
+                st.mesh = mesh;
+                st.meshKey = key;
+                st.building = false;
+                st.version = (st.version || 0) + 1;
+                if (st.atomSource !== 'explicit' && st.source !== 'isosurface') {
+                    _applySyncTuple(st, reqSync);
+                }
+                if (prevMesh && prevMesh !== mesh) {
+                    const layers = (typeof window !== 'undefined') ? window.py2dmolLayers : null;
+                    if (layers && typeof layers.releaseUnusedSurfaceMeshes === 'function') {
+                        layers.releaseUnusedSurfaceMeshes(this);
+                    }
+                }
+
+                if (st.projection) {
+                    st.projection = Object.assign({}, st.projection, { vals: null, valid: null });
+                    await this.projectPointCloudToSurface(
+                        st.projection.cloudId,
+                        st.projection.channel,
+                        Object.assign({}, st.projection.opts, { surfaceId: id, sync: noWorker, _reproject: true })
+                    );
+                    if (this._disposed || gen !== this._surfaceBuildGens.get(id) || slots.get(id) !== st || !st.enabled) {
+                        SURFACE_MESH_CACHE.releaseLease(this, id, acqLease);
+                        return null;
+                    }
+                }
+                this.render('surface-ready');
+                if (st.atomSource !== 'explicit' && st.source !== 'isosurface'
+                    && typeof this._syncSurfaceForCurrentFrame === 'function') {
+                    const nowSync = _captureSyncTuple(this);
+                    if (!_syncTuplesMatch(st, nowSync)) {
+                        this._syncSurfaceForCurrentFrame();
+                    }
+                }
+                return mesh;
+            })();
+            this._surfaceInFlightPromises.set(id, workPromise);
+            return workPromise;
         },
 
         async setIsosurface(idOrSpec = {}, maybeSpec) {
@@ -2033,7 +2318,17 @@ function _lookupSurfaceSlot(renderer, idOrArg, explicitId) {
             if (typeof partial.order === 'number' && Number.isFinite(partial.order)) st.order = partial.order;
             if (typeof partial.opacity === 'number' && Number.isFinite(partial.opacity)) st.opacity = _clamp01(partial.opacity);
             if (typeof partial.style === 'string') st.style = partial.style === 'glass' ? 'fresnel' : partial.style;
-            if (typeof partial.colorMode === 'string') st.colorMode = partial.colorMode;
+            if (typeof partial.colorMode === 'string') {
+                st.colorMode = partial.colorMode;
+                if (partial.colorMode !== 'scalar') {
+                    st.projection = null;
+                    st._projGen = (st._projGen || 0) + 1;
+                }
+            }
+            if (partial.projection === null) {
+                st.projection = null;
+                st._projGen = (st._projGen || 0) + 1;
+            }
             if (partial.solidColor !== undefined) st.solidColor = _parseColor3(partial.solidColor, st.solidColor);
             if (partial.palette !== undefined) {
                 st.palette = partial.palette == null
@@ -2124,6 +2419,7 @@ function _lookupSurfaceSlot(renderer, idOrArg, explicitId) {
                 this._surfaceBuildGens.set(key, (this._surfaceBuildGens.get(key) || 0) + 1);
             }
             if (this._surfaceInFlightGens) this._surfaceInFlightGens.set(key, 0);
+            if (this._surfaceInFlightPromises) this._surfaceInFlightPromises.delete(key);
             const existed = this._surfaceLayers.delete(key);
             _syncLegacySurfaceRef(this);
             const layers = (typeof window !== 'undefined') ? window.py2dmolLayers : null;
@@ -2145,6 +2441,7 @@ function _lookupSurfaceSlot(renderer, idOrArg, explicitId) {
                     if (this._surfaceBuildGens) this._surfaceBuildGens.set(k, (this._surfaceBuildGens.get(k) || 0) + 1);
                     if (this._surfaceInFlightGens) this._surfaceInFlightGens.set(k, 0);
                 }
+                if (this._surfaceInFlightPromises) this._surfaceInFlightPromises.clear();
                 this._surfaceLayers.clear();
                 this._surfaceLayer = null;
                 const layers = (typeof window !== 'undefined') ? window.py2dmolLayers : null;
@@ -2196,26 +2493,15 @@ function _lookupSurfaceSlot(renderer, idOrArg, explicitId) {
 
         _syncSurfaceForCurrentFrame() {
             if (this._disposed || !this._surfaceLayers || this._surfaceLayers.size === 0) return;
-            let shownSig = '';
-            if (this.shownObjects instanceof Set && this.shownObjects.size > 0) {
-                for (const nm of this.shownObjects) shownSig = shownSig ? (shownSig + '|' + nm) : nm;
-            }
-            const curFrameIdx = (typeof this._parkedFrameIndex === 'function' && this.currentObjectName)
-                ? this._parkedFrameIndex(this.currentObjectName)
-                : (this.currentFrame >= 0 ? this.currentFrame : 0);
-            const alignSig = _currentSurfaceAlignSig(this, shownSig);
+            const curSync = _captureSyncTuple(this);
             let pendingSlots = null;
             for (const [slotId, st] of this._surfaceLayers) {
                 if (!st || !st.enabled || st.atomSource === 'explicit' || st.source === 'isosurface') continue;
                 const cur = this._surfaceBuildGens ? (this._surfaceBuildGens.get(slotId) || 0) : 0;
                 const fl = this._surfaceInFlightGens ? (this._surfaceInFlightGens.get(slotId) || 0) : 0;
-                if (fl && fl === cur) continue;
-                if (st._syncObj === this.currentObjectName
-                    && st._syncFrameIdx === curFrameIdx
-                    && st._syncShownSig === shownSig
-                    && st._syncCoordsRef === this.coords
-                    && st._syncAlignSig === alignSig
-                    && st.mesh) {
+                if (fl && fl === cur) {
+                    if (st._pendingSync && _syncTupleEquals(st._pendingSync, curSync)) continue;
+                } else if (st.mesh && _syncTuplesMatch(st, curSync)) {
                     continue;
                 }
                 if (!pendingSlots) pendingSlots = [];
@@ -2226,15 +2512,42 @@ function _lookupSurfaceSlot(renderer, idOrArg, explicitId) {
 
             for (let i = 0; i < pendingSlots.length; i++) {
                 const [slotId, st] = pendingSlots[i];
-                st._syncObj = this.currentObjectName;
-                st._syncFrameIdx = curFrameIdx;
-                st._syncShownSig = shownSig;
-                st._syncCoordsRef = this.coords;
-                st._syncAlignSig = alignSig;
                 const resolved = _resolveGaussianSurfaceInput(this, st);
-                if (!resolved) continue;
-                if (st.meshKey === resolved.key && st.mesh) continue;
-                void this.setSurface(slotId, st, resolved).catch(() => {});
+                if (!resolved) {
+                    if (this._surfaceBuildGens) {
+                        this._surfaceBuildGens.set(slotId, (this._surfaceBuildGens.get(slotId) || 0) + 1);
+                    }
+                    if (this._surfaceInFlightGens) this._surfaceInFlightGens.set(slotId, 0);
+                    if (this._surfaceInFlightPromises) this._surfaceInFlightPromises.delete(slotId);
+                    SURFACE_MESH_CACHE.releaseLease(this, slotId);
+                    const hadMesh = !!st.mesh;
+                    st.mesh = null;
+                    st.meshKey = '';
+                    st.pendingMeshKey = '';
+                    st.building = false;
+                    st._pendingSync = null;
+                    if (hadMesh) st.version = (st.version || 0) + 1;
+                    _applySyncTuple(st, curSync);
+                    const layers = (typeof window !== 'undefined') ? window.py2dmolLayers : null;
+                    if (hadMesh && layers && typeof layers.releaseSurface === 'function') {
+                        layers.releaseSurface(this, slotId);
+                    }
+                    continue;
+                }
+                if (st.meshKey === resolved.key && st.mesh) {
+                    if (typeof resolved.releaseTransient === 'function') resolved.releaseTransient();
+                    _applySyncTuple(st, curSync);
+                    continue;
+                }
+                void this.setSurface(slotId, st, resolved).catch(() => {
+                    if (this._surfaceLayers && this._surfaceLayers.get(slotId) === st) {
+                        st._syncObj = null;
+                        st._syncShownSig = '';
+                        st._syncCoordsRef = null;
+                        st._syncCoordsVer = -1;
+                        st._pendingSync = null;
+                    }
+                });
             }
         },
     },

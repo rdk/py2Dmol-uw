@@ -1769,12 +1769,13 @@ function makeRenderer(frames) {
             });
             const rKeep = makeRenderer([mkFrame(0)]);
             const mKeep = await rKeep.setSurface({ preset: 'coarse', sync: true });
-            const oneBytes = meshBytes(mKeep);
-            assert.strictEqual(cache.meshCacheStats().retainedBytes, oneBytes,
-                'A3 bytes: retainedBytes matches exact typed-array bytes of stored mesh');
+            const oneMeshBytes = meshBytes(mKeep);
+            const oneTotalBytes = cache.meshCacheStats().retainedBytes;
+            assert(oneTotalBytes > oneMeshBytes,
+                `A3 bytes: retainedBytes (${oneTotalBytes}) includes retained input snapshot bytes above mesh bytes (${oneMeshBytes})`);
 
-            // Cap at 2.2x one mesh: holds at most 2 meshes
-            cache.setConfig({ maxBytes: Math.floor(oneBytes * 2.2), maxEntries: 64 });
+            // Cap at 2.2x one entry (mesh + retained input): holds at most 2 entries
+            cache.setConfig({ maxBytes: Math.floor(oneTotalBytes * 2.2), maxEntries: 64 });
             const rDisp = makeRenderer([mkFrame(50)]);
             const mDisp = await rDisp.setSurface({ preset: 'coarse', sync: true });
             rDisp.dispose(); // release lease so mDisp becomes evictable ahead of rKeep's leased mKeep
@@ -1782,7 +1783,7 @@ function makeRenderer(frames) {
             const rNew = makeRenderer([mkFrame(100)]);
             const mNew = await rNew.setSurface({ preset: 'coarse', sync: true });
             const stNow = cache.meshCacheStats();
-            assert(stNow.retainedBytes <= Math.floor(oneBytes * 2.2),
+            assert(stNow.retainedBytes <= Math.floor(oneTotalBytes * 2.2),
                 `A3 bytes: retainedBytes (${stNow.retainedBytes}) stays bounded under maxBytes (${stNow.maxBytes})`);
             assert.strictEqual(stNow.entries, 2, 'A3 bytes: evicted down to 2 entries under byte cap');
             // Re-requesting rKeep's frame hits cache (mKeep preserved ahead of unleased rDisp!)
@@ -1891,6 +1892,305 @@ function makeRenderer(frames) {
             assert.strictEqual(mesher.shardGaussianInput(mkCompactMultiChain([4000]), 4, 4000), null, 'W6 skips single chain');
             assert.strictEqual(mesher.shardGaussianInput(mkCompactMultiChain([3600, 400]), 4, 4000), null, 'W6 skips >85% dominant chain');
         }
+    }
+
+    // 16. Wave 2 surface/mesher regressions (SURF-1..8, 10..12, 14, 16)
+    {
+        const cache = sandbox.window.py2dmolSurfaceCache;
+        const mkSmallFrame = (dx, coordsVersion) => {
+            const f = {
+                coords: [[dx, 0, 0], [dx + 3.8, 0, 0], [dx + 7.6, 0, 0], [dx + 11.4, 0, 0]],
+                chains: ['A', 'A', 'A', 'A'],
+                position_types: ['P', 'P', 'P', 'P'],
+                position_names: ['ALA', 'ALA', 'ALA', 'ALA'],
+            };
+            if (coordsVersion !== undefined) f._coordsVersion = coordsVersion;
+            return f;
+        };
+        const prevStamps = sandbox.window.__surfaceStamps || 0;
+
+        // 16a. SURF-1 + SURF-2: lease token guard & cancelByKey only on last pending waiter
+        cache.clear();
+        const rL1 = makeRenderer([mkSmallFrame(0)]);
+        const rL2 = makeRenderer([mkSmallFrame(0)]);
+        const pendingResolvers = [];
+        const cancelCalls = [];
+        sandbox.window.py2dmolWorkers = {
+            isSupported: () => true,
+            buildSurfaceAsync: () => new Promise((resolve) => pendingResolvers.push(resolve)),
+            cancelByKey: (k) => cancelCalls.push(k),
+        };
+        try {
+            const pA = rL1.setSurface({ preset: 'coarse' });
+            const staleLease = cache._viewerLeases.get(rL1).get('default');
+            assert(staleLease, 'SURF-1: initial pending lease recorded');
+
+            // Second waiter attaches to same pending record
+            const pB = rL2.setSurface({ preset: 'coarse' });
+            assert.strictEqual(cancelCalls.length, 0);
+
+            // Disposing rL1 must NOT cancel while rL2 still waits
+            rL1.dispose();
+            assert.strictEqual(cancelCalls.length, 0, 'SURF-2: cancelByKey must NOT fire while second waiter active');
+
+            // Superseding lease on rL2 replaces old lease on same slot
+            const oldLease2 = cache._viewerLeases.get(rL2).get('default');
+            const rL3 = makeRenderer([mkSmallFrame(200)]);
+            const pC = rL2.setSurface({ preset: 'detailed' });
+            const newLease2 = cache._viewerLeases.get(rL2).get('default');
+            assert.notStrictEqual(oldLease2, newLease2);
+            assert.strictEqual(cache.releaseLease(rL2, 'default', oldLease2), false,
+                'SURF-1: releasing superseded lease token must return false and preserve newer lease');
+
+            // Dropping rL3? Wait: dropping rL2 drops last waiter on fine key -> triggers cancelByKey
+            rL2.dispose();
+            rL3.dispose();
+            assert(cancelCalls.length >= 1, 'SURF-2: cancelByKey fires when last pending waiter drops');
+
+            // Settle paused worker calls cleanly
+            const dummyMesh = mesher.buildGaussianSurface(
+                mesher.extractGaussianInput(mkSmallFrame(0), { preset: 'coarse' }).atomData,
+                { preset: 'coarse' }
+            );
+            for (const res of pendingResolvers) res(dummyMesh);
+            await Promise.allSettled([pA, pB, pC]);
+        } finally {
+            delete sandbox.window.py2dmolWorkers;
+            cache.clear();
+        }
+
+        // 16b. SURF-3 + SURF-4: maxBytes=0 retains 0 bytes and drops strong input snapshot retention
+        {
+            cache.setConfig({ maxBytes: 0, maxEntries: 64 });
+            let workerDispatches = 0;
+            sandbox.window.py2dmolWorkers = {
+                isSupported: () => true,
+                buildSurfaceAsync: async (ad, opts) => {
+                    workerDispatches++;
+                    return mesher.buildGaussianSurface(ad, opts);
+                },
+            };
+            try {
+                const r0a = makeRenderer([mkSmallFrame(0)]);
+                const m0a = await r0a.setSurface({ preset: 'coarse' });
+                assert(m0a && Object.isFrozen(m0a), 'SURF-16: cached/built mesh must be frozen');
+                assert.strictEqual(cache.meshCacheStats().retainedBytes, 0,
+                    'SURF-3: maxBytes=0 retains 0 bytes (including input snapshot)');
+                const r0b = makeRenderer([mkSmallFrame(0)]);
+                await r0b.setSurface({ preset: 'coarse' });
+                assert.strictEqual(workerDispatches, 2, 'SURF-3/4: maxBytes=0 does not retain uncached entries');
+                r0a.dispose();
+                r0b.dispose();
+            } finally {
+                delete sandbox.window.py2dmolWorkers;
+                cache.setConfig(null);
+                cache.clear();
+            }
+        }
+
+        // 16c. SURF-5: style-only setIsosurface hits ISO_INPUT_MEMO with 0 extra __surfaceStamps
+        {
+            const pts = [];
+            const vals = [];
+            for (let x = -2; x <= 2; x++) for (let y = -2; y <= 2; y++) for (let z = -2; z <= 2; z++) {
+                pts.push(x * 1.2, y * 1.2, z * 1.2);
+                vals.push(Math.exp(-(x * x + y * y + z * z) * 0.25));
+            }
+            const rIso2 = makeRenderer([mkSmallFrame(0)]);
+            const mIso1 = await rIso2.setIsosurface('iso_memo', {
+                points: new Float32Array(pts),
+                values: new Float32Array(vals),
+                iso: 0.35,
+                style: 'solid',
+                opacity: 0.85,
+                sync: true,
+            });
+            assert(mIso1 && mIso1.vertexCount > 10, 'SURF-5: initial isosurface built');
+            sandbox.window.__surfaceStamps = 0;
+            const mIso2 = await rIso2.setIsosurface('iso_memo', {
+                opacity: 0.4,
+                colormap: 'plasma',
+                sync: true,
+            });
+            assert.strictEqual(sandbox.window.__surfaceStamps, 0,
+                'SURF-5: style-only setIsosurface must reuse ISO_INPUT_MEMO with 0 identity restamps');
+            assert.strictEqual(mIso2, mIso1, 'SURF-5: style-only setIsosurface preserves mesh instance');
+            rIso2.dispose();
+            cache.clear();
+        }
+
+        // 16d. SURF-7 + SURF-8: _coordsVersion bumps trigger rebuild; empty/rejected builds clear stale st.mesh
+        {
+            const fMut = mkSmallFrame(0, 1);
+            const rMut = makeRenderer([fMut]);
+            const m1 = await rMut.setSurface({ preset: 'coarse', sync: true });
+            assert(m1, 'SURF-7: initial surface built');
+
+            // In-place frame coordinate mutation + _coordsVersion bump triggers rebuild
+            fMut.coords = [[0, 0, 0], [10, 0, 0], [20, 0, 0], [30, 0, 0]];
+            fMut._coordsVersion = 2;
+            rMut.coords = fMut.coords;
+            await rMut._syncSurfaceForCurrentFrame();
+            const m2 = rMut._surfaceLayers.get('default').mesh;
+            assert(m2 && m2 !== m1, 'SURF-7: bumped _coordsVersion forces rebuild instead of stale short-circuit');
+
+            // SURF-8: empty frame (!resolved) clears stale st.mesh
+            fMut.coords = [];
+            fMut.chains = [];
+            fMut.position_types = [];
+            fMut.position_names = [];
+            fMut._coordsVersion = 3;
+            rMut.coords = [];
+            await rMut._syncSurfaceForCurrentFrame();
+            assert.strictEqual(rMut._surfaceLayers.get('default').mesh, null,
+                'SURF-8: empty resolved input clears stale st.mesh');
+
+            // SURF-8: rejected worker build clears stale st.mesh instead of keeping prior frame mesh
+            fMut.coords = mkSmallFrame(5).coords;
+            fMut.chains = ['A', 'A', 'A', 'A'];
+            fMut.position_types = ['P', 'P', 'P', 'P'];
+            fMut.position_names = ['ALA', 'ALA', 'ALA', 'ALA'];
+            fMut._coordsVersion = 4;
+            rMut.coords = fMut.coords;
+            await rMut._syncSurfaceForCurrentFrame();
+            assert(rMut._surfaceLayers.get('default').mesh, 'SURF-8 setup: restored valid mesh');
+
+            sandbox.window.py2dmolWorkers = {
+                isSupported: () => true,
+                buildSurfaceAsync: async () => { throw new Error('worker-boom'); },
+            };
+            try {
+                fMut.coords = mkSmallFrame(40).coords;
+                fMut._coordsVersion = 5;
+                rMut.coords = fMut.coords;
+                let threw = false;
+                try {
+                    await rMut.setSurface({ preset: 'coarse' });
+                } catch (_) {
+                    threw = true;
+                }
+                assert(threw, 'SURF-8: rejected worker build rejects setSurface');
+                assert.strictEqual(rMut._surfaceLayers.get('default').mesh, null,
+                    'SURF-8: worker rejection clears stale st.mesh');
+            } finally {
+                delete sandbox.window.py2dmolWorkers;
+                rMut.dispose();
+                cache.clear();
+            }
+        }
+
+        // 16e. SURF-10 + SURF-11 + SURF-12 + SURF-14 + SURF-16
+        {
+            const fA = {
+                coords: [[0, 0, 0], [3.8, 0, 0], [7.6, 0, 0], [11.4, 0, 0], [40, 0, 0], [43.8, 0, 0], [47.6, 0, 0], [51.4, 0, 0]],
+                chains: ['A', 'A', 'A', 'A', 'B', 'B', 'B', 'B'],
+                position_types: ['P', 'P', 'P', 'P', 'P', 'P', 'P', 'P'],
+                position_names: ['ALA', 'ALA', 'ALA', 'ALA', 'ALA', 'ALA', 'ALA', 'ALA'],
+            };
+            const rOpt = makeRenderer([fA]);
+            await rOpt.setSurface({ preset: 'coarse', chains: ['A'], style: 'wireframe', sync: true });
+            assert.deepStrictEqual(rOpt._surfaceLayers.get('default').chains, ['A']);
+
+            // SURF-10: same-key call preserves/applies updated preset & excludeLigands, then rebuilds on updated chains
+            const mSameOptBefore = rOpt._surfaceLayers.get('default').mesh;
+            await rOpt.setSurface({ sigma: 2.3, iso: 0.9, spacing: 1.45, chains: ['A'], preset: 'detailed', excludeLigands: true, sync: true });
+            const stOpt = rOpt._surfaceLayers.get('default');
+            assert.strictEqual(stOpt.mesh, mSameOptBefore, 'SURF-10: same-key setSurface preserves mesh');
+            assert.strictEqual(stOpt.preset, 'detailed', 'SURF-10: same-key setSurface updates preset');
+            assert.strictEqual(stOpt.excludeLigands, true, 'SURF-10: same-key setSurface applies updated excludeLigands');
+            await rOpt.setSurface({ chains: ['B'], preset: 'detailed', sync: true });
+            assert.deepStrictEqual(rOpt._surfaceLayers.get('default').chains, ['B'], 'SURF-10: updated chains applied cleanly');
+
+            // SURF-16: setPointCloud tolerates null coordinate entries cleanly
+            const pcSum = rOpt.setPointCloud('pc_null', {
+                positions: [null, [40, 0, 0], undefined, [44, 0, 0]],
+                channels: { s: [0.1, 0.25, 0.5, 0.9] },
+                activeChannel: 's',
+            });
+            assert(pcSum && pcSum.count === 4, 'SURF-16: setPointCloud handles null coordinate entries safely');
+            assert(Number.isNaN(rOpt._pointLayers.get('pc_null').positions[0]),
+                'SURF-16: null entry packs as NaN without breaking channel index alignment');
+
+            // SURF-11: unknown surfaceId returns null
+            const badProj = await rOpt.projectPointCloudToSurface('pc_null', 's', { surfaceId: 'no_such_slot', sync: true });
+            assert.strictEqual(badProj, null, 'SURF-11: unknown surfaceId must return null');
+
+            // SURF-11: sticky projection survives non-destructive updates with colormap/range preserved, cleared on solid mode
+            const pOk = await rOpt.projectPointCloudToSurface('pc_null', 's', {
+                colormap: 'inferno', vmin: 0.1, vmax: 0.95, sync: true,
+            });
+            assert(pOk && rOpt._surfaceLayers.get('default').projection, 'SURF-11 setup: projection attached');
+            await rOpt.setSurface({ colorMode: 'solid', sync: true });
+            assert.strictEqual(rOpt._surfaceLayers.get('default').projection, null,
+                'SURF-11: non-scalar colorMode clears sticky projection');
+
+            // Re-project then update point cloud -> dependent projection refreshes preserving colormap/vmin/vmax
+            await rOpt.projectPointCloudToSurface('pc_null', 's', { colormap: 'plasma', vmin: 0.05, vmax: 0.85, sync: true });
+            const valsBefore = Float32Array.from(rOpt._surfaceLayers.get('default').projection.vals);
+            rOpt.setPointCloud('pc_null', {
+                positions: [[41, 1, 0], [45, 1, 0], [49, 1, 0]],
+                channels: { s: [0.85, 0.85, 0.85] },
+                activeChannel: 's',
+                sync: true,
+            });
+            await new Promise((r) => setTimeout(r, 10));
+            const stAfterPc = rOpt._surfaceLayers.get('default');
+            assert(stAfterPc.projection && stAfterPc.colormap === 'plasma'
+                && Math.abs(stAfterPc.vmin - 0.05) < 1e-6
+                && Math.abs(stAfterPc.vmax - 0.85) < 1e-6,
+                'SURF-11/SURF-16: replacing point cloud re-projects and preserves colormap/range');
+            let changed = false;
+            for (let i = 0; i < valsBefore.length; i++) {
+                if (Math.abs(valsBefore[i] - stAfterPc.projection.vals[i]) > 1e-4) { changed = true; break; }
+            }
+            assert(changed, 'SURF-16: replacing point cloud recomputes projected vertex values');
+            rOpt.dispose();
+
+            // SURF-12: concurrent same-key setSurface calls on one viewer both resolve to the built mesh (not null)
+            cache.clear();
+            const rConc = makeRenderer([mkSmallFrame(90)]);
+            let concDispatches = 0;
+            sandbox.window.py2dmolWorkers = {
+                isSupported: () => true,
+                buildSurfaceAsync: async (ad, opts) => {
+                    concDispatches++;
+                    await new Promise((r) => setTimeout(r, 5));
+                    return mesher.buildGaussianSurface(ad, opts);
+                },
+            };
+            try {
+                const [mc1, mc2] = await Promise.all([
+                    rConc.setSurface({ preset: 'coarse' }),
+                    rConc.setSurface({ preset: 'coarse' }),
+                ]);
+                assert(mc1 && mc2 && mc1 === mc2 && Object.isFrozen(mc1), 'SURF-12/SURF-16: concurrent same-key calls on one viewer both resolve to frozen mesh');
+                assert.strictEqual(concDispatches, 1, 'SURF-12: coalesced concurrent same-key build runs once');
+            } finally {
+                delete sandbox.window.py2dmolWorkers;
+                rConc.dispose();
+                cache.clear();
+            }
+
+            // SURF-14: scattered points smoothPasses: null -> 1 pass (matches omitted); smoothPasses: 0 -> 0 passes
+            const sPts = [];
+            const sVals = [];
+            for (let x = -2; x <= 2; x++) for (let y = -2; y <= 2; y++) for (let z = -2; z <= 2; z++) {
+                sPts.push(x * 1.4, y * 1.4, z * 1.4);
+                sVals.push(Math.exp(-(x * x + y * y + z * z) * 0.22));
+            }
+            const isoBase = { points: new Float32Array(sPts), values: new Float32Array(sVals), iso: 0.25 };
+            const mDef = mesher.buildScalarFieldIsosurface(isoBase);
+            const mNull = mesher.buildScalarFieldIsosurface({ ...isoBase, smoothPasses: null });
+            const mZero = mesher.buildScalarFieldIsosurface({ ...isoBase, smoothPasses: 0 });
+            assert(mDef && mNull && mZero);
+            assert.deepStrictEqual(mNull.positions, mDef.positions, 'SURF-14: smoothPasses: null defaults to 1 pass');
+            let diffZero = false;
+            for (let i = 0; i < mDef.positions.length; i++) {
+                if (mDef.positions[i] !== mZero.positions[i]) { diffZero = true; break; }
+            }
+            assert(diffZero, 'SURF-14: smoothPasses: 0 skips smoothing vs default 1 pass');
+        }
+        sandbox.window.__surfaceStamps = prevStamps;
     }
 
     console.log('PASS Mode A backbone, PRO dedupe, cis-Pro, D-AA, nucleic, ligands & caOnly');

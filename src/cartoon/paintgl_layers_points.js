@@ -27,8 +27,9 @@ let pointVao = null;
 let sharedOrderVbo = null;
 let sharedOrderCap = 0;
 let lastOrderUploadOwner = null;
-let lastOrderUploadKey = '';
+let lastOrderUploadKey = 0;
 let lastOrderUploadLen = 0;
+let _sortVersionSeq = 0;
 
 let _frameB = null;
 let _frameAux = null;
@@ -414,21 +415,37 @@ function _ensureSortScratch(need) {
     _sortCap = cap;
 }
 
+function _matchesSortPass(cached, r20, r21, r22, cx, cy, cz, clouds) {
+    if (!cached || cached.r20 !== r20 || cached.r21 !== r21 || cached.r22 !== r22
+        || cached.cx !== cx || cached.cy !== cy || cached.cz !== cz) {
+        return false;
+    }
+    const cs = cached.cloudStates;
+    if (!cs || cs.length !== clouds.length) return false;
+    for (let ci = 0; ci < clouds.length; ci++) {
+        const c = clouds[ci];
+        const s = cs[ci];
+        const cat = c.activeCategory && c.categories[c.activeCategory] ? c.categories[c.activeCategory] : null;
+        const catVer = cat ? cat.palVersion : 0;
+        const fMin = Array.isArray(c.filterRange) && c.filterRange.length >= 2 ? c.filterRange[0] : undefined;
+        const fMax = Array.isArray(c.filterRange) && c.filterRange.length >= 2 ? c.filterRange[1] : undefined;
+        const soCut = (c.colorMode === 'scalar' && c.scalarOpacity && c.scalarOpacity.discardBelow != null)
+            ? c.scalarOpacity.discardBelow : undefined;
+        if (s.id !== c.id || s.seq !== c.seq || s.geomVersion !== c.geomVersion
+            || s.styleVersion !== c.styleVersion || s.catVer !== catVer
+            || s.shape !== c.shape || s.colorMode !== c.colorMode
+            || s.opacity !== c.opacity || s.space !== c.space
+            || s.filterChannel !== (c.filterChannel || '')
+            || s.fMin !== fMin || s.fMax !== fMax || s.soCut !== soCut) {
+            return false;
+        }
+    }
+    return true;
+}
+
 function _buildSortedPass(renderer, passKey, clouds, params) {
     const r20 = params.rot[2][0], r21 = params.rot[2][1], r22 = params.rot[2][2];
     const cx = params.centre[0], cy = params.centre[1], cz = params.centre[2];
-    let sig = `${r20},${r21},${r22}|${cx},${cy},${cz}`;
-    let maxTotal = 0;
-    for (let ci = 0; ci < clouds.length; ci++) {
-        const c = clouds[ci];
-        maxTotal += c.count;
-        const cat = c.activeCategory && c.categories[c.activeCategory] ? c.categories[c.activeCategory] : null;
-        const fMin = Array.isArray(c.filterRange) && c.filterRange.length >= 2 ? c.filterRange[0] : '';
-        const fMax = Array.isArray(c.filterRange) && c.filterRange.length >= 2 ? c.filterRange[1] : '';
-        const soCut = (c.colorMode === 'scalar' && c.scalarOpacity && c.scalarOpacity.discardBelow != null)
-            ? c.scalarOpacity.discardBelow : '';
-        sig += `|${c.id}:${c.seq}:${c.geomVersion}:${c.styleVersion}:${cat ? cat.palVersion : 0}:${c.shape}:${c.colorMode}:${c.opacity}:${c.space}:${c.filterChannel || ''}:${fMin}:${fMax}:${soCut}`;
-    }
 
     let rCache = sortCache.get(renderer);
     if (!rCache) {
@@ -436,8 +453,32 @@ function _buildSortedPass(renderer, passKey, clouds, params) {
         sortCache.set(renderer, rCache);
     }
     const cached = rCache.get(passKey);
-    if (cached && cached.sig === sig) {
+    if (_matchesSortPass(cached, r20, r21, r22, cx, cy, cz, clouds)) {
         return cached;
+    }
+
+    let maxTotal = 0;
+    const cloudStates = new Array(clouds.length);
+    for (let ci = 0; ci < clouds.length; ci++) {
+        const c = clouds[ci];
+        maxTotal += c.count;
+        const cat = c.activeCategory && c.categories[c.activeCategory] ? c.categories[c.activeCategory] : null;
+        cloudStates[ci] = {
+            id: c.id,
+            seq: c.seq,
+            geomVersion: c.geomVersion,
+            styleVersion: c.styleVersion,
+            catVer: cat ? cat.palVersion : 0,
+            shape: c.shape,
+            colorMode: c.colorMode,
+            opacity: c.opacity,
+            space: c.space,
+            filterChannel: c.filterChannel || '',
+            fMin: Array.isArray(c.filterRange) && c.filterRange.length >= 2 ? c.filterRange[0] : undefined,
+            fMax: Array.isArray(c.filterRange) && c.filterRange.length >= 2 ? c.filterRange[1] : undefined,
+            soCut: (c.colorMode === 'scalar' && c.scalarOpacity && c.scalarOpacity.discardBelow != null)
+                ? c.scalarOpacity.discardBelow : undefined,
+        };
     }
 
     _ensureSortScratch(maxTotal);
@@ -485,7 +526,7 @@ function _buildSortedPass(renderer, passKey, clouds, params) {
 
     let orderBuf = (cached && cached.orderBuf) ? cached.orderBuf : null;
     if (m === 0) {
-        const empty = { sig, orderBuf, orderView: null, runs: [], total: 0 };
+        const empty = { r20, r21, r22, cx, cy, cz, cloudStates, orderBuf, orderView: null, runs: [], total: 0, version: ++_sortVersionSeq };
         rCache.set(passKey, empty);
         return empty;
     }
@@ -547,7 +588,7 @@ function _buildSortedPass(renderer, passKey, clouds, params) {
     }
     if (curCi >= 0) runs.push({ ci: curCi, start: curStart, count: m - curStart });
 
-    const out = { sig, orderBuf, orderView: orderBuf.subarray(0, m), runs, total: m };
+    const out = { r20, r21, r22, cx, cy, cz, cloudStates, orderBuf, orderView: orderBuf.subarray(0, m), runs, total: m, version: ++_sortVersionSeq };
     rCache.set(passKey, out);
     return out;
 }
@@ -692,9 +733,8 @@ function drawSortedPass(gl, renderer, passKey, clouds, syncs, params, targetDept
 
     gl.bindVertexArray(pointVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, sharedOrderVbo);
-    const uploadKey = `${passKey}|${sorted.sig}`;
     const needUpload = lastOrderUploadOwner !== renderer
-        || lastOrderUploadKey !== uploadKey
+        || lastOrderUploadKey !== sorted.version
         || lastOrderUploadLen !== sorted.total;
     if (needUpload) {
         const view = sorted.orderView;
@@ -707,7 +747,7 @@ function drawSortedPass(gl, renderer, passKey, clouds, syncs, params, targetDept
         }
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, view);
         lastOrderUploadOwner = renderer;
-        lastOrderUploadKey = uploadKey;
+        lastOrderUploadKey = sorted.version;
         lastOrderUploadLen = sorted.total;
     }
     gl.enableVertexAttribArray(1);
@@ -816,6 +856,10 @@ function extentForClouds(renderer, cx, cy, cz, maxR) {
     if (!renderer || !renderer._pointLayers) return maxR;
     for (const cloud of renderer._pointLayers.values()) {
         if (!cloud.visible) continue;
+        const isView = cloud.space === 'view';
+        const ox = isView ? 0 : cx;
+        const oy = isView ? 0 : cy;
+        const oz = isView ? 0 : cz;
         if (!cloud.bounds) {
             const pos = cloud.positions;
             let lx = Infinity, ly = Infinity, lz = Infinity, hx = -Infinity, hy = -Infinity, hz = -Infinity;
@@ -829,9 +873,9 @@ function extentForClouds(renderer, cx, cy, cz, maxR) {
                 if (z < lz) lz = z; if (z > hz) hz = z;
             }
             if (!hasFinite) continue;
-            const bx = Math.max(Math.abs(lx - cx), Math.abs(hx - cx));
-            const by = Math.max(Math.abs(ly - cy), Math.abs(hy - cy));
-            const bz = Math.max(Math.abs(lz - cz), Math.abs(hz - cz));
+            const bx = Math.max(Math.abs(lx - ox), Math.abs(hx - ox));
+            const by = Math.max(Math.abs(ly - oy), Math.abs(hy - oy));
+            const bz = Math.max(Math.abs(lz - oz), Math.abs(hz - oz));
             const pr = (Number.isFinite(cloud.radius) ? cloud.radius : 0.8) * (Number.isFinite(cloud.sizeScale) ? cloud.sizeScale : 1.0);
             const r = Math.hypot(bx, by, bz) + pr + 2;
             if (Number.isFinite(r) && r > maxR) maxR = r;
@@ -842,9 +886,9 @@ function extentForClouds(renderer, cx, cy, cz, maxR) {
                 || !Number.isFinite(b.minZ) || !Number.isFinite(b.maxZ)) {
                 continue;
             }
-            const rx = Math.max(Math.abs(b.minX - cx), Math.abs(b.maxX - cx));
-            const ry = Math.max(Math.abs(b.minY - cy), Math.abs(b.maxY - cy));
-            const rz = Math.max(Math.abs(b.minZ - cz), Math.abs(b.maxZ - cz));
+            const rx = Math.max(Math.abs(b.minX - ox), Math.abs(b.maxX - ox));
+            const ry = Math.max(Math.abs(b.minY - oy), Math.abs(b.maxY - oy));
+            const rz = Math.max(Math.abs(b.minZ - oz), Math.abs(b.maxZ - oz));
             const mr = Number.isFinite(b.maxRad) ? b.maxRad : 0;
             const r = Math.hypot(rx, ry, rz) + mr + 2;
             if (Number.isFinite(r) && r > maxR) maxR = r;
@@ -863,7 +907,7 @@ function releaseCloud(gl, canDel, renderer, id, aux) {
     sortCache.delete(renderer);
     if (lastOrderUploadOwner === renderer) {
         lastOrderUploadOwner = null;
-        lastOrderUploadKey = '';
+        lastOrderUploadKey = 0;
         lastOrderUploadLen = 0;
     }
 }
@@ -872,7 +916,7 @@ function releaseOwner(gl, canDel, renderer) {
     sortCache.delete(renderer);
     if (lastOrderUploadOwner === renderer) {
         lastOrderUploadOwner = null;
-        lastOrderUploadKey = '';
+        lastOrderUploadKey = 0;
         lastOrderUploadLen = 0;
     }
     for (const [k, c] of Array.from(cloudGlMap.entries())) {
@@ -899,7 +943,7 @@ function resetGL(gl, canDel) {
     clearPassesScratch();
     consDepthChecked = false; hasConsDepth = false;
     pointVao = null; quadCornerVbo = null; quadIbo = null; sharedOrderVbo = null; sharedOrderCap = 0;
-    lastOrderUploadOwner = null; lastOrderUploadKey = ''; lastOrderUploadLen = 0;
+    lastOrderUploadOwner = null; lastOrderUploadKey = 0; lastOrderUploadLen = 0;
     _frameB = null; _frameAux = null; _frameParams = null; _frameShared = null;
     _frameStamp = 0; _noDepthFrameStamp = -1; _depthFrameStamp = -1;
     _noDepthUseOrder = -1; _noDepthOpaquePass = -1;

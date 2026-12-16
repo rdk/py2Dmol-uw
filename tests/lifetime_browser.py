@@ -1484,12 +1484,19 @@ const cacheBefore = window.py2dmolSurfaceCache ? window.py2dmolSurfaceCache.mesh
 
 // Remove objB and verify caches, opacity, shownObjects, and drawn positions update cleanly
 const removedB = r.removeObject('objB');
+const surfImmediateAfterB = r.getSurface('default');
 await raf(); await raf();
+let surfAfterB = r.getSurface('default');
+const surfWaitT0 = performance.now();
+while (surfAfterB && surfAfterB.enabled && (surfAfterB.building || surfAfterB.vertexCount === 0)
+    && (performance.now() - surfWaitT0) < 2500) {
+    await raf();
+    surfAfterB = r.getSurface('default');
+}
 const namesAfterB = r.getObjectNames();
 const drawnAfterB = r.drawnObjects();
 const drawnOpAfterB = r.drawnOpacity() ? r.drawnOpacity().size : 0;
 const coordsLenAfterB = r.coords ? r.coords.length : 0;
-const surfAfterB = r.getSurface('default');
 const glErrMid = r.gl ? r.gl.getError() : 0;
 
 // Remove final object objA -> delegates to clearAllObjects and releases all surface leases
@@ -1523,6 +1530,8 @@ return {
     styleB,
     drawnOpBefore,
     surfBuilt: !!(surfBefore && surfBefore.enabled && surfBefore.vertexCount > 0),
+    surfBeforeVerts: surfBefore ? surfBefore.vertexCount : 0,
+    surfImmediateVertsAfterB: surfImmediateAfterB ? surfImmediateAfterB.vertexCount : -1,
     leasesBefore: cacheBefore ? cacheBefore.leases : -1,
     removedB,
     namesAfterB,
@@ -1558,7 +1567,8 @@ def check_object_lifecycle(res):
     assert res["removedB"] and res["namesAfterB"] == ["objA"] and res["drawnAfterB"] == ["objA"], res
     assert res["drawnOpAfterB"] == 0, f"opacity cache not invalidated on removeObject: {res}"
     assert res["coordsLenAfterB"] == 40, f"drawn coords not rebuilt to objA length: {res}"
-    assert res["surfAfterB"] and res["surfAfterB"]["enabled"] and res["surfAfterB"]["vertexCount"] > 0, res
+    assert res["surfImmediateVertsAfterB"] == 0, f"stale merged surface not cleared immediately on removeObject (SURF-8): {res}"
+    assert res["surfAfterB"] and res["surfAfterB"]["enabled"] and res["surfAfterB"]["vertexCount"] > 0 and res["surfAfterB"]["vertexCount"] < res["surfBeforeVerts"], res
     assert res["glErrMid"] in (0, None), res
     assert res["removedA"] and res["namesAfterA"] == [] and res["activeAfterA"] is None, res
     assert res["surfAfterA"] is None and res["leasesAfterA"] == 0, (
@@ -1734,11 +1744,11 @@ return {
 def check_prewarm_and_bucket(res):
     print("   prewarmAndBucket:", json.dumps(res, sort_keys=True))
     assert res["hasGlBefore"] is False, res
-    assert res["bucketBefore"] == [256, 512, 1024, 2048], res
+    assert res["bucketBefore"] == [256, 512, 768, 1280], res
     assert res["prewarmOk1"] is True and res["hasGlAfter1"] is True, res
     assert res["bodyKidsSame"] is True, f"prewarmGL attached DOM nodes unexpectedly: {res}"
     assert res["statsAfter1"]["appResizes"] == 0, res
-    assert res["statsAfter1"]["appW"] == 2048 and res["statsAfter1"]["appH"] == 1024, res
+    assert res["statsAfter1"]["appW"] == 1280 and res["statsAfter1"]["appH"] == 768, res
     assert res["prewarmOk2"] is True and res["statsAfter2"]["appResizes"] == 0, res
     expected_after_render = 1 if res["isSwAfterRender"] else 0
     assert res["statsAfterRender"]["appResizes"] == expected_after_render, res
@@ -1748,7 +1758,7 @@ def check_prewarm_and_bucket(res):
     if res["isSwAfterRender"]:
         assert res["bucketAfterRender"] == [256, 640, 1280], res
     else:
-        assert res["bucketAfterRender"] == [256, 1024, 2048], res
+        assert res["bucketAfterRender"] == [256, 768, 1280], res
     assert res["glErr"] in (0, None), res
     assert not res["errors"], f"page errors: {res['errors']}"
 

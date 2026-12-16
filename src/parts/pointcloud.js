@@ -94,6 +94,10 @@ function _packVec3(src) {
         const out = new Float32Array(n * 3);
         for (let i = 0; i < n; i++) {
             const p = src[i];
+            if (!p) {
+                out[i * 3] = NaN; out[i * 3 + 1] = NaN; out[i * 3 + 2] = NaN;
+                continue;
+            }
             out[i * 3] = Array.isArray(p) ? Number(p[0]) : Number(p.x);
             out[i * 3 + 1] = Array.isArray(p) ? Number(p[1]) : Number(p.y);
             out[i * 3 + 2] = Array.isArray(p) ? Number(p[2]) : Number(p.z);
@@ -486,6 +490,21 @@ function _raySphereHitViewT(ox, oy, oz, dx, dy, dz, px, py, pz, r) {
                 if (layers && typeof layers.releaseCloud === 'function') layers.releaseCloud(this, key);
             }
             this._pointLayers.set(key, rec);
+            if (this._surfaceLayers && this._surfaceLayers.size > 0) {
+                for (const [sid, st] of this._surfaceLayers) {
+                    if (!st || !st.enabled) continue;
+                    if (st.source === 'isosurface' && st.isoSpec && st.isoSpec.cloudId === key
+                        && typeof this.setSurface === 'function') {
+                        void this.setSurface(sid, st).catch(() => {});
+                    } else if (st.projection && st.projection.cloudId === key && st.mesh) {
+                        void this.projectPointCloudToSurface(
+                            key,
+                            st.projection.channel,
+                            Object.assign({}, st.projection.opts, { surfaceId: sid, sync: !!(spec && spec.sync), _reproject: true })
+                        ).catch(() => {});
+                    }
+                }
+            }
             this.render('pointcloud-set');
             return this.getPointCloudSummary(key);
         },
@@ -652,40 +671,55 @@ function _raySphereHitViewT(ox, oy, oz, dx, dy, dz, px, py, pz, r) {
         },
 
         async projectPointCloudToSurface(id, channel, opts = {}) {
-            const targetSurfId = (opts && opts.surfaceId !== undefined) ? String(opts.surfaceId) : 'default';
-            const surf = (this._surfaceLayers && (
-                this._surfaceLayers.get(targetSurfId)
-                || (opts.surfaceId === undefined && this._surfaceLayers.size === 1 ? this._surfaceLayers.values().next().value : null)
-            )) || this._surfaceLayer;
+            const hasExplicitSurfId = !!(opts && opts.surfaceId !== undefined && opts.surfaceId !== null);
+            const targetSurfId = hasExplicitSurfId ? (String(opts.surfaceId).trim() || 'default') : 'default';
+            let surf = null;
+            if (this._surfaceLayers) {
+                surf = this._surfaceLayers.get(targetSurfId)
+                    || (!hasExplicitSurfId && this._surfaceLayers.size === 1 ? this._surfaceLayers.values().next().value : null);
+            }
+            if (!surf && !hasExplicitSurfId) surf = this._surfaceLayer;
             const rec = this._pointLayers ? this._pointLayers.get(_normSlotKey(id)) : null;
             if (!surf || !surf.enabled || !rec) return null;
             const chName = channel || rec.activeChannel || Object.keys(rec.channels)[0];
             const ch = chName ? rec.channels[chName] : null;
             if (!ch) return null;
 
+            const isReproject = !!(opts && opts._reproject === true);
             const surfKey = surf.id || 'default';
             const pGen = (surf._projGen = (surf._projGen || 0) + 1);
+            const prevOpts = (surf.projection && surf.projection.opts) || null;
+            const storedOpts = Object.assign({}, prevOpts, opts);
+            delete storedOpts._reproject;
+            const nextVmin = isReproject
+                ? ((prevOpts && typeof prevOpts.vmin === 'number') ? prevOpts.vmin : ch.min)
+                : (typeof opts.vmin === 'number' ? opts.vmin : ch.min);
+            const nextVmax = isReproject
+                ? ((prevOpts && typeof prevOpts.vmax === 'number') ? prevOpts.vmax : ch.max)
+                : (typeof opts.vmax === 'number' ? opts.vmax : ch.max);
             surf.projection = {
                 cloudId: rec.id,
                 channel: chName,
-                opts: Object.assign({}, opts),
+                opts: storedOpts,
                 vals: null,
                 valid: null,
-                vmin: typeof opts.vmin === 'number' ? opts.vmin : ch.min,
-                vmax: typeof opts.vmax === 'number' ? opts.vmax : ch.max,
+                vmin: nextVmin,
+                vmax: nextVmax,
             };
-            if (opts.colormap) surf.colormap = opts.colormap;
-            if (opts.reverse !== undefined) surf.reverse = !!opts.reverse;
-            const nextSo = opts.scalarOpacity !== undefined ? opts.scalarOpacity : opts.opacityByScalar;
-            if (nextSo !== undefined) {
-                const cm = (typeof window !== 'undefined') ? window.py2dmolColormaps : null;
-                if (cm && typeof cm.normScalarOpacity === 'function') {
-                    surf.scalarOpacity = cm.normScalarOpacity(nextSo, surf.scalarOpacity);
+            if (!isReproject) {
+                if (opts.colormap) surf.colormap = opts.colormap;
+                if (opts.reverse !== undefined) surf.reverse = !!opts.reverse;
+                const nextSo = opts.scalarOpacity !== undefined ? opts.scalarOpacity : opts.opacityByScalar;
+                if (nextSo !== undefined) {
+                    const cm = (typeof window !== 'undefined') ? window.py2dmolColormaps : null;
+                    if (cm && typeof cm.normScalarOpacity === 'function') {
+                        surf.scalarOpacity = cm.normScalarOpacity(nextSo, surf.scalarOpacity);
+                    }
                 }
+                surf.colorMode = 'scalar';
+                surf.vmin = surf.projection.vmin;
+                surf.vmax = surf.projection.vmax;
             }
-            surf.colorMode = 'scalar';
-            surf.vmin = surf.projection.vmin;
-            surf.vmax = surf.projection.vmax;
 
             if (!surf.mesh || !surf.mesh.positions) return null;
             const meshId = surf.mesh._id || surf.mesh.vertexCount;
