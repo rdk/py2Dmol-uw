@@ -433,6 +433,7 @@ module.exports = function loadMockGL(treeOrOpts, maybeOpts) {
     sandbox.halfSpanOf = vm.runInContext('(' + L.topFunction('halfSpanOf') + ')', sandbox);
     run('src/cartoon/geom.js');
     run('src/cartoon/paint2d.js');
+    run('src/cartoon/paintgl_shaders.js');
     run('src/cartoon/paintgl.js');
     if (opts.layers) {
         for (const f of [

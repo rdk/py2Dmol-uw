@@ -510,6 +510,125 @@ const py2Dmol = sb.window.py2Dmol;
     assert.strictEqual(v._inkSettleTimer, null, '_scheduleSettle is a no-op after dispose');
 }
 
+// 3d. Unified gesture invariants: drag-return-to-origin, outside mouseup, zoom-pinch touchcancel, pinch-to-1-finger
+{
+    const el = sb.registerEl('host_unified_gestures');
+    const v = py2Dmol.show(el, mkCif(6), { controls: false, rotate: false });
+    v._inertiaAllowed = () => true;
+    v.selectionEnabled = true;
+    sb.flushRaf();
+
+    // Right-click (button 2) must not enter drag or pan
+    sb.setNow(3000);
+    v.canvas.dispatch('mousedown', {
+        button: 2, clientX: 100, clientY: 100,
+        shiftKey: false, ctrlKey: false, metaKey: false, altKey: false,
+        target: v.canvas, preventDefault() {},
+    });
+    assert.strictEqual(v.isDragging, false);
+    assert.strictEqual(v.isPanning, false);
+
+    // Drag > 4px then return to press origin: must NOT clear/change residueSelection
+    v.setResidueSelection(new Set([0]));
+    sb.setNow(3010);
+    v.canvas.dispatch('mousedown', {
+        button: 0, clientX: 100, clientY: 100,
+        shiftKey: false, ctrlKey: false, metaKey: false, altKey: false,
+        target: v.canvas, preventDefault() {},
+    });
+    sb.setNow(3020);
+    sb.emitWindowEvent('mousemove', { clientX: 120, clientY: 100, buttons: 1, target: v.canvas });
+    sb.setNow(3030);
+    sb.emitWindowEvent('mousemove', { clientX: 100, clientY: 100, buttons: 1, target: v.canvas });
+    sb.setNow(3150);
+    v.canvas.dispatch('mouseup', { clientX: 100, clientY: 100, target: v.canvas });
+    assert.strictEqual(v.residueSelection.has(0), true, 'drag-return-to-origin must not act as click-clear');
+    assert.strictEqual(v.residueSelection.size, 1);
+
+    // Outside-canvas window mouseup invalidates shadows and schedules AO settle when stopped
+    let aoSettleCount = 0;
+    v._needsAOSettle = true;
+    v._scheduleAOSettle = () => { aoSettleCount++; };
+    v.lastShadowRotationMatrix = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    sb.setNow(3200);
+    v.canvas.dispatch('mousedown', {
+        button: 1, clientX: 100, clientY: 100,
+        shiftKey: false, ctrlKey: false, metaKey: false, altKey: false,
+        target: v.canvas, preventDefault() {},
+    });
+    sb.setNow(3210);
+    sb.emitWindowEvent('mousemove', { clientX: 130, clientY: 110, buttons: 4, target: {} });
+    sb.setNow(3360);
+    sb.emitWindowEvent('mouseup', { clientX: 130, clientY: 110, target: {} });
+    assert.strictEqual(v.isDragging, false, 'outside window mouseup clears isDragging');
+    assert.strictEqual(v.isPanning, false, 'outside window mouseup clears isPanning');
+    assert.strictEqual(v.lastShadowRotationMatrix, null, 'outside window mouseup invalidates shadow matrix');
+    assert.strictEqual(aoSettleCount, 1, 'outside window mouseup schedules AO settle');
+
+    // touchcancel clears pinch/zoom state + timer and zeros spin velocity
+    sb.setNow(3400);
+    v.canvas.dispatch('touchstart', {
+        touches: [{ clientX: 40, clientY: 50 }, { clientX: 90, clientY: 50 }],
+        target: v.canvas, preventDefault() {},
+    });
+    sb.setNow(3410);
+    v.canvas.dispatch('touchmove', {
+        touches: [{ clientX: 40, clientY: 50 }, { clientX: 140, clientY: 50 }],
+        target: v.canvas, preventDefault() {},
+    });
+    assert.strictEqual(v.isZooming, true, '2-finger touchmove enters isZooming');
+    assert(v.zoomTimeout !== null, '2-finger touchmove arms zoomTimeout');
+    v.canvas.dispatch('touchstart', {
+        touches: [{ clientX: 60, clientY: 60 }],
+        target: v.canvas, preventDefault() {},
+    });
+    sb.setNow(3415);
+    v.canvas.dispatch('touchmove', {
+        touches: [{ clientX: 90, clientY: 60 }],
+        target: v.canvas, preventDefault() {},
+    });
+    v.spinVelocityX = 7;
+    v.spinVelocityY = 3;
+    v.canvas.dispatch('touchcancel', { touches: [], target: v.canvas });
+    assert.strictEqual(v.isZooming, false, 'touchcancel clears isZooming');
+    assert.strictEqual(v.initialPinchDistance, 0, 'touchcancel resets initialPinchDistance');
+    assert.strictEqual(v.spinVelocityX, 0, 'touchcancel zeros spinVelocityX');
+    assert.strictEqual(v.spinVelocityY, 0, 'touchcancel zeros spinVelocityY');
+    assert.strictEqual(v._dragNeedsFlush, false, 'touchcancel clears _dragNeedsFlush');
+
+    // Pinch-to-1-finger transition in touchend resumes 1-finger drag cleanly
+    sb.setNow(3500);
+    v.canvas.dispatch('touchstart', {
+        touches: [{ clientX: 50, clientY: 50 }, { clientX: 100, clientY: 50 }],
+        target: v.canvas, preventDefault() {},
+    });
+    sb.setNow(3510);
+    v.canvas.dispatch('touchmove', {
+        touches: [{ clientX: 50, clientY: 50 }, { clientX: 130, clientY: 50 }],
+        target: v.canvas, preventDefault() {},
+    });
+    sb.setNow(3520);
+    v.canvas.dispatch('touchend', {
+        touches: [{ clientX: 80, clientY: 60 }],
+        target: v.canvas, preventDefault() {},
+    });
+    assert.strictEqual(v.initialPinchDistance, 0, 'touchend <2 touches clears initialPinchDistance');
+    assert.strictEqual(v.isDragging, true, 'pinch-to-1-finger touchend enables 1-finger drag');
+    assert.strictEqual(v.lastDragX, 80, 'pinch-to-1-finger re-anchors lastDragX');
+    assert.strictEqual(v.lastDragY, 60, 'pinch-to-1-finger re-anchors lastDragY');
+    const rotBeforeTouchResume = JSON.stringify(v.viewerState.rotation);
+    sb.setNow(3532);
+    v.canvas.dispatch('touchmove', {
+        touches: [{ clientX: 115, clientY: 60 }],
+        target: v.canvas, preventDefault() {},
+    });
+    assert.notStrictEqual(JSON.stringify(v.viewerState.rotation), rotBeforeTouchResume,
+        'remaining finger after pinch rotates cleanly');
+    sb.setNow(3650);
+    v.canvas.dispatch('touchend', { touches: [], target: v.canvas });
+    v.dispose();
+}
+
 // 4. VIEW-8 + VIEW-11: zero visibility/selection leak across clearAllObjects/removeObject/load; merged load preserves partner
 {
     const el = sb.registerEl('host_clear');

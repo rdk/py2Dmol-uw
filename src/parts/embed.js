@@ -578,33 +578,35 @@ function _mountFrames(el, _requestedId, frames, opts) {
     delete config.signal;
 
     window.py2dmol_configs = window.py2dmol_configs || Object.create(null);
-    _setReg(window.py2dmol_configs, id, config);
-    initializePy2DmolViewer(el, id);
-
-    const entry = _getReg(window.py2dmol_viewers, id);
-    if (!entry) throw new Error('py2Dmol.show: the viewer did not start');
-    const renderer = entry.renderer;
-    renderer._registryConfig = config;
-    renderer._hostElement = el || null;
-    if (el) {
-        _elementViewers.set(el, renderer);
-        el._py2dmolRenderer = renderer;
-        if (typeof renderer._onDispose === 'function') {
-            renderer._onDispose(() => {
-                if (_elementViewers.get(el) === renderer) _elementViewers.delete(el);
-                if (el._py2dmolRenderer === renderer) el._py2dmolRenderer = null;
-                if (scopeByAttr && typeof el.getAttribute === 'function'
-                    && el.getAttribute('data-py2dmol-vid') === id) {
-                    el.removeAttribute('data-py2dmol-vid');
-                }
-                if (renderer._hostElement === el) renderer._hostElement = null;
-            });
-        }
-    }
-    if (releaseEmbedCss && typeof renderer._onDispose === 'function') {
-        renderer._onDispose(releaseEmbedCss);
-    }
+    let renderer = null;
     try {
+        _setReg(window.py2dmol_configs, id, config);
+        initializePy2DmolViewer(el, id);
+
+        const entry = _getReg(window.py2dmol_viewers, id);
+        if (!entry) throw new Error('py2Dmol.show: the viewer did not start');
+        renderer = entry.renderer;
+        renderer._registryConfig = config;
+        renderer._hostElement = el || null;
+        if (el) {
+            _elementViewers.set(el, renderer);
+            el._py2dmolRenderer = renderer;
+            if (typeof renderer._onDispose === 'function') {
+                renderer._onDispose(() => {
+                    if (_elementViewers.get(el) === renderer) _elementViewers.delete(el);
+                    if (el._py2dmolRenderer === renderer) el._py2dmolRenderer = null;
+                    if (scopeByAttr && typeof el.getAttribute === 'function'
+                        && el.getAttribute('data-py2dmol-vid') === id) {
+                        el.removeAttribute('data-py2dmol-vid');
+                    }
+                    if (renderer._hostElement === el) renderer._hostElement = null;
+                });
+            }
+        }
+        if (releaseEmbedCss && typeof renderer._onDispose === 'function') {
+            renderer._onDispose(releaseEmbedCss);
+            releaseEmbedCss = null;
+        }
         attach(renderer);
         // ...the Style panel only when asked; the play strip is part of the shell
         // and the renderer hides it itself when there is nothing to play.
@@ -612,23 +614,6 @@ function _mountFrames(el, _requestedId, frames, opts) {
             const col = el.querySelector('#rightPanelContainer');
             if (col) col.hidden = true;
         }
-        // Orient is wired by wireViewerUI, from viewer.html's markup and this
-        // shell's alike - it used to be wired HERE, on the reasoning that only
-        // index.html has an #objectSelect to ask which object. viewer.html has one
-        // too, so that was never the difference and the notebook was simply
-        // missing the button. Wiring it in both places fired the flight twice.
-        // CLICKING PICKS A RESIDUE, which the renderer keeps off by default and an
-        // embed wants on.
-        //
-        // The default is false for the NOTEBOOK's sake, and the reason is written
-        // beside it: viewer.py's page has no sequence strip and no selection panel,
-        // so a click there changed a selection with no way to see it, act on it or
-        // clear it. None of that holds here. The halo paints on the canvas itself,
-        // clicking the background clears, and select() and orient() are on the API
-        // - a picked residue is something an embed can both show and use.
-        //
-        // So the switch follows the same rule it always did: it belongs to whoever
-        // can show the result. That is now this entry point too.
         renderer.selectionEnabled = opts.select !== false;
         if (opts.render === false) {
             renderer._batchDepth = (renderer._batchDepth || 0) + 1;
@@ -643,11 +628,19 @@ function _mountFrames(el, _requestedId, frames, opts) {
         }
         return renderer;
     } catch (err) {
-        try {
-            if (typeof renderer.dispose === 'function' && !renderer._disposed) {
-                renderer.dispose();
-            }
-        } catch (_) {}
+        if (renderer && typeof renderer.dispose === 'function' && !renderer._disposed) {
+            try { renderer.dispose(); } catch (_) {}
+        }
+        if (releaseEmbedCss) {
+            try { releaseEmbedCss(); } catch (_) {}
+        }
+        if (window.py2dmol_configs && window.py2dmol_configs[id] === config) {
+            delete window.py2dmol_configs[id];
+        }
+        if (el && scopeByAttr && typeof el.removeAttribute === 'function'
+            && el.getAttribute('data-py2dmol-vid') === id) {
+            el.removeAttribute('data-py2dmol-vid');
+        }
         throw err;
     }
 }

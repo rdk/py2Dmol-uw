@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.3.1 (2026-12-16)
+
+Decomposes large viewer, GPU shader, and Hermite station modules, unifies mouse/touch gesture state transitions, and hardens embed mount cleanup without altering public API or WebGL frame performance.
+
+### Refactored & Fixed
+
+- **Unified mouse, wheel, and touch interaction controller (`src/parts/interaction.js`, `src/core/mol.js`).** Extracts drag-render coalescing, wheel zoom handling, and mouse/touch gesture handlers out of `src/core/mol.js` into a registered `window.py2dmolMolParts` part (`interaction`). Shares rotation/inertia math, zoom-settle scheduling, and idempotent drag completion (`finishDragGesture`), tracks max drag displacement so drag-and-return does not trigger a click selection, transitions pinch-to-1-finger cleanly in `touchend`, and cancels zoom timers cleanly on `touchcancel` (`tests/viewer_state.js`).
+- **Extracted cartoon WebGL2 GLSL shader sources (`src/cartoon/paintgl_shaders.js`, `src/cartoon/paintgl.js`, `tools/bundle.py`).** Moves the shader string constants and builders into `src/cartoon/paintgl_shaders.js` (`window.py2dmolCartoonShaders`) with automatic `strip_glsl()` bundling and zero free-variable drift (`tests/interaction.js`, `tests/bundles.js`).
+- **Shared Hermite station-evaluation math kernel (`src/cartoon/geom.js`).** Unifies the GPU and 2D station evaluators (`_drEvalStationsGpu` and `_drEvalStations2D`) on zero-allocation helper `_drEvalStationCore` and `_drInitSlerpAngles` (`tests/gpu_state.js`, `tests/paths.py`).
+- **Exception-safe embed mount rollback (`src/parts/embed.js`).** Wraps shell CSS installation, registry setup, `initializePy2DmolViewer()`, and attach/load inside a single rollback guard so partial failures always release embed stylesheets, `py2dmol_configs` entries, and `data-py2dmol-vid` attributes.
+
 ## 3.3.0 (2026-12-16)
 
 Unifies the browser host integration seam with owner-scoped GPU cache invalidation, native ligand stick LOD policy, order-independent frame/disposal hooks, configurable canvas wheel-zoom policies, and single-pass layer classification.

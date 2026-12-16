@@ -2354,7 +2354,7 @@ t('the ghost is stippled, not blended, and the shader ramps as the renderer does
     // A blended fill needs back-to-front order this path does not keep, so a
     // ghost in front of the slab would paint over what should show through it.
     // Dropping pixels needs no order at all.
-    const gpu = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
+    const gpu = fs.readFileSync('src/cartoon/paintgl_shaders.js', 'utf8');
     const at = gpu.indexOf('const CLIP_GLSL');
     const glsl = gpu.slice(at, gpu.indexOf('`;', at));
     if (!/uClipFade/.test(glsl) || !/clipCover/.test(glsl)) {
@@ -3211,7 +3211,7 @@ t('the tube follows the view centre, so Orient goes where it says', () => {
     // and left the GPU's at (299, 278) - the whole structure still sitting in
     // the middle of the canvas, which is what "Orient moves it somewhere else"
     // looks like from the outside.
-    const gpu = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
+    const gpu = fs.readFileSync('src/cartoon/paintgl_shaders.js', 'utf8');
     const at = gpu.indexOf('const VSTUBE');
     const vs = gpu.slice(at, gpu.indexOf('`;', at));
     if (!/uniform vec3 uShift/.test(vs)) {
@@ -3253,7 +3253,7 @@ t('one segment owns the ball at a joint, and both paint it', () => {
     // Nothing needs to win: both segments paint the ball in the OWNER's
     // colour, decided on the CPU, so the depth buffer's choice stops being
     // visible. The geometry is untouched.
-    const gpu = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
+    const gpu = fs.readFileSync('src/cartoon/paintgl_shaders.js', 'utf8');
     const at = gpu.indexOf('const FSTUBE');
     const fsrc = gpu.slice(at, gpu.indexOf('`;', at));
     if (!/col = vJColA/.test(fsrc) || !/col = vJColB/.test(fsrc)) {
@@ -3307,6 +3307,9 @@ t('a lone atom reaches the GPU, as a disc', () => {
     sandbox.window.window = sandbox.window;
     require('vm').createContext(sandbox);
     require('vm').runInContext(
+        fs.readFileSync('src/cartoon/paintgl_shaders.js', 'utf8'),
+        sandbox, { filename: 'gpu_shaders' });
+    require('vm').runInContext(
         fs.readFileSync('src/cartoon/paintgl.js', 'utf8'),
         sandbox, { filename: 'gpu' });
     const G = sandbox.window.py2dmolCartoonGPU;
@@ -3343,7 +3346,7 @@ t('every varying the shared fragment shader reads is written by BOTH vertex shad
     // block, so the whole GPU path then falls back to the 2D one with a single
     // console line, and the picture still looks almost right: it took a run
     // where GPU and 2D came back pixel-identical to notice.
-    const src = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
+    const src = fs.readFileSync('src/cartoon/paintgl_shaders.js', 'utf8');
     const lit = (name) => {
         const at = src.indexOf('const ' + name + ' = `');
         if (at < 0) throw new Error('no shader called ' + name);
@@ -3738,19 +3741,20 @@ t('every draw path asks the same clip test', () => {
     // canvas paths cull whole primitives by depth (a canvas cannot cut one);
     // the GPU cuts per fragment. They must at least be reading the same slab.
     const gpu = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
+    const gpuShaders = fs.readFileSync('src/cartoon/paintgl_shaders.js', 'utf8');
     const cart = L.cartoon;
     // 🔴 THE FADE RIDES THROUGH THE SAME CALL, so the second argument is
     // allowed: clipped(z) and clipped(z, fade) are one test - see CLIP_GLSL,
     // where the two coverages compose as min() and go through one dither. This
     // read `clipped\(vZv\)` exactly and failed the day the ghosting reached
     // the outlines, on a change that gave the clip MORE to do rather than less.
-    if (!/clipped\(vZv[,)]/.test(gpu) || !/clipped\(zSurf[,)]/.test(gpu)) {
+    if (!/clipped\(vZv[,)]/.test(gpuShaders) || !/clipped\(zSurf[,)]/.test(gpuShaders)) {
         throw new Error('a GPU program draws without the clip test - the ribbon '
             + 'and the tube must both be cut');
     }
     // ...and all THREE of them: the fills, the outlines and the tube. Naming
     // two was enough while the ink shared the fills' test; it does not now.
-    const clipCalls = (gpu.match(/if \(clipped\(/g) || []).length;
+    const clipCalls = (gpuShaders.match(/if \(clipped\(/g) || []).length;
     if (clipCalls < 3) {
         throw new Error('only ' + clipCalls + ' GPU draw path(s) ask the clip '
             + 'test - the fills, the outlines and the tube each have their own');
@@ -3985,9 +3989,10 @@ t('a zero-thickness ribbon picks its side per PIECE, as the reference does', () 
     // which flips sides part-way through a piece and puts the pale inner face
     // through the outer one as a wedge (6MRR).
     const gpu = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
-    const at = gpu.indexOf('if (aSheet > 0.5) {');
+    const gpuShaders = fs.readFileSync('src/cartoon/paintgl_shaders.js', 'utf8');
+    const at = gpuShaders.indexOf('if (aSheet > 0.5) {');
     if (at < 0) throw new Error('the zero-thickness side test is gone');
-    const branch = gpu.slice(at, at + 300);
+    const branch = gpuShaders.slice(at, at + 300);
     if (!/oBcull = dot\(normalize\(uRot \* aFlatShade\), vd\)/.test(branch)) {
         throw new Error('the side test no longer reads the piece mean');
     }

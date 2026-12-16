@@ -7149,6 +7149,16 @@ const _drTmpList = [];
 const _drCutSet = [];
 let _drSeamIdx = -1;
 let _drRimIdx = -1;
+// Zero-alloc scratch outputs for _drEvalStationCore (shared by GPU and 2D station paths).
+let _stTx = 0, _stTy = 0, _stTz = 0, _stTm = 1;
+let _stNx = 0, _stNy = 0, _stNz = 1;
+let _stUbx = 0, _stUby = 0, _stUbz = 0;
+let _stHw = 0, _stHt = 0;
+let _stC0x = 0, _stC0y = 0, _stC0z = 0;
+let _stC1x = 0, _stC1y = 0, _stC1z = 0;
+let _stC2x = 0, _stC2y = 0, _stC2z = 0;
+let _stC3x = 0, _stC3y = 0, _stC3z = 0;
+let _stNaFa = 0, _stNaFs = 0;
 
 function _drWrapIdx(k, lo, hi, span, cyclic) {
     return cyclic
@@ -7739,6 +7749,87 @@ function _drBuildUs(nsub0, arrowHead, dupSeam, dupRim, arrowU) {
     return us.length - 1;
 }
 
+function _drInitSlerpAngles(s1, s2, naSlerp) {
+    _stNaFa = 0;
+    _stNaFs = 0;
+    if (!naSlerp) return;
+    let fd = s1[0] * s2[0] + s1[1] * s2[1] + s1[2] * s2[2];
+    if (fd > 1) fd = 1; else if (fd < -1) fd = -1;
+    _stNaFa = Math.acos(fd);
+    _stNaFs = Math.sin(_stNaFa);
+}
+
+function _drEvalStationCore(
+    pa, pb, mA, mB, nTanA, nTanB, s1, s2, q0, naSlerp,
+    profiled, hw, ht, hwA, hwB, htA, htB,
+    arrowHead, arrowBase, arrowU, tipHW, startStep, dupRim, nsub0, hwRim, htRim,
+    u, sk, seamIdx, rimIdx
+) {
+    const afterSeam = arrowHead && sk > seamIdx;
+    const atRim = rimIdx >= 0 && sk === rimIdx;
+    hermiteV(pa, pb, mA, mB, u, q0);
+    const t2 = u * u, t3 = t2 * u;
+    const d00 = 6 * t2 - 6 * u, d10 = 3 * t2 - 4 * u + 1, d01 = -6 * t2 + 6 * u, d11 = 3 * t2 - 2 * u;
+    const tx = d00 * pa.x + d10 * mA[0] + d01 * pb.x + d11 * mB[0];
+    const ty = d00 * pa.y + d10 * mA[1] + d01 * pb.y + d11 * mB[1];
+    const tz = d00 * pa.z + d10 * mA[2] + d01 * pb.z + d11 * mB[2];
+    const tm = len3(tx, ty, tz) || 1;
+    let nx, ny, nz;
+    if (naSlerp) {
+        let fw0 = 1 - u, fw1 = u;
+        if (_stNaFs > 1e-6) {
+            fw0 = Math.sin((1 - u) * _stNaFa) / _stNaFs;
+            fw1 = Math.sin(u * _stNaFa) / _stNaFs;
+        }
+        nx = fw0 * s1[0] + fw1 * s2[0];
+        ny = fw0 * s1[1] + fw1 * s2[1];
+        nz = fw0 * s1[2] + fw1 * s2[2];
+        const td = (nx * tx + ny * ty + nz * tz) / (tm * tm);
+        nx -= tx * td; ny -= ty * td; nz -= tz * td;
+        const nl = len3(nx, ny, nz) || 1;
+        nx /= nl; ny /= nl; nz /= nl;
+    } else {
+        const h00 = 2 * t3 - 3 * t2 + 1, h10 = t3 - 2 * t2 + u, h01 = -2 * t3 + 3 * t2, h11 = t3 - t2;
+        nx = h00 * s1[0] + h10 * nTanA[0] + h01 * s2[0] + h11 * nTanB[0];
+        ny = h00 * s1[1] + h10 * nTanA[1] + h01 * s2[1] + h11 * nTanB[1];
+        nz = h00 * s1[2] + h10 * nTanA[2] + h01 * s2[2] + h11 * nTanB[2];
+        const m0 = len3(nx, ny, nz) || 1;
+        nx /= m0; ny /= m0; nz /= m0;
+    }
+    let bx = ty * nz - tz * ny;
+    let by = tz * nx - tx * nz;
+    let bz = tx * ny - ty * nx;
+    const bm = len3(bx, by, bz) || 1;
+    const ubx = bx / bm, uby = by / bm, ubz = bz / bm;
+    let hwU = hw, htU = ht;
+    if (profiled) {
+        const uu = u * u * (3 - 2 * u);
+        hwU = hwA + (hwB - hwA) * uu;
+        htU = htA + (htB - htA) * uu;
+    }
+    if (arrowHead) {
+        const v = afterSeam ? (u - arrowU) / (1 - arrowU) : 0;
+        hwU = afterSeam ? arrowBase * RICH_ARROW_W + (tipHW - arrowBase * RICH_ARROW_W) * v : arrowBase;
+    }
+    if (atRim) { hwU = hwRim; htU = htRim; }
+    else if (startStep && !dupRim) {
+        const uv = Math.min(1, u * nsub0);
+        const uu = uv * uv * (3 - 2 * uv);
+        hwU = hwRim + (hwU - hwRim) * uu;
+        htU = htRim + (htU - htRim) * uu;
+    }
+    bx = ubx * htU; by = uby * htU; bz = ubz * htU;
+    const wx = nx * hwU, wy = ny * hwU, wz = nz * hwU;
+    _stTx = tx; _stTy = ty; _stTz = tz; _stTm = tm;
+    _stNx = nx; _stNy = ny; _stNz = nz;
+    _stUbx = ubx; _stUby = uby; _stUbz = ubz;
+    _stHw = hwU; _stHt = htU;
+    _stC0x = q0[0] + wx + bx; _stC0y = q0[1] + wy + by; _stC0z = q0[2] + wz + bz;
+    _stC1x = q0[0] + wx - bx; _stC1y = q0[1] + wy - by; _stC1z = q0[2] + wz - bz;
+    _stC2x = q0[0] - wx + bx; _stC2y = q0[1] - wy + by; _stC2z = q0[2] - wz + bz;
+    _stC3x = q0[0] - wx - bx; _stC3y = q0[1] - wy - by; _stC3z = q0[2] - wz - bz;
+}
+
 function _drEvalStationsGpu(
     pa, pb, mA, mB, nTanA, nTanB, s1, s2, kvx, kvy, kvz, q0, naSlerp,
     profiled, hw, ht, hwA, hwB, htA, htB,
@@ -7746,81 +7837,26 @@ function _drEvalStationsGpu(
     persp, fl, scale, us, nsub, seamIdx, rimIdx, centres
 ) {
     _grEnsure(nsub + 1);
-    let naFa = 0, naFs = 0;
-    if (naSlerp) {
-        let fd = s1[0] * s2[0] + s1[1] * s2[1] + s1[2] * s2[2];
-        if (fd > 1) fd = 1; else if (fd < -1) fd = -1;
-        naFa = Math.acos(fd);
-        naFs = Math.sin(naFa);
-    }
+    _drInitSlerpAngles(s1, s2, naSlerp);
     let stWriteIdx = 0;
     for (let sk = 0; sk <= nsub; sk++) {
-        const u = us[sk];
-        const afterSeam = arrowHead && sk > seamIdx;
-        const atRim = rimIdx >= 0 && sk === rimIdx;
-        hermiteV(pa, pb, mA, mB, u, q0);
-        const t2 = u * u, t3 = t2 * u;
-        const d00 = 6 * t2 - 6 * u, d10 = 3 * t2 - 4 * u + 1, d01 = -6 * t2 + 6 * u, d11 = 3 * t2 - 2 * u;
-        const tx = d00 * pa.x + d10 * mA[0] + d01 * pb.x + d11 * mB[0];
-        const ty = d00 * pa.y + d10 * mA[1] + d01 * pb.y + d11 * mB[1];
-        const tz = d00 * pa.z + d10 * mA[2] + d01 * pb.z + d11 * mB[2];
-        let nx, ny, nz, tm;
-        if (naSlerp) {
-            let fw0 = 1 - u, fw1 = u;
-            if (naFs > 1e-6) {
-                fw0 = Math.sin((1 - u) * naFa) / naFs;
-                fw1 = Math.sin(u * naFa) / naFs;
-            }
-            nx = fw0 * s1[0] + fw1 * s2[0];
-            ny = fw0 * s1[1] + fw1 * s2[1];
-            nz = fw0 * s1[2] + fw1 * s2[2];
-            tm = Math.sqrt(tx * tx + ty * ty + tz * tz) || 1;
-            const td = (nx * tx + ny * ty + nz * tz) / (tm * tm);
-            nx -= tx * td; ny -= ty * td; nz -= tz * td;
-            const nl = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
-            nx /= nl; ny /= nl; nz /= nl;
-        } else {
-            const h00 = 2 * t3 - 3 * t2 + 1, h10 = t3 - 2 * t2 + u, h01 = -2 * t3 + 3 * t2, h11 = t3 - t2;
-            nx = h00 * s1[0] + h10 * nTanA[0] + h01 * s2[0] + h11 * nTanB[0];
-            ny = h00 * s1[1] + h10 * nTanA[1] + h01 * s2[1] + h11 * nTanB[1];
-            nz = h00 * s1[2] + h10 * nTanA[2] + h01 * s2[2] + h11 * nTanB[2];
-            const m0 = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
-            nx /= m0; ny /= m0; nz /= m0;
-            tm = Math.sqrt(tx * tx + ty * ty + tz * tz) || 1;
-        }
-        let bx = ty * nz - tz * ny;
-        let by = tz * nx - tx * nz;
-        let bz = tx * ny - ty * nx;
-        const bm = Math.sqrt(bx * bx + by * by + bz * bz) || 1;
-        const ubx = bx / bm, uby = by / bm, ubz = bz / bm;
-        let hwU = hw, htU = ht;
-        if (profiled) {
-            const uu = u * u * (3 - 2 * u);
-            hwU = hwA + (hwB - hwA) * uu;
-            htU = htA + (htB - htA) * uu;
-        }
-        if (arrowHead) {
-            const v = afterSeam ? (u - arrowU) / (1 - arrowU) : 0;
-            hwU = afterSeam ? arrowBase * RICH_ARROW_W + (tipHW - arrowBase * RICH_ARROW_W) * v : arrowBase;
-        }
-        if (atRim) { hwU = hwRim; htU = htRim; }
-        else if (startStep && !dupRim) {
-            const uv = Math.min(1, u * nsub0);
-            const uu = uv * uv * (3 - 2 * uv);
-            hwU = hwRim + (hwU - hwRim) * uu;
-            htU = htRim + (htU - htRim) * uu;
-        }
-        bx = ubx * htU; by = uby * htU; bz = ubz * htU;
-        const wx = nx * hwU, wy = ny * hwU, wz = nz * hwU;
-        const c0x = q0[0] + wx + bx, c0y = q0[1] + wy + by, c0z = q0[2] + wz + bz;
-        const c1x = q0[0] + wx - bx, c1y = q0[1] + wy - by, c1z = q0[2] + wz - bz;
-        const c2x = q0[0] - wx + bx, c2y = q0[1] - wy + by, c2z = q0[2] - wz + bz;
-        const c3x = q0[0] - wx - bx, c3y = q0[1] - wy - by, c3z = q0[2] - wz - bz;
+        _drEvalStationCore(
+            pa, pb, mA, mB, nTanA, nTanB, s1, s2, q0, naSlerp,
+            profiled, hw, ht, hwA, hwB, htA, htB,
+            arrowHead, arrowBase, arrowU, tipHW, startStep, dupRim, nsub0, hwRim, htRim,
+            us[sk], sk, seamIdx, rimIdx
+        );
+        const c0x = _stC0x, c0y = _stC0y, c0z = _stC0z;
+        const c1x = _stC1x, c1y = _stC1y, c1z = _stC1z;
+        const c2x = _stC2x, c2y = _stC2y, c2z = _stC2z;
+        const c3x = _stC3x, c3y = _stC3y, c3z = _stC3z;
         if (persp && (fl - c0z <= 0.1 || fl - c1z <= 0.1 || fl - c2z <= 0.1 || fl - c3z <= 0.1)) return -1;
+        const nx = _stNx, ny = _stNy, nz = _stNz;
+        const ubx = _stUbx, uby = _stUby, ubz = _stUbz;
         let vx = 0, vy = 0, vz = 1;
         if (persp) {
             vx = -q0[0]; vy = -q0[1]; vz = fl - q0[2];
-            const vm = Math.sqrt(vx * vx + vy * vy + vz * vz) || 1;
+            const vm = len3(vx, vy, vz) || 1;
             vx /= vm; vy /= vm; vz /= vm;
         }
         const k = stWriteIdx++;
@@ -7830,8 +7866,8 @@ function _drEvalStationsGpu(
         _grStRot[rb + 6] = c2x; _grStRot[rb + 7] = c2y; _grStRot[rb + 8] = c2z;
         _grStRot[rb + 9] = c3x; _grStRot[rb + 10] = c3y; _grStRot[rb + 11] = c3z;
         const fb = k * 9;
-        const invTm = 1 / tm;
-        const utx = tx * invTm, uty = ty * invTm, utz = tz * invTm;
+        const invTm = 1 / _stTm;
+        const utx = _stTx * invTm, uty = _stTy * invTm, utz = _stTz * invTm;
         _grStFr[fb] = ubx; _grStFr[fb + 1] = uby; _grStFr[fb + 2] = ubz;
         _grStFr[fb + 3] = nx; _grStFr[fb + 4] = ny; _grStFr[fb + 5] = nz;
         _grStFr[fb + 6] = utx; _grStFr[fb + 7] = uty; _grStFr[fb + 8] = utz;
@@ -7865,77 +7901,23 @@ function _drEvalStations2D(
     persp, fl, project, us, nsub, seamIdx, rimIdx, centres, frameProbe,
     Lp, Lm, Rp, Rm, oN, oB, oT, oK, oLb, oLn, oLt, mUb, mWa, mT, mHalf
 ) {
-    let naFa = 0, naFs = 0;
-    if (naSlerp) {
-        let fd = s1[0] * s2[0] + s1[1] * s2[1] + s1[2] * s2[2];
-        if (fd > 1) fd = 1; else if (fd < -1) fd = -1;
-        naFa = Math.acos(fd);
-        naFs = Math.sin(naFa);
-    }
+    _drInitSlerpAngles(s1, s2, naSlerp);
     let zSum = 0;
     for (let sk = 0; sk <= nsub; sk++) {
-        const u = us[sk];
-        const afterSeam = arrowHead && sk > seamIdx;
-        const atRim = rimIdx >= 0 && sk === rimIdx;
-        hermiteV(pa, pb, mA, mB, u, q0);
-        const t2 = u * u, t3 = t2 * u;
-        const d00 = 6 * t2 - 6 * u, d10 = 3 * t2 - 4 * u + 1, d01 = -6 * t2 + 6 * u, d11 = 3 * t2 - 2 * u;
-        const tx = d00 * pa.x + d10 * mA[0] + d01 * pb.x + d11 * mB[0];
-        const ty = d00 * pa.y + d10 * mA[1] + d01 * pb.y + d11 * mB[1];
-        const tz = d00 * pa.z + d10 * mA[2] + d01 * pb.z + d11 * mB[2];
-        let nx, ny, nz, tm;
-        if (naSlerp) {
-            let fw0 = 1 - u, fw1 = u;
-            if (naFs > 1e-6) {
-                fw0 = Math.sin((1 - u) * naFa) / naFs;
-                fw1 = Math.sin(u * naFa) / naFs;
-            }
-            nx = fw0 * s1[0] + fw1 * s2[0];
-            ny = fw0 * s1[1] + fw1 * s2[1];
-            nz = fw0 * s1[2] + fw1 * s2[2];
-            tm = len3(tx, ty, tz) || 1;
-            const td = (nx * tx + ny * ty + nz * tz) / (tm * tm);
-            nx -= tx * td; ny -= ty * td; nz -= tz * td;
-            const nl = len3(nx, ny, nz) || 1;
-            nx /= nl; ny /= nl; nz /= nl;
-        } else {
-            const h00 = 2 * t3 - 3 * t2 + 1, h10 = t3 - 2 * t2 + u, h01 = -2 * t3 + 3 * t2, h11 = t3 - t2;
-            nx = h00 * s1[0] + h10 * nTanA[0] + h01 * s2[0] + h11 * nTanB[0];
-            ny = h00 * s1[1] + h10 * nTanA[1] + h01 * s2[1] + h11 * nTanB[1];
-            nz = h00 * s1[2] + h10 * nTanA[2] + h01 * s2[2] + h11 * nTanB[2];
-            const m0 = len3(nx, ny, nz) || 1;
-            nx /= m0; ny /= m0; nz /= m0;
-            tm = len3(tx, ty, tz) || 1;
-        }
-        let bx = ty * nz - tz * ny;
-        let by = tz * nx - tx * nz;
-        let bz = tx * ny - ty * nx;
-        const bm = len3(bx, by, bz) || 1;
-        const ubx = bx / bm, uby = by / bm, ubz = bz / bm;
-        let hwU = hw, htU = ht;
-        if (profiled) {
-            const uu = u * u * (3 - 2 * u);
-            hwU = hwA + (hwB - hwA) * uu;
-            htU = htA + (htB - htA) * uu;
-        }
-        if (arrowHead) {
-            const v = afterSeam ? (u - arrowU) / (1 - arrowU) : 0;
-            hwU = afterSeam ? arrowBase * RICH_ARROW_W + (tipHW - arrowBase * RICH_ARROW_W) * v : arrowBase;
-        }
-        if (atRim) { hwU = hwRim; htU = htRim; }
-        else if (startStep && !dupRim) {
-            const uv = Math.min(1, u * nsub0);
-            const uu = uv * uv * (3 - 2 * uv);
-            hwU = hwRim + (hwU - hwRim) * uu;
-            htU = htRim + (htU - htRim) * uu;
-        }
-        bx = ubx * htU; by = uby * htU; bz = ubz * htU;
-        const wx = nx * hwU, wy = ny * hwU, wz = nz * hwU;
-        const c0 = project(q0[0] + wx + bx, q0[1] + wy + by, q0[2] + wz + bz);
-        const c1 = project(q0[0] + wx - bx, q0[1] + wy - by, q0[2] + wz - bz);
-        const c2 = project(q0[0] - wx + bx, q0[1] - wy + by, q0[2] - wz + bz);
-        const c3 = project(q0[0] - wx - bx, q0[1] - wy - by, q0[2] - wz - bz);
+        _drEvalStationCore(
+            pa, pb, mA, mB, nTanA, nTanB, s1, s2, q0, naSlerp,
+            profiled, hw, ht, hwA, hwB, htA, htB,
+            arrowHead, arrowBase, arrowU, tipHW, startStep, dupRim, nsub0, hwRim, htRim,
+            us[sk], sk, seamIdx, rimIdx
+        );
+        const c0 = project(_stC0x, _stC0y, _stC0z);
+        const c1 = project(_stC1x, _stC1y, _stC1z);
+        const c2 = project(_stC2x, _stC2y, _stC2z);
+        const c3 = project(_stC3x, _stC3y, _stC3z);
         if (!c0 || !c1 || !c2 || !c3) return NaN;
+        const tx = _stTx, ty = _stTy, tz = _stTz, tm = _stTm;
+        const nx = _stNx, ny = _stNy, nz = _stNz;
+        const ubx = _stUbx, uby = _stUby, ubz = _stUbz;
         let vx = 0, vy = 0, vz = 1;
         if (persp) {
             vx = -q0[0]; vy = -q0[1]; vz = fl - q0[2];
@@ -7954,7 +7936,7 @@ function _drEvalStations2D(
             mUb.push([ubx, uby, ubz]);
             mWa.push([nx, ny, nz]);
             mT.push([tx / tm, ty / tm, tz / tm]);
-            mHalf.push([hwU, htU, 0]);
+            mHalf.push([_stHw, _stHt, 0]);
         }
         if (centres) centres.push([q0[0], q0[1], q0[2]]);
         zSum += (c0[2] + c1[2] + c2[2] + c3[2]) * 0.25;
