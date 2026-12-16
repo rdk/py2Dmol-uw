@@ -286,7 +286,7 @@ function syncColormapTex(gl, cmapTexMap, name, reverse) {
     const revFlag = resolved ? (resolved.reversed ? 1.0 : 0.0) : (reverse ? 1.0 : 0.0);
     let rec = cmapTexMap.get(key);
     if (!rec) {
-        rec = { tex: gl.createTexture(), version: -1, hasAlpha: false, rev: 0.0 };
+        rec = { tex: gl.createTexture(), version: -1, hasAlpha: false, fwd: null, inv: null };
         cmapTexMap.set(key, rec);
     }
     if (rec.version !== ver) {
@@ -306,9 +306,13 @@ function syncColormapTex(gl, cmapTexMap, name, reverse) {
         }
         _uploadRgbaTex(gl, gl.TEXTURE5, rec.tex, 256, 1, lut, true);
         rec.version = ver;
+        rec.fwd = { tex: rec.tex, rev: 0.0, hasAlpha: rec.hasAlpha };
+        rec.inv = { tex: rec.tex, rev: 1.0, hasAlpha: rec.hasAlpha };
+    } else if (!rec.fwd) {
+        rec.fwd = { tex: rec.tex, rev: 0.0, hasAlpha: rec.hasAlpha };
+        rec.inv = { tex: rec.tex, rev: 1.0, hasAlpha: rec.hasAlpha };
     }
-    rec.rev = revFlag;
-    return rec;
+    return revFlag > 0.5 ? rec.inv : rec.fwd;
 }
 
 function syncResPaletteTex(gl, resPalMap, renderer) {

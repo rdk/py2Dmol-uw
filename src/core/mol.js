@@ -224,7 +224,7 @@ const py2dmolScheduler = (window.py2dmolScheduler = window.py2dmolScheduler || (
             if (!v) return;
             viewers.add(v);
             if (viewers.size >= 2 && v._gpuDirectMode !== 'blit' && v._gpuDirectMode !== 'scratch'
-                && !(v.renderer && v.renderer.useGPU === false)) {
+                && v.useGPU !== false && !(v.renderer && v.renderer.useGPU === false)) {
                 const G = (typeof window !== 'undefined') ? window.py2dmolCartoonGPU : null;
                 if (G && typeof G.prewarmVO === 'function') G.prewarmVO();
             }

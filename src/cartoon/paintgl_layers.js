@@ -459,6 +459,7 @@ window.py2dmolLayers = {
             bucket = fboByHandle.get(params.fbo) || _ensureSceneFbo(gl, params.w, params.h, false);
             if (!bucket) return false;
         }
+        const pts = _pts();
         try {
             if (bucket) {
                 if (bucket.msaaFbo && params.fbo === bucket.msaaFbo) {
@@ -480,7 +481,6 @@ window.py2dmolLayers = {
 
             const aux = _aux();
             const surf = _surf();
-            const pts = _pts();
             const shared = _sharedCtx();
 
             const surfs = surf.collectSurfaces(renderer, _surfsScratch);
@@ -583,6 +583,7 @@ window.py2dmolLayers = {
             }
             return true;
         } finally {
+            if (pts && typeof pts.clearPassesScratch === 'function') pts.clearPassesScratch();
             _surfsScratch.length = 0;
             _opaqueSurfs.length = 0;
             _wireSurfs.length = 0;
@@ -701,11 +702,17 @@ window.py2dmolLayers = {
             p.clip = B.getClip();
             p.clipPlanes = clipPlanesNow;
             this.compositeAndPresent(renderer, p);
-            p.fbo = null; p.rot = null; p.centre = null; p.zRange = null; p.paper = null; p.clip = null; p.clipPlanes = null;
             renderer._viewScale = scale / (ratio || 1);
             B.finishRenderTarget(renderer, ctx, null, targetInfo);
             return true;
         } finally {
+            _layerPassScratch.fbo = null;
+            _layerPassScratch.rot = null;
+            _layerPassScratch.centre = null;
+            _layerPassScratch.zRange = null;
+            _layerPassScratch.paper = null;
+            _layerPassScratch.clip = null;
+            _layerPassScratch.clipPlanes = null;
             _restoreGLState(gl);
         }
     },

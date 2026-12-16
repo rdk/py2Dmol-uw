@@ -68,6 +68,12 @@ module.exports = function loadMockGL(treeOrOpts, maybeOpts) {
         const t = {};
         const mk = (kind) => () => {
             const o = { kind, id: state.nextId++, ctx: gl };
+            if (kind === 'Program') {
+                o.shaders = [];
+                o.uniforms = Object.create(null);
+            } else if (kind === 'Shader') {
+                o.src = '';
+            }
             st.live.add(o);
             log.push(['create' + kind, o.id]);
             return o;
@@ -100,9 +106,17 @@ module.exports = function loadMockGL(treeOrOpts, maybeOpts) {
         };
         t.getExtension = (n) => (opts.ext && opts.ext[n]) || null;
         t.getContextAttributes = () => ({ antialias: true });
+        t.shaderSource = (sh, src) => {
+            if (sh) sh.src = String(src || '');
+            log.push(['shaderSource', sh && sh.id, sh ? sh.src.length : 0]);
+        };
+        t.attachShader = (prog, sh) => {
+            if (prog && prog.shaders && sh) prog.shaders.push(sh);
+            log.push(['attachShader', prog && prog.id, sh && sh.id]);
+        };
         t.getProgramParameter = (prog, pname) => {
             if (pname === KNOWN.LINK_STATUS && opts.linkFail) {
-                if (typeof opts.linkFail === 'function') return !opts.linkFail(prog);
+                if (typeof opts.linkFail === 'function') return !opts.linkFail(prog, (prog && prog.shaders) || []);
                 return false;
             }
             return true;
@@ -119,6 +133,10 @@ module.exports = function loadMockGL(treeOrOpts, maybeOpts) {
         t.getUniformLocation = (p, name) => {
             log.push(['getUniformLocation', p && p.id, name]);
             return { p, name };
+        };
+        t.uniform1f = (loc, v) => {
+            if (loc && loc.p && loc.p.uniforms) loc.p.uniforms[loc.name] = v;
+            log.push(['uniform1f', loc, v]);
         };
         let attr = 0;
         t.getAttribLocation = (p, name) => {

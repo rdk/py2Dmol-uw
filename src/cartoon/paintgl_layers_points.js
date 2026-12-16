@@ -15,6 +15,8 @@ if (typeof window === 'undefined') return;
 let progPointsNoDepth = null;
 let progPointsDepth = null;
 let progsFailed = false;
+let depthProgFailed = false;
+let noDepthProgFailed = false;
 let locsNoDepth = null;
 let locsDepth = null;
 let consDepthChecked = false;
@@ -154,18 +156,33 @@ function _ensurePointVariant(gl, needDepth) {
     if (!_ensurePointBuffers(gl, _frameAux)) { progsFailed = true; return null; }
 
     if (needDepth) {
+        if (depthProgFailed) return null;
         if (!progPointsDepth) {
             if (!consDepthChecked) {
                 hasConsDepth = !!gl.getExtension('EXT_conservative_depth');
                 consDepthChecked = true;
             }
-            const res = _frameB.linkProgs([[
+            let res = _frameB.linkProgs([[
                 'layersPointsDepth',
                 S.POINT_VS,
                 S.buildPointFS(_frameB.CLIP_GLSL, { writeDepth: true, conservativeDepth: hasConsDepth }),
             ]], true);
+            if ((!res || !res.prog) && hasConsDepth) {
+                if (typeof console !== 'undefined' && console.warn) {
+                    console.warn('point cloud conservative-depth shader failed, retrying without extension:', res && res.error);
+                }
+                hasConsDepth = false;
+                res = _frameB.linkProgs([[
+                    'layersPointsDepth',
+                    S.POINT_VS,
+                    S.buildPointFS(_frameB.CLIP_GLSL, { writeDepth: true, conservativeDepth: false }),
+                ]], true);
+            }
             if (!res || !res.prog) {
-                progsFailed = true;
+                if (typeof console !== 'undefined' && console.warn) {
+                    console.warn('point cloud depth shader link failed:', res && res.error);
+                }
+                depthProgFailed = true;
                 return null;
             }
             progPointsDepth = res.prog;
@@ -179,6 +196,7 @@ function _ensurePointVariant(gl, needDepth) {
         return { prog: progPointsDepth, locs: locsDepth };
     }
 
+    if (noDepthProgFailed) return null;
     if (!progPointsNoDepth) {
         const res = _frameB.linkProgs([[
             'layersPointsNoDepth',
@@ -186,7 +204,10 @@ function _ensurePointVariant(gl, needDepth) {
             S.buildPointFS(_frameB.CLIP_GLSL, { writeDepth: false }),
         ]], true);
         if (!res || !res.prog) {
-            progsFailed = true;
+            if (typeof console !== 'undefined' && console.warn) {
+                console.warn('point cloud no-depth shader link failed:', res && res.error);
+            }
+            noDepthProgFailed = true;
             return null;
         }
         progPointsNoDepth = res.prog;
@@ -735,6 +756,17 @@ const _passesScratch = {
     frontClouds: [], frontSyncs: [],
 };
 
+function clearPassesScratch() {
+    _passesScratch.opaqueClouds.length = 0;
+    _passesScratch.opaqueSyncs.length = 0;
+    _passesScratch.transClouds.length = 0;
+    _passesScratch.transSyncs.length = 0;
+    _passesScratch.glowClouds.length = 0;
+    _passesScratch.glowSyncs.length = 0;
+    _passesScratch.frontClouds.length = 0;
+    _passesScratch.frontSyncs.length = 0;
+}
+
 function collectPasses(gl, renderer, aux, shared) {
     const out = _passesScratch;
     const opaqueClouds = out.opaqueClouds; opaqueClouds.length = 0;
@@ -862,7 +894,9 @@ function resetGL(gl, canDel) {
         for (const c of cloudGlMap.values()) _deleteCloudRec(gl, c);
     }
     progPointsNoDepth = null; progPointsDepth = null;
-    progsFailed = false; locsNoDepth = null; locsDepth = null;
+    progsFailed = false; depthProgFailed = false; noDepthProgFailed = false;
+    locsNoDepth = null; locsDepth = null;
+    clearPassesScratch();
     consDepthChecked = false; hasConsDepth = false;
     pointVao = null; quadCornerVbo = null; quadIbo = null; sharedOrderVbo = null; sharedOrderCap = 0;
     lastOrderUploadOwner = null; lastOrderUploadKey = ''; lastOrderUploadLen = 0;
@@ -885,6 +919,13 @@ function count() {
 window.py2dmolLayerPoints = {
     ensurePrograms,
     collectPasses,
+    clearPassesScratch,
+    passesScratchCount: () => (
+        _passesScratch.opaqueClouds.length + _passesScratch.transClouds.length
+        + _passesScratch.glowClouds.length + _passesScratch.frontClouds.length
+        + _passesScratch.opaqueSyncs.length + _passesScratch.transSyncs.length
+        + _passesScratch.glowSyncs.length + _passesScratch.frontSyncs.length
+    ),
     bindFrameUniforms,
     drawUnsortedClouds,
     drawSortedPass,

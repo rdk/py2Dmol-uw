@@ -495,6 +495,32 @@ assert.strictEqual(typeof sb.window.py2dmolCartoonGPU.__internals.bucketDim, 'fu
 assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(256), 256);
 assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(512), 512);
 assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(600), 1024);
-assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(1200), 2048);
-assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(2200), 4096);
-console.log('host_interface: ok');
+    assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(1200), 2048);
+    assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(2200), 4096);
+
+    // GL-18: scheduler must skip prewarmVO when registered viewers have useGPU: false
+    {
+        const prevPrewarmVO = sb.window.py2dmolCartoonGPU.prewarmVO;
+        let prewarmCalls = 0;
+        sb.window.py2dmolCartoonGPU.prewarmVO = () => { prewarmCalls++; return false; };
+        const fakeOffA = {
+            useGPU: false, _gpuDirectMode: 'auto', canvas: null,
+            autoRotate: false, isSpinning: false, isOrientAnimating: false,
+            _orientAnim: null, _cameraMotion: null, _pendingReason: null,
+        };
+        const fakeOffB = Object.assign({}, fakeOffA);
+        const fakeOnA = Object.assign({}, fakeOffA, { useGPU: true });
+        try {
+            sb.window.py2dmolScheduler.register(fakeOffA);
+            sb.window.py2dmolScheduler.register(fakeOffB);
+            assert.strictEqual(prewarmCalls, 0, 'GL-18: useGPU=false viewers must not trigger prewarmVO');
+            sb.window.py2dmolScheduler.register(fakeOnA);
+            assert.strictEqual(prewarmCalls, 1, 'GL-18 control: useGPU=true multi-viewer triggers prewarmVO');
+        } finally {
+            sb.window.py2dmolScheduler.unregister(fakeOffA);
+            sb.window.py2dmolScheduler.unregister(fakeOffB);
+            sb.window.py2dmolScheduler.unregister(fakeOnA);
+            sb.window.py2dmolCartoonGPU.prewarmVO = prevPrewarmVO;
+        }
+    }
+    console.log('host_interface: ok');
