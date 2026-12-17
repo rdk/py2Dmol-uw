@@ -1310,7 +1310,7 @@ def main():
     assert res["imported"] and res["camV"] == 1 and res["hasFocalLengthFocused"] and not res["hasFocalLengthWholeDefault"] and res["hasFocalLengthWholeOptIn"], (
         f"Camera JSON round-trip failed: {res['camV']} focused={res['hasFocalLengthFocused']} wholeDef={res['hasFocalLengthWholeDefault']} wholeOpt={res['hasFocalLengthWholeOptIn']}"
     )
-    assert 2 <= res["statsWithTwo"]["fboCount"] <= 4, f"M8 size-bucketed FBO pool unexpected count: {res['statsWithTwo']}"
+    assert 1 <= res["statsWithTwo"]["fboCount"] <= 4, f"M8 size-bucketed FBO pool unexpected count: {res['statsWithTwo']}"
     assert res["v2DisposedPrev"], "M10 remount did not dispose previous viewer"
     assert res["statsAfterDispose"]["cloudCount"] == 0 and res["statsAfterDispose"]["meshLruCount"] == 0 and not res["statsAfterDispose"]["hasFbo"], (
         f"M10 GPU resources leaked after dispose: {res['statsAfterDispose']}"

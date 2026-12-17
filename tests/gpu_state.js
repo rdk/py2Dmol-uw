@@ -589,7 +589,10 @@ function mkTestMesh(vertCount) {
     for (const v of viewers) {
         assert.strictEqual(H.G.render(v, v.ctx, v.canvas.width, v.canvas.height, cols), true);
     }
-    assert.strictEqual(H.Layers.stats().fboCount, 3, 'GL-1: 3 distinct FBO buckets allocated for 3 pane sizes');
+    const multiStats = H.Layers.stats();
+    assert.strictEqual(multiStats.fboCount, 1, `GL-1: 3 ascending pane sizes must coalesce into high-water FBO bucket, got ${multiStats.fboCount}`);
+    assert.strictEqual(multiStats.fboW, 600, `GL-1: expected high-water fboW=600, got ${multiStats.fboW}`);
+    assert.strictEqual(multiStats.fboH, 400, `GL-1: expected high-water fboH=400, got ${multiStats.fboH}`);
     H.log.length = 0;
     for (let f = 0; f < 10; f++) {
         for (const v of viewers) {
@@ -608,6 +611,12 @@ function mkTestMesh(vertCount) {
         assert.strictEqual(b[7], 300, `GL-1: MSAA blit dx1 must equal params.w (300), got ${b[7]}`);
         assert.strictEqual(b[8], 200, `GL-1: MSAA blit dy1 must equal params.h (200), got ${b[8]}`);
     }
+    // Standalone surface at smaller viewport reuses the same unified bucket without creating a :0 duplicate
+    viewers[0]._surfaceLayers.get('s0').hideCartoon = true;
+    H.log.length = 0;
+    assert.strictEqual(H.Layers.renderStandalone(viewers[0], viewers[0].ctx, 300, 200), true);
+    assert.strictEqual(H.log.filter((e) => e[0] === 'createFramebuffer').length, 0, 'GL-1: standalone reuses MSAA bucket');
+    assert.strictEqual(H.Layers.stats().fboCount, 1, 'GL-1: standalone keeps fboCount === 1');
 
     // Exact-first FBO sizing under low pool pressure (600x520 stays 600x520, not 640x640)
     const HExact = loadMockGL({ layers: true });

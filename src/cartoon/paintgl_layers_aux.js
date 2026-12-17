@@ -562,10 +562,18 @@ function drawPlanarClipCaps(gl, ctx) {
 
     // Pass A: rasterize front/back parity mask once across all active clip planes for this surface
     gl.bindFramebuffer(gl.FRAMEBUFFER, bucket.capMaskFbo);
-    gl.disable(gl.SCISSOR_TEST);
     gl.viewport(0, 0, params.w, params.h);
+    if (bucket.w > params.w || bucket.h > params.h) {
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(0, 0, params.w, params.h);
+    } else {
+        gl.disable(gl.SCISSOR_TEST);
+    }
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
+    if (bucket.w > params.w || bucket.h > params.h) {
+        gl.disable(gl.SCISSOR_TEST);
+    }
     gl.disable(gl.CULL_FACE);
     gl.disable(gl.DEPTH_TEST);
     gl.depthMask(false);

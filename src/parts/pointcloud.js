@@ -356,6 +356,15 @@ function _rayAabbInterval(ox, oy, oz, dx, dy, dz, bx0, by0, bz0, bx1, by1, bz1) 
     return [tmin, tmax];
 }
 
+function _sameFloat32Array(a, b) {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+        if (a[i] !== b[i]) return false;
+    }
+    return true;
+}
+
 function _raySphereHitViewT(ox, oy, oz, dx, dy, dz, px, py, pz, r) {
     const mx = px - ox, my = py - oy, mz = pz - oz;
     const b = mx * dx + my * dy + mz * dz;
@@ -448,6 +457,10 @@ function _raySphereHitViewT(ox, oy, oz, dx, dy, dz, px, py, pz, r) {
             const vmax = (typeof spec.vmax === 'number' && Number.isFinite(spec.vmax)) ? spec.vmax : (chRec ? chRec.max : 1);
             const sc = _parseRgba255(spec.solidColor || [64, 184, 255], [64, 184, 255, 255]);
 
+            if (!this._pointLayers) this._pointLayers = new Map();
+            const prev = this._pointLayers.get(key) || null;
+            const samePositions = !!(prev && _sameFloat32Array(prev.positions, positions));
+
             const recSeq = _nextCloudSeq++;
             const rec = {
                 id: key,
@@ -478,14 +491,13 @@ function _raySphereHitViewT(ox, oy, oz, dx, dy, dz, px, py, pz, r) {
                 depthMode: spec.depthMode === 'front' ? 'front' : 'scene',
                 space: spec.space === 'view' ? 'view' : 'world',
                 visible: spec.visible !== false,
-                geomVersion: recSeq,
+                geomVersion: samePositions ? prev.geomVersion : recSeq,
                 styleVersion: 1,
                 grid: null,
             };
 
             rec.bounds = _computeCloudBounds(positions, radii, radius, rec.sizeScale);
-            if (!this._pointLayers) this._pointLayers = new Map();
-            if (this._pointLayers.has(key)) {
+            if (prev) {
                 const layers = (typeof window !== 'undefined') ? window.py2dmolLayers : null;
                 if (layers && typeof layers.releaseCloud === 'function') layers.releaseCloud(this, key);
             }
@@ -496,12 +508,17 @@ function _raySphereHitViewT(ox, oy, oz, dx, dy, dz, px, py, pz, r) {
                     if (st.source === 'isosurface' && st.isoSpec && st.isoSpec.cloudId === key
                         && typeof this.setSurface === 'function') {
                         void this.setSurface(sid, st).catch(() => {});
-                    } else if (st.projection && st.projection.cloudId === key && st.mesh) {
-                        void this.projectPointCloudToSurface(
-                            key,
-                            st.projection.channel,
-                            Object.assign({}, st.projection.opts, { surfaceId: sid, sync: !!(spec && spec.sync), _reproject: true })
-                        ).catch(() => {});
+                    } else if (spec.reproject !== false && st.projection && st.projection.cloudId === key && st.mesh) {
+                        const prevCh = prev && prev.channels && prev.channels[st.projection.channel];
+                        const nextCh = rec.channels && rec.channels[st.projection.channel];
+                        const sameProjData = samePositions && prevCh && nextCh && _sameFloat32Array(prevCh.values, nextCh.values);
+                        if (!sameProjData) {
+                            void this.projectPointCloudToSurface(
+                                key,
+                                st.projection.channel,
+                                Object.assign({}, st.projection.opts, { surfaceId: sid, sync: !!(spec && spec.sync), _reproject: true })
+                            ).catch(() => {});
+                        }
                     }
                 }
             }
@@ -728,7 +745,7 @@ function _raySphereHitViewT(ox, oy, oz, dx, dy, dz, px, py, pz, r) {
             const pow = (opts.power > 0) ? opts.power : 2;
             const mk = (opts.maxNeighbors > 0) ? (opts.maxNeighbors | 0) : 12;
             const cs = (opts.cellSize > 0) ? opts.cellSize : 4.0;
-            const cacheKey = `s:${meshId}:c:${rec.id}:${rec.seq}:${rec.geomVersion}:${cut}:${eps}:${pow}:${mk}:${cs}`;
+            const cacheKey = `s:${meshId}:c:${rec.id}:${rec.geomVersion}:${cut}:${eps}:${pow}:${mk}:${cs}`;
             const projSpec = {
                 cacheKey,
                 surfPositions: surf.mesh.positions,

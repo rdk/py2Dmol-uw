@@ -13149,6 +13149,7 @@ function syncGroupObservers(g) {
 
 function freezeGroupFrames(g) {
     if (!g || activeDirectGroup !== g || !directGroupShown || !appCv) return;
+    if (gl && typeof gl.flush === 'function') gl.flush();
     for (const v of g.viewers) {
         const cv = v && v.canvas;
         const ctx = v && v.ctx;
@@ -14493,6 +14494,7 @@ function keepOwnerFrame(renderer) {
     if (!directShown || !appCv || !directOwner || directOwner === renderer) return;
     const ctx = directOwner.ctx;
     if (ctx && ctx.drawImage) {
+        if (gl && typeof gl.flush === 'function') gl.flush();
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
@@ -14558,7 +14560,10 @@ function blitApp(ctx, sx, sy, sw, sh) {
     const oy = Math.max(0, appCv.height - ((sy || 0) + dh));
     const cw = Math.min(dw, Math.max(0, appCv.width - ox));
     const ch = Math.min(dh, Math.max(0, appCv.height - oy));
-    if (cw > 0 && ch > 0) ctx.drawImage(appCv, ox, oy, cw, ch, 0, 0, dw, dh);
+    if (cw > 0 && ch > 0) {
+        if (gl && typeof gl.flush === 'function') gl.flush();
+        ctx.drawImage(appCv, ox, oy, cw, ch, 0, 0, dw, dh);
+    }
     ctx.restore();
     return true;
 }

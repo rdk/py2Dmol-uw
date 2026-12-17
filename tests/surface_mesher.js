@@ -2254,6 +2254,42 @@ function makeRenderer(frames) {
                 if (mDef.positions[i] !== mZero.positions[i]) { diffZero = true; break; }
             }
             assert(diffZero, 'SURF-14: smoothPasses: 0 skips smoothing vs default 1 pass');
+
+            // SURF-18: setPointCloud preserves geomVersion on identical positions and skips auto-reproject with reproject: false
+            {
+                const rPc = makeRenderer([mkSmallFrame(130)]);
+                await rPc.setSurface({ preset: 'coarse', sync: true });
+                rPc.setPointCloud('pc_gv', {
+                    positions: [[41, 1, 0], [45, 1, 0], [49, 1, 0]],
+                    channels: { s: [0.2, 0.5, 0.8] },
+                    activeChannel: 's',
+                });
+                const gv1 = rPc._pointLayers.get('pc_gv').geomVersion;
+                await rPc.projectPointCloudToSurface('pc_gv', 's', { sync: true });
+                const projBefore = Float32Array.from(rPc._surfaceLayers.get('default').projection.vals);
+                rPc.setPointCloud('pc_gv', {
+                    positions: [[41, 1, 0], [45, 1, 0], [49, 1, 0]],
+                    channels: { s: [0.9, 0.9, 0.9] },
+                    activeChannel: 's',
+                    reproject: false,
+                });
+                const gv2 = rPc._pointLayers.get('pc_gv').geomVersion;
+                assert.strictEqual(gv2, gv1, 'SURF-18: identical positions preserve geomVersion for KNN cache reuse');
+                assert.deepStrictEqual(
+                    Array.from(rPc._surfaceLayers.get('default').projection.vals),
+                    Array.from(projBefore),
+                    'SURF-18: reproject: false skips automatic background reprojection'
+                );
+                rPc.setPointCloud('pc_gv', {
+                    positions: [[41, 1, 0], [46, 1, 0], [49, 1, 0]],
+                    channels: { s: [0.9, 0.9, 0.9] },
+                    activeChannel: 's',
+                    reproject: false,
+                });
+                assert.notStrictEqual(rPc._pointLayers.get('pc_gv').geomVersion, gv1,
+                    'SURF-18: changed positions bump geomVersion');
+                rPc.dispose();
+            }
         }
         sandbox.window.__surfaceStamps = prevStamps;
     }

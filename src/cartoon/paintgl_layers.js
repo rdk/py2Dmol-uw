@@ -120,10 +120,12 @@ const _layerPassScratch = {
     clip: null, clipPlanes: null, _vpOrgX: 0, _vpOrgY: 0, _hasOpaqueDepth: false,
 };
 
-const MAX_FBO_BUCKETS = 8;
-const HARD_MAX_FBO_BUCKETS = 16;
-const MAX_FBO_POOL_BYTES = 256 * 1024 * 1024;
-const HARD_MAX_FBO_POOL_BYTES = 384 * 1024 * 1024;
+const MAX_FBO_BUCKETS = 4;
+const HARD_MAX_FBO_BUCKETS = 8;
+const MAX_FBO_POOL_BYTES = 128 * 1024 * 1024;
+const HARD_MAX_FBO_POOL_BYTES = 256 * 1024 * 1024;
+const FBO_REUSE_AREA_RATIO = 4;
+const FBO_REUSE_MIN_PIXELS = 1280 * 1024;
 const fboPool = new Map();
 const fboByHandle = new WeakMap();
 const fboCycleRenderers = new Set();
@@ -223,7 +225,10 @@ function _canDeleteGL(gl) {
 }
 
 function _deleteFboBucket(glNow, b) {
-    if (!b || !glNow) return;
+    if (!b) return;
+    if (b.fbo) fboByHandle.delete(b.fbo);
+    if (b.msaaFbo) fboByHandle.delete(b.msaaFbo);
+    if (!glNow) return;
     try { if (b.msaaFbo) glNow.deleteFramebuffer(b.msaaFbo); } catch (_) {}
     try { if (b.msaaColRb) glNow.deleteRenderbuffer(b.msaaColRb); } catch (_) {}
     try { if (b.msaaDepthRb) glNow.deleteRenderbuffer(b.msaaDepthRb); } catch (_) {}
@@ -330,42 +335,77 @@ function _ensureDepthFbo(gl, fbo, depthTex, dummyCol, w, h) {
     return { f, dt, colRb };
 }
 
+function _attachMsaaToBucket(gl, b, B) {
+    if (!gl || !b || b.msaaFbo) return;
+    const isSw = !!(B && B.isSoftwareGL && B.isSoftwareGL());
+    const ctxAttrs = (!isSw && typeof gl.getContextAttributes === 'function') ? gl.getContextAttributes() : null;
+    const allowMsaa = !isSw && (!ctxAttrs || ctxAttrs.antialias !== false);
+    const maxSamples = allowMsaa && typeof gl.renderbufferStorageMultisample === 'function'
+        ? (gl.getParameter(gl.MAX_SAMPLES) | 0) : 0;
+    const targetSamples = Math.min(4, maxSamples);
+    if (targetSamples < 2) return;
+    const msaaFbo = gl.createFramebuffer();
+    const msaaColRb = gl.createRenderbuffer();
+    const msaaDepthRb = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, msaaColRb);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, targetSamples, gl.RGBA8, b.w, b.h);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, msaaDepthRb);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, targetSamples, gl.DEPTH_COMPONENT24, b.w, b.h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, msaaFbo);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, msaaColRb);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, msaaDepthRb);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) {
+        b.msaaFbo = msaaFbo;
+        b.msaaColRb = msaaColRb;
+        b.msaaDepthRb = msaaDepthRb;
+        b.samples = targetSamples;
+        fboByHandle.set(msaaFbo, b);
+        _recordFboPeak(gl, b.key);
+    } else {
+        try { gl.deleteFramebuffer(msaaFbo); gl.deleteRenderbuffer(msaaColRb); gl.deleteRenderbuffer(msaaDepthRb); } catch (_) {}
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+}
+
+function _fboCanServe(candW, candH, reqW, reqH) {
+    if (candW < reqW || candH < reqH) return false;
+    const candPx = candW * candH;
+    const reqPx = reqW * reqH;
+    return candPx <= Math.max(reqPx * FBO_REUSE_AREA_RATIO, FBO_REUSE_MIN_PIXELS);
+}
+
 function _ensureSceneFbo(gl, w, h, wantMsaa, B) {
     const maxDim = (B && typeof B.maxBackingDim === 'function') ? B.maxBackingDim() : 4096;
     const ew = Math.min(maxDim, Math.max(1, Math.round(w)));
     const eh = Math.min(maxDim, Math.max(1, Math.round(h)));
-    const msaaSuffix = wantMsaa ? ':1' : ':0';
-    const exactKey = `${ew}x${eh}${msaaSuffix}`;
+    const exactKey = `${ew}x${eh}`;
     let bw = ew, bh = eh, key = exactKey;
-    let b = fboPool.get(exactKey);
+    let b = fboPool.get(exactKey) || null;
     if (!b) {
-        const qw = _fboBucketDim(ew, B);
-        const qh = _fboBucketDim(eh, B);
-        const qKey = `${qw}x${qh}${msaaSuffix}`;
-        const qb = qKey !== exactKey ? fboPool.get(qKey) : null;
-        const estBytes = _estimateSceneFboBytes(ew, eh, wantMsaa);
-        const underPressure =
-            fboPool.size >= MAX_FBO_BUCKETS ||
-            (fboPool.size > 0 && (_currentFboBytes() + estBytes) > MAX_FBO_POOL_BYTES);
-        if (qb) {
-            bw = qw; bh = qh; key = qKey; b = qb;
-        } else if (underPressure) {
-            let bestCand = null;
-            let bestPx = Infinity;
-            for (const cand of fboPool.values()) {
-                if (!cand || !cand.key || !cand.key.endsWith(msaaSuffix)) continue;
-                if (cand.w >= ew && cand.h >= eh && cand.w <= qw && cand.h <= qh) {
-                    const px = cand.w * cand.h;
-                    if (px < bestPx) {
-                        bestPx = px;
-                        bestCand = cand;
-                    }
-                }
+        let bestCand = null;
+        let bestPx = Infinity;
+        for (const cand of fboPool.values()) {
+            if (!cand || !_fboCanServe(cand.w, cand.h, ew, eh)) continue;
+            const px = cand.w * cand.h;
+            if (px < bestPx) {
+                bestPx = px;
+                bestCand = cand;
             }
-            if (bestCand) {
-                bw = bestCand.w; bh = bestCand.h; key = bestCand.key; b = bestCand;
-            } else {
+        }
+        if (bestCand) {
+            bw = bestCand.w; bh = bestCand.h; key = bestCand.key; b = bestCand;
+        } else {
+            const estBytes = _estimateSceneFboBytes(ew, eh, wantMsaa);
+            const underPressure =
+                fboPool.size >= MAX_FBO_BUCKETS ||
+                (fboPool.size > 0 && (_currentFboBytes() + estBytes) > MAX_FBO_POOL_BYTES);
+            if (underPressure) {
+                const qw = _fboBucketDim(ew, B);
+                const qh = _fboBucketDim(eh, B);
+                const qKey = `${qw}x${qh}`;
                 bw = qw; bh = qh; key = qKey;
+                b = fboPool.get(qKey) || null;
             }
         }
     }
@@ -374,6 +414,9 @@ function _ensureSceneFbo(gl, w, h, wantMsaa, B) {
         if (key !== lastBucketKey) {
             fboPool.delete(key);
             fboPool.set(key, b);
+        }
+        if (wantMsaa && !b.msaaFbo) {
+            _attachMsaaToBucket(gl, b, B);
         }
     } else {
         const aux = _aux();
@@ -389,43 +432,23 @@ function _ensureSceneFbo(gl, w, h, wantMsaa, B) {
             try { gl.deleteFramebuffer(fbo); gl.deleteTexture(colorTex); gl.deleteTexture(depthTex); } catch (_) {}
             return null;
         }
-        let msaaFbo = null, msaaColRb = null, msaaDepthRb = null, samples = 0;
-        const isSw = !!(B && B.isSoftwareGL && B.isSoftwareGL());
-        const ctxAttrs = (!isSw && typeof gl.getContextAttributes === 'function') ? gl.getContextAttributes() : null;
-        const allowMsaa = wantMsaa && !isSw && (!ctxAttrs || ctxAttrs.antialias !== false);
-        const maxSamples = allowMsaa && typeof gl.renderbufferStorageMultisample === 'function'
-            ? (gl.getParameter(gl.MAX_SAMPLES) | 0) : 0;
-        const targetSamples = Math.min(4, maxSamples);
-        if (targetSamples >= 2) {
-            msaaFbo = gl.createFramebuffer();
-            msaaColRb = gl.createRenderbuffer();
-            msaaDepthRb = gl.createRenderbuffer();
-            gl.bindRenderbuffer(gl.RENDERBUFFER, msaaColRb);
-            gl.renderbufferStorageMultisample(gl.RENDERBUFFER, targetSamples, gl.RGBA8, bw, bh);
-            gl.bindRenderbuffer(gl.RENDERBUFFER, msaaDepthRb);
-            gl.renderbufferStorageMultisample(gl.RENDERBUFFER, targetSamples, gl.DEPTH_COMPONENT24, bw, bh);
-            gl.bindFramebuffer(gl.FRAMEBUFFER, msaaFbo);
-            gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, msaaColRb);
-            gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, msaaDepthRb);
-            gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
-            if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) {
-                samples = targetSamples;
-            } else {
-                try { gl.deleteFramebuffer(msaaFbo); gl.deleteRenderbuffer(msaaColRb); gl.deleteRenderbuffer(msaaDepthRb); } catch (_) {}
-                msaaFbo = null; msaaColRb = null; msaaDepthRb = null; samples = 0;
-            }
-        }
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         b = {
             key, w: bw, h: bh, lastCycle: fboCycleId, fbo, colorTex, depthTex,
-            msaaFbo, msaaColRb, msaaDepthRb, samples,
+            msaaFbo: null, msaaColRb: null, msaaDepthRb: null, samples: 0,
             frontFbo: null, frontDepthTex: null, frontDummyCol: null,
             peelFbo: null, peelDepthTex: null, peelDummyCol: null,
             capMaskFbo: null, capMaskTex: null,
         };
         fboPool.set(key, b);
         fboByHandle.set(fbo, b);
-        if (msaaFbo) fboByHandle.set(msaaFbo, b);
+        for (const [oldKey, oldB] of Array.from(fboPool.entries())) {
+            if (oldB && oldB !== b && _fboCanServe(bw, bh, oldB.w, oldB.h)) {
+                fboPool.delete(oldKey);
+                _deleteFboBucket(gl, oldB);
+            }
+        }
+        if (wantMsaa) _attachMsaaToBucket(gl, b, B);
         _recordFboPeak(gl, key);
     }
     lastBucketKey = key;
