@@ -50,6 +50,18 @@ NOISE_FLOOR_BY_UNIT = {
     "pct": 0.5,
     "zoom": 0.05,
 }
+NOISE_FLOOR_BY_METRIC = {
+    ("theme_toggle", "maxStallMs"): 20.0,
+    ("theme_toggle", "tbtMs"): 18.0,
+    ("theme_toggle", "loafMaxMs"): 20.0,
+    ("theme_toggle", "toDarkVisibleMs"): 20.0,
+    ("theme_toggle", "toLightVisibleMs"): 20.0,
+    ("sec5_feature_switch", "totalActiveMs"): 18.0,
+    ("sec5_feature_switch", "medSwitchMs"): 5.0,
+    ("sec1_recipe_switch", "medRecipeMs"): 12.0,
+    ("sec6_micro_and_sec7_grid", "gridSwitchMedMs"): 18.0,
+    ("sec6_micro_and_sec7_grid", "gridTotalMs"): 85.0,
+}
 ALL_SCENARIOS = (
     "cold_boot",
     "startup_idle",
@@ -1438,6 +1450,7 @@ def run_idle_window(ws, duration_sec):
 def run_visual_check(ws, save_dir=None, check_dir=None, max_mean_diff=2.5, max_pct_gt12=1.5):
     views = (
         ("pockets", "v-pockets"),
+        ("features", "v-features"),
         ("cmpA", "v-cmp-a"),
         ("cmpB", "v-cmp-b"),
         ("cmpC", "v-cmp-c"),
@@ -2344,7 +2357,7 @@ def run_steady_idle(ws, boot_heap_mb):
     return res
 
 
-def run_trial(meta, scenarios, backend, dpr, viewport, args):
+def run_trial(meta, scenarios, backend, dpr, viewport, args, multi_target=False):
     repo = meta["repo"]
     httpd, http_port = start_http_server(repo)
     cdp_port = free_port()
@@ -2378,12 +2391,19 @@ def run_trial(meta, scenarios, backend, dpr, viewport, args):
         env_info["cpuThrottle"] = args.cpu_throttle
         boot_heap = results["cold_boot"].get("jsHeapMB", 0.0)
 
+        save_dir = os.path.join(args.save_pixels, meta["label"]) if (args.save_pixels and multi_target) else args.save_pixels
+        check_dir = args.check_pixels
+        if args.check_pixels and multi_target:
+            sub_dir = os.path.join(args.check_pixels, meta["label"])
+            if os.path.isdir(sub_dir):
+                check_dir = sub_dir
+
         dispatch = {
             "startup_idle": lambda: run_idle_window(ws, 0.50),
             "visual_check": lambda: run_visual_check(
                 ws,
-                save_dir=args.save_pixels,
-                check_dir=args.check_pixels,
+                save_dir=save_dir,
+                check_dir=check_dir,
                 max_mean_diff=args.pixel_max_mean_diff,
                 max_pct_gt12=args.pixel_max_pct_gt12,
             ),
@@ -2601,7 +2621,7 @@ def check_against_baseline(cur_summary, base_path, target_label, max_reg_pct):
         if b is None or c is None:
             continue
         checked += 1
-        floor = NOISE_FLOOR_BY_UNIT.get(unit, 1.0)
+        floor = NOISE_FLOOR_BY_METRIC.get((sc, metric), NOISE_FLOOR_BY_UNIT.get(unit, 1.0))
         if direction == "low":
             allowed = max(b * (1.0 + max_reg_pct / 100.0), b + floor)
             if c > allowed:
@@ -2684,11 +2704,11 @@ def main(argv=None):
                 f"({meta['gitSha']}, backend={backend}, dpr={dpr})...\n"
             )
             sys.stderr.flush()
-            tr = run_trial(meta, scenarios, backend, dpr, (vw, vh), args)
+            tr = run_trial(meta, scenarios, backend, dpr, (vw, vh), args, multi_target=(len(metas) > 1))
             if not args.no_verify:
                 vc = tr["scenarios"].get("visual_check")
-                if vc and vc.get("minNonBlankPct", 0.0) < 2.0:
-                    raise RuntimeError(f"{lbl}: visual_check minNonBlankPct={vc.get('minNonBlankPct')} < 2.0 ({vc})")
+                if vc and vc.get("minNonBlankPct", 0.0) < 20.0:
+                    raise RuntimeError(f"{lbl}: visual_check minNonBlankPct={vc.get('minNonBlankPct')} < 20.0 ({vc})")
                 s1 = tr["scenarios"].get("sec1_drag_spin")
                 if s1 and s1.get("rotDeltaDeg", 0.0) <= 5.0:
                     raise RuntimeError(f"{lbl}: sec1_drag_spin rotDeltaDeg={s1.get('rotDeltaDeg')} <= 5")

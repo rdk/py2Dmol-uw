@@ -2840,8 +2840,31 @@
     if (!codeEl) return;
     const clean = String(src || '').replace(/\r\n/g, '\n').replace(/\n+$/, '');
     codeEl.dataset.rawCode = clean;
+    const det = codeEl.closest ? codeEl.closest('details') : null;
+    if (det && !det.open) {
+      codeEl.dataset.hlDirty = '1';
+      if (!det.dataset.hlBound) {
+        det.dataset.hlBound = '1';
+        det.addEventListener('toggle', () => {
+          if (!det.open) return;
+          det.querySelectorAll('code[data-hl-dirty="1"]').forEach((el) => {
+            const raw = el.dataset.rawCode || '';
+            if (el.dataset.hlRendered !== raw) {
+              const lines = highlightJsCode(raw).split('\n');
+              el.innerHTML = lines.map((ln) => `<span class="code-line">${ln || ' '}</span>`).join('');
+              el.dataset.hlRendered = raw;
+            }
+            delete el.dataset.hlDirty;
+          });
+        });
+      }
+      return;
+    }
+    if (codeEl.dataset.hlRendered === clean && codeEl.dataset.hlDirty !== '1') return;
     const lines = highlightJsCode(clean).split('\n');
     codeEl.innerHTML = lines.map((ln) => `<span class="code-line">${ln || ' '}</span>`).join('');
+    codeEl.dataset.hlRendered = clean;
+    delete codeEl.dataset.hlDirty;
   }
 
   document.addEventListener('click', (e) => {
@@ -4428,7 +4451,7 @@
       await vPockets.setSurface({ style: 'fresnel', opacity: 0.36, preset: 'standard', colorMode: 'solid', solidColor: isDarkTheme ? '#7c8ba1' : '#b2bdd0', hideCartoon: false, excludeLigands: true });
       applyPockVisibilityAndContext();
       if (!preserveView) {
-        vPockets.orientToPocket('pockets', 1, { animate: true, padding: 1.32 });
+        vPockets.orientToPocket('pockets', 1, { animate: true, durationMs: 320, padding: 1.32 });
       }
     } else if (recipe === 'res-prob') {
       vPockets.clearSurface();
@@ -4896,6 +4919,7 @@
   let vFeatures = null;
   let activeFeatureKey = 'score';
   let featureCloudSeqSynced = 0;
+  let featLastTarget = null;
 
   function renderPackUi() {
     const grid = document.getElementById('packGrid');
@@ -5114,19 +5138,31 @@
     const tProj0 = performance.now();
     if (target === 'surfels') {
       vFeatures.clearSurface();
+      featLastTarget = 'surfels';
       setStructureGhostOpacity(vFeatures, 0);
       vFeatures.removePointCloud('feat-pockets-overlay');
       vFeatures.updatePointCloudStyle('feat', { visible: true, shape: 'surfel', radius: 0.44, opacity: 0.95 });
       document.getElementById('pillProj').textContent = 'IDW project: n/a (surfels)';
     } else {
-      setStructureGhostOpacity(vFeatures, 1);
+      if (featLastTarget !== target) setStructureGhostOpacity(vFeatures, 1);
       const hideCart = target !== 'fresnel';
-      await vFeatures.setSurface({
-        style: target === 'fresnel' ? 'fresnel' : 'shaded',
-        opacity: target === 'fresnel' ? 0.70 : 1.0,
-        preset: 'standard',
-        hideCartoon: hideCart,
-      });
+      const nextSurfStyle = target === 'fresnel' ? 'fresnel' : 'shaded';
+      const nextSurfOp = target === 'fresnel' ? 0.70 : 1.0;
+      if (!vFeatures.getSurface() || featLastTarget === 'surfels' || featLastTarget === null) {
+        await vFeatures.setSurface({
+          style: nextSurfStyle,
+          opacity: nextSurfOp,
+          preset: 'standard',
+          hideCartoon: hideCart,
+        });
+      } else if (featLastTarget !== target) {
+        vFeatures.updateSurfaceStyle({
+          style: nextSurfStyle,
+          opacity: nextSurfOp,
+          hideCartoon: hideCart,
+        });
+      }
+      featLastTarget = target;
       if (target === 'surf-pockets') {
         vFeatures.updatePointCloudStyle('feat', { visible: false });
         vFeatures.setPointCloud('feat-pockets-overlay', {
@@ -5278,6 +5314,9 @@
   let slabColorSrc = 'idw-score';
   let slabCloudVer = 0;
   let slabOrientP1 = false;
+  let slabLastProjSig = '';
+  let slabLastValidPct = 100;
+  let slabLastProjRange = { vmin: 0.02, vmax: 0.26 };
 
   async function mountSurfLabViewer(remountAtomMode) {
     const wrap = document.getElementById('v-surf-lab');
@@ -5295,10 +5334,31 @@
       ensureCartoonGpuStyle(vSurfLab);
       applyPositionColorsFast(vSurfLab, 'steel', null, getContextColorOverrides(true, true));
       applyHeroView(vSurfLab);
-      vSurfLab.setPointCloud('slab-cloud', makeCloudSpec({ visible: false }));
+      vSurfLab.setPointCloud('slab-cloud', makeCloudSpec({ visible: false, reproject: false }));
       slabCloudVer = state.channelVersion;
+      slabLastProjSig = '';
     }
     await updateSurfLab(true);
+  }
+
+  function updateSurfLabStyleOnly() {
+    if (!vSurfLab || !vSurfLab.getSurface()) {
+      void updateSurfLab(false);
+      return;
+    }
+    const style = getSegVal('slabStyleSeg');
+    const opacity = parseFloat(document.getElementById('slabOpacity').value);
+    const hideCartoon = document.getElementById('slabHideCartoon').checked;
+    const preset = document.getElementById('slabPreset').value;
+    const solidSteelHex = isDarkTheme ? '#7c8ba1' : '#b2bdd0';
+    vSurfLab.updateSurfaceStyle({
+      style,
+      opacity,
+      hideCartoon,
+      colorMode: slabColorSrc.startsWith('idw') ? 'scalar' : (slabColorSrc === 'solid-ao' ? 'solid' : 'residue'),
+      solidColor: solidSteelHex,
+    });
+    document.getElementById('tag-surf-lab').textContent = `Style: ${style} | Mode ${slabAtomMode} | ${preset}`;
   }
 
   async function updateSurfLab(remesh) {
@@ -5316,13 +5376,15 @@
       await ensurePackLoaded('geometry');
     }
     if (slabCloudVer !== state.channelVersion) {
-      vSurfLab.setPointCloud('slab-cloud', makeCloudSpec({ visible: false }));
+      vSurfLab.setPointCloud('slab-cloud', makeCloudSpec({ visible: false, reproject: false }));
       slabCloudVer = state.channelVersion;
+      slabLastProjSig = '';
     }
 
     const solidSteelHex = isDarkTheme ? '#7c8ba1' : '#b2bdd0';
     const tBuild = performance.now();
     if (remesh || !vSurfLab.getSurface()) {
+      slabLastProjSig = '';
       await vSurfLab.setSurface({
         style,
         opacity,
@@ -5349,30 +5411,44 @@
     let projRange = { vmin: 0.02, vmax: 0.26 };
     const idwCmap = slabColorSrc === 'idw-prot' ? 'coolwarm' : 'reds';
     const idwChannel = slabColorSrc === 'idw-prot' ? 'protrusion.protrusion' : 'score';
+    const sCur = vSurfLab.getSurface();
+    const meshSig = sCur ? `${sCur.vertexCount}:${sCur.triCount}:${slabAtomMode}:${preset}:${excludeLigands}` : '';
+    const projSig = `${meshSig}|${slabColorSrc}|${cutoff}|${power}|${maxNeighbors}|${slabCloudVer}`;
     if (slabColorSrc === 'idw-score' || slabColorSrc === 'idw-prot') {
-      applyPositionColorsFast(vSurfLab, 'steel', null, getContextColorOverrides(true, true));
-      projRange = computeRangeForFeature(idwChannel, 'auto');
-      const tP = performance.now();
-      const res = await vSurfLab.projectPointCloudToSurface('slab-cloud', idwChannel, {
-        sync: true,
-        colormap: idwCmap,
-        vmin: projRange.vmin,
-        vmax: projRange.vmax,
-        cutoff,
-        power,
-        maxNeighbors,
-      });
-      projMs = performance.now() - tP;
-      if (res && res.valid) {
-        let vc = 0;
-        for (let i = 0; i < res.valid.length; i++) if (res.valid[i] > 0) vc++;
-        validPct = (vc / Math.max(1, res.valid.length)) * 100;
+      if (remesh || projSig !== slabLastProjSig) {
+        applyPositionColorsFast(vSurfLab, 'steel', null, getContextColorOverrides(true, true));
+        projRange = computeRangeForFeature(idwChannel, 'auto');
+        const tP = performance.now();
+        const res = await vSurfLab.projectPointCloudToSurface('slab-cloud', idwChannel, {
+          sync: true,
+          colormap: idwCmap,
+          vmin: projRange.vmin,
+          vmax: projRange.vmax,
+          cutoff,
+          power,
+          maxNeighbors,
+        });
+        projMs = performance.now() - tP;
+        if (res && res.valid) {
+          let vc = 0;
+          for (let i = 0; i < res.valid.length; i++) if (res.valid[i] > 0) vc++;
+          validPct = (vc / Math.max(1, res.valid.length)) * 100;
+        }
+        slabLastProjSig = projSig;
+        slabLastValidPct = validPct;
+        slabLastProjRange = projRange;
+      } else {
+        validPct = slabLastValidPct;
+        projRange = slabLastProjRange;
       }
     } else if (slabColorSrc === 'res-pocket') {
+      slabLastProjSig = '';
       applyPositionColorsFast(vSurfLab, 'steel', buildResidueProbColorMap(true), getContextColorOverrides(true, true));
     } else if (slabColorSrc === 'res-prob') {
+      slabLastProjSig = '';
       applyPositionColorsFast(vSurfLab, 'steel', buildResidueProbColorMap(false), getContextColorOverrides(true, true));
     } else {
+      slabLastProjSig = '';
       applyPositionColorsFast(vSurfLab, 'steel', null, getContextColorOverrides(true, true));
     }
 
@@ -5510,11 +5586,21 @@
         colorMode: 'category',
         activeCategory: 'pharmacophore',
         visible: true,
+        reproject: false,
       }));
+      viewer._cmpMode = 'cat';
+      viewer._cmpCloudVer = state.channelVersion;
     } else {
-      setStructureGhostOpacity(viewer, 1);
-      viewer.setPointCloud('cmp-cloud', makeCloudSpec({ visible: false }));
-      await viewer.setSurface({ style: 'shaded', opacity: 1.0, preset: 'standard', hideCartoon: true });
+      const modeChanged = viewer._cmpMode !== 'scalar';
+      if (modeChanged) setStructureGhostOpacity(viewer, 1);
+      if (modeChanged || viewer._cmpCloudVer !== state.channelVersion || !viewer._pointLayers?.has('cmp-cloud')) {
+        viewer.setPointCloud('cmp-cloud', makeCloudSpec({ visible: false, reproject: false }));
+        viewer._cmpCloudVer = state.channelVersion;
+      }
+      if (modeChanged || !viewer.getSurface()) {
+        await viewer.setSurface({ style: 'shaded', opacity: 1.0, preset: 'standard', hideCartoon: true });
+      }
+      viewer._cmpMode = 'scalar';
       await viewer.projectPointCloudToSurface('cmp-cloud', activeKey, {
         colormap: activeMeta.cmap || 'reds',
         vmin,
@@ -5874,6 +5960,7 @@
   let vMicro = null;
   let currentMicroPocket = 1;
   let currentMicroMode = 'mold';
+  let microCloudVer = -1;
 
   function getExplicitSpecForPocket(key, posList, ownerArr, chainList) {
     const cacheKey = `${key}:${state.channelVersion}`;
@@ -6072,18 +6159,25 @@
     }
 
     // Keep micro-sas with activeCategory='pocket' for IDW projection and orientToPocket
-    const microCloudSpec = makeCloudSpec({
-      shape: 'sphere',
-      radius: 0.38,
-      opacity: 0.90,
-      visible: overlayMode === 'spheres',
-      colorMode: 'category',
-      activeCategory: 'pocket',
-    });
     const visMap = { 0: false };
     for (const p of state.predictions) visMap[p.id] = currentMicroMode === 'all-molds' ? true : (p.id === pocketObj.id);
-    microCloudSpec.categories.pocket.visible = visMap;
-    vMicro.setPointCloud('micro-sas', microCloudSpec);
+    if (microCloudVer === state.channelVersion && vMicro._pointLayers && vMicro._pointLayers.has('micro-sas')) {
+      vMicro.updatePointCloudStyle('micro-sas', { visible: overlayMode === 'spheres' });
+      vMicro.setPointCloudCategoryState('micro-sas', { visible: visMap, colors: pal });
+    } else {
+      const microCloudSpec = makeCloudSpec({
+        shape: 'sphere',
+        radius: 0.38,
+        opacity: 0.90,
+        visible: overlayMode === 'spheres',
+        colorMode: 'category',
+        activeCategory: 'pocket',
+        reproject: false,
+      });
+      microCloudSpec.categories.pocket.visible = visMap;
+      vMicro.setPointCloud('micro-sas', microCloudSpec);
+      microCloudVer = state.channelVersion;
+    }
 
     if (overlayMode === 'volsite' && state.channels['derived.dominantPharmacophore']) {
       const phAll = state.channels['derived.dominantPharmacophore'];
@@ -6227,7 +6321,7 @@
         vMicro.orient({ animate: false });
         applyHeroView(vMicro);
       } else {
-        vMicro.orientToPocket('micro-sas', pocketObj.id, { animate: animateFly, padding: 1.45, category: 'pocket' });
+        vMicro.orientToPocket('micro-sas', pocketObj.id, { animate: animateFly, durationMs: 320, padding: 1.45, category: 'pocket' });
       }
     }
 
@@ -6595,7 +6689,7 @@
         vGrid.orient({ animate: false });
         applyHeroView(vGrid);
       } else {
-        vGrid.orientToPocket('grid-cloud', Number(currentGridPocket), { animate: true, padding: 1.45, category: 'pocket' });
+        vGrid.orientToPocket('grid-cloud', Number(currentGridPocket), { animate: true, durationMs: 320, padding: 1.45, category: 'pocket' });
       }
     }
   }
@@ -8413,6 +8507,9 @@
     vBlobs = null;
     vAdv = null;
     featureCloudSeqSynced = 0;
+    featLastTarget = null;
+    slabLastProjSig = '';
+    microCloudVer = -1;
     cmpAutoUpgraded = false;
   }
 
@@ -8517,8 +8614,11 @@
               await mv.setSurface(resolved.surface);
               mv.setCamera(resolved.camera.state, { animate: resolved.camera.animate });
             } else {
-              mv.updateSurfaceStyle({ solidColor: resolved.surface.solidColor });
-              mv.setPointCloudCategoryState(resolved.pointCloud.id, { categoryName: 'pocket', colors: pal });
+              mv.batch(() => {
+                mv.backgroundColor = resolved.palette.bgHex || (isDarkTheme ? '#000000' : '#ffffff');
+                mv.updateSurfaceStyle({ solidColor: resolved.surface.solidColor });
+                mv.setPointCloudCategoryState(resolved.pointCloud.id, { categoryName: 'pocket', colors: pal });
+              });
             }
           };
           return {
@@ -9643,8 +9743,10 @@
           setup: async (mv) => {
             await renderAdvScene(mv, Object.assign({ recipe: rid, compact: true }, spec));
           },
-          onTheme: async (mv) => {
-            await renderAdvScene(mv, Object.assign({ recipe: rid, compact: true }, spec));
+          onTheme: (mv) => {
+            mv.batch(() => {
+              void _updateAdvLight(mv, Object.assign({ recipe: rid, compact: true }, spec));
+            });
           },
         };
       }),
@@ -9682,12 +9784,14 @@
     allViewers.push(vFeatures);
     ensureCartoonGpuStyle(vFeatures);
     applyPositionColorsFast(vFeatures, 'steel', null, getContextColorOverrides(true, true));
+    featLastTarget = null;
     syncFeatureCloudChannels();
 
     // 6. Section 6 pocket cavity mold viewer
     const wMicro = document.getElementById('v-micro');
     vMicro = py2Dmol.show(wMicro, mainInput, showOpts(wMicro));
     allViewers.push(vMicro);
+    microCloudVer = -1;
     ensureCartoonGpuStyle(vMicro);
 
     // Parallelize independent viewer setups and surface worker builds
@@ -9739,7 +9843,192 @@
   // UI EVENT WIRING
   // =========================================================================
   function wireEvents() {
-    // Theme toggle
+    // Theme toggle (visible-first + time-sliced off-screen queue to avoid frame stalls)
+    function isNearViewport(el, margin = 120) {
+      if (!el || !el.getBoundingClientRect) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && r.bottom >= -margin && r.top <= (window.innerHeight || 900) + margin;
+    }
+
+    function rethemePockets(darkNow) {
+      if (!vPockets) return;
+      if (POCKET_RECIPES[currentPockRecipe]) {
+        const showHta = document.getElementById('pockShowHta').checked;
+        const showMetals = document.getElementById('pockShowMetals').checked;
+        const resolved = resolvePocketRecipe(currentPockRecipe, { dark: darkNow, target: 'live', showHta, showMetals });
+        vPockets.batch(() => {
+          applyViewerTheme(vPockets, darkNow, resolved.palette.bgHex);
+          vPockets.updateSurfaceStyle(resolved.surface);
+          applyPositionColorsFast(vPockets, resolved.def.colorMode, null, getContextColorOverrides(showHta, showMetals, resolved.palette), resolved.palette.steel);
+          applyPockVisibilityAndContext();
+        });
+        return;
+      }
+      const showHta = document.getElementById('pockShowHta').checked;
+      const showMetals = document.getElementById('pockShowMetals').checked;
+      vPockets.batch(() => {
+        applyViewerTheme(vPockets, darkNow);
+        if (currentPockRecipe === 'classic' || currentPockRecipe === 'silhouette') {
+          if (currentPockRecipe === 'silhouette') vPockets.updateSurfaceStyle({ solidColor: darkNow ? '#94a3b8' : '#7b8aa1' });
+          applyPockVisibilityAndContext();
+        } else if (currentPockRecipe === 'projected') {
+          applyPositionColorsFast(vPockets, 'steel', null, getContextColorOverrides(showHta, showMetals));
+          updatePockCodeSnippet();
+        } else if (currentPockRecipe === 'cutaway') {
+          const pal = pocketPalette();
+          const p1Map = {};
+          for (const pi of (state.pocketResiduePositions.get(1) || [])) p1Map[pi] = pal[1];
+          applyPositionColorsFast(vPockets, 'steel', p1Map, getContextColorOverrides(showHta, showMetals));
+          vPockets.updateSurfaceStyle({ solidColor: darkNow ? '#7c8ba1' : '#b2bdd0' });
+          updatePockCodeSnippet();
+        } else if (currentPockRecipe === 'res-prob') {
+          applyPositionColorsFast(vPockets, 'steel', buildResidueProbColorMap(false), getContextColorOverrides(showHta, showMetals));
+          updatePockCodeSnippet();
+        }
+      });
+    }
+
+    function rethemeSas(darkNow) {
+      if (!vSas) return;
+      const mode = document.getElementById('sasBackdrop').value;
+      vSas.batch(() => {
+        applyViewerTheme(vSas, darkNow);
+        if (mode === 'cartoon') {
+          applyPositionColorsFast(vSas, 'steel', null, getContextColorOverrides(true, true));
+        } else if (mode === 'fresnel' || mode === 'opaque') {
+          if (mode === 'fresnel') applyPositionColorsFast(vSas, 'steel', null, getContextColorOverrides(true, true));
+          vSas.updateSurfaceStyle({ solidColor: darkNow ? '#7c8ba1' : '#b2bdd0' });
+        }
+        updateSasCodeSnippet();
+      });
+    }
+
+    function rethemeFeatures(darkNow) {
+      if (!vFeatures) return;
+      vFeatures.batch(() => {
+        applyViewerTheme(vFeatures, darkNow);
+        applyPositionColorsFast(vFeatures, 'steel', null, getContextColorOverrides(true, true));
+      });
+    }
+
+    function rethemeSurfLab(darkNow) {
+      if (!vSurfLab) return;
+      const style = getSegVal('slabStyleSeg');
+      const opacity = parseFloat(document.getElementById('slabOpacity').value);
+      const hideCartoon = document.getElementById('slabHideCartoon').checked;
+      const solidSteelHex = darkNow ? '#7c8ba1' : '#b2bdd0';
+      vSurfLab.batch(() => {
+        applyViewerTheme(vSurfLab, darkNow);
+        vSurfLab.updateSurfaceStyle({
+          style,
+          opacity,
+          hideCartoon,
+          colorMode: slabColorSrc.startsWith('idw') ? 'scalar' : (slabColorSrc === 'solid-ao' ? 'solid' : 'residue'),
+          solidColor: solidSteelHex,
+        });
+        if (slabColorSrc === 'res-pocket') {
+          applyPositionColorsFast(vSurfLab, 'steel', buildResidueProbColorMap(true), getContextColorOverrides(true, true));
+        } else if (slabColorSrc === 'res-prob') {
+          applyPositionColorsFast(vSurfLab, 'steel', buildResidueProbColorMap(false), getContextColorOverrides(true, true));
+        } else {
+          applyPositionColorsFast(vSurfLab, 'steel', null, getContextColorOverrides(true, true));
+        }
+      });
+    }
+
+    function rethemeCompare(darkNow) {
+      const ctxExtras = getContextColorOverrides(true, true);
+      if (vCmpA) {
+        vCmpA.batch(() => {
+          applyViewerTheme(vCmpA, darkNow);
+          applyPositionColorsFast(vCmpA, 'steel', buildResidueProbColorMap(true), ctxExtras);
+        });
+      }
+      if (vCmpB) {
+        vCmpB.batch(() => {
+          applyViewerTheme(vCmpB, darkNow);
+          applyPositionColorsFast(vCmpB, 'steel', null, ctxExtras);
+        });
+      }
+      if (vCmpC) {
+        vCmpC.batch(() => {
+          applyViewerTheme(vCmpC, darkNow);
+          applyPositionColorsFast(vCmpC, 'steel', null, ctxExtras);
+        });
+      }
+      updateCompareCodeSnippet();
+    }
+
+    function rethemeMicro(darkNow) {
+      if (!vMicro) return;
+      const overlayMode = getSegVal('microOverlaySeg');
+      const colorSel = document.getElementById('microColorMode').value;
+      vMicro.batch(() => {
+        applyViewerTheme(vMicro, darkNow);
+        if (currentMicroMode === 'wall-patch' && colorSel === 'solid' && overlayMode === 'volsite') {
+          vMicro.updateSurfaceStyle({ solidColor: darkNow ? '#7c8ba1' : '#b2bdd0' });
+        }
+      });
+    }
+
+    function rethemeGrid(darkNow) {
+      if (!vGrid) return;
+      vGrid.batch(() => {
+        applyViewerTheme(vGrid, darkNow);
+        if (!state.pocketGrid) return;
+        applyPositionColorsFast(vGrid, 'steel', null, getContextColorOverrides(true, true));
+        if (currentGridRecipe === 'grid-mold' || currentGridRecipe === 'grid-vs-sas') {
+          vGrid.updateSurfaceStyle({ solidColor: darkNow ? '#7c8ba1' : '#b2bdd0' });
+        }
+      });
+    }
+
+    function rethemeDesc(darkNow) {
+      renderDescScatter();
+      if (!vDesc) return;
+      vDesc.batch(() => {
+        applyViewerTheme(vDesc, darkNow);
+        if (!state.pocketDescriptors.length) return;
+        applyPositionColorsFast(vDesc, 'steel', null, getContextColorOverrides(true, true));
+        if (currentDescMode === 'axes') {
+          vDesc.updateSurfaceStyle({ solidColor: darkNow ? '#60a5fa' : '#7a9ec7' });
+        } else if (currentDescMode === 'dipole') {
+          vDesc.updateSurfaceStyle({ solidColor: darkNow ? '#7c8ba1' : '#b2bdd0' });
+        }
+      });
+    }
+
+    function rethemeBlobs(darkNow) {
+      if (!vBlobs) return;
+      vBlobs.batch(() => {
+        applyViewerTheme(vBlobs, darkNow);
+        if (!state.pocketGrid || !state.pocketGrid.count) return;
+        applyPositionColorsFast(vBlobs, 'steel', null, getContextColorOverrides(true, true));
+        if (vBlobs.getSurface && vBlobs.getSurface('skin')) {
+          vBlobs.updateSurfaceStyle('skin', { solidColor: darkNow ? '#7c8ba1' : '#b2bdd0' });
+        }
+      });
+      renderBlobPocketLegend();
+    }
+
+    function rethemeAdv(darkNow) {
+      if (!vAdv) return;
+      vAdv.batch(() => {
+        applyViewerTheme(vAdv, darkNow);
+        void _updateAdvLight(vAdv, {
+          recipe: currentAdvRecipe,
+          clipOn: document.getElementById('advClipOn').checked,
+          clipOffset: parseFloat(document.getElementById('advClipOffset').value) || 0,
+          capMode: getSegVal('advCapSeg') || 'planar',
+          isoLevel: parseFloat(document.getElementById('advIsoLevel').value) || 0.22,
+          cmap: document.getElementById('advCmap').value || 'alabasterCrimson',
+          reverse: document.getElementById('advCmapRev').checked,
+          scalarFade: document.getElementById('advScalarFade').checked,
+          showLabels: document.getElementById('advShowLabels').checked,
+        });
+      });
+    }
+
     let themeToggleGen = 0;
     document.getElementById('btnThemeToggle').addEventListener('click', async () => {
       const myGen = ++themeToggleGen;
@@ -9747,39 +10036,51 @@
       const darkNow = isDarkTheme;
       document.body.classList.toggle('light', !darkNow);
       document.getElementById('btnThemeToggle').textContent = darkNow ? 'Switch to Light Theme' : 'Switch to Dark Theme';
-      for (const v of allViewers) applyViewerTheme(v, darkNow);
+
+      const jobs = [
+        { el: document.getElementById('v-pockets'), run: () => rethemePockets(darkNow) },
+        { el: document.getElementById('v-sas'), run: () => rethemeSas(darkNow) },
+        { el: document.getElementById('v-features'), run: () => rethemeFeatures(darkNow) },
+        { el: document.getElementById('v-surf-lab'), run: () => rethemeSurfLab(darkNow) },
+        { el: document.getElementById('v-cmp-a'), run: () => rethemeCompare(darkNow) },
+        { el: document.getElementById('v-micro'), run: () => rethemeMicro(darkNow) },
+        { el: document.getElementById('v-grid'), run: () => rethemeGrid(darkNow) },
+        { el: document.getElementById('v-desc'), run: () => rethemeDesc(darkNow) },
+        { el: document.getElementById('v-blobs'), run: () => rethemeBlobs(darkNow) },
+        { el: document.getElementById('v-adv'), run: () => rethemeAdv(darkNow) },
+      ];
       for (const rv of mountedRecipeViewers) {
-        rv.viewer.batch(() => {
-          applyViewerTheme(rv.viewer, darkNow);
-          void rv.onTheme();
+        jobs.push({
+          el: rv.viewer && rv.viewer.canvas,
+          run: () => {
+            if (!rv.viewer || rv.viewer._disposed) return;
+            rv.viewer.batch(() => {
+              applyViewerTheme(rv.viewer, darkNow);
+              void rv.onTheme();
+            });
+          },
         });
       }
-      const ctxExtras = getContextColorOverrides(true, true);
-      if (vCmpB) applyPositionColorsFast(vCmpB, 'steel', null, ctxExtras);
-      if (vCmpC) applyPositionColorsFast(vCmpC, 'steel', null, ctxExtras);
-      if (vCmpA) applyPositionColorsFast(vCmpA, 'steel', buildResidueProbColorMap(true), ctxExtras);
-      updateCompareCodeSnippet();
-      renderDescScatter();
 
-      const tasks = [
-        applyPockRecipe(currentPockRecipe, { preserveView: true }),
-        updateSurfLab(false),
-        updateMicroViewer(false),
-        updateGridDisplay(),
-        applyDescMode(currentDescMode),
-        updateBlobViewer(false),
-        updateAdvViewer(false),
-      ];
-      if (vSas) {
-        applyPositionColorsFast(vSas, 'steel', null, ctxExtras);
-        tasks.push(applySasBackdrop(document.getElementById('sasBackdrop').value));
+      const deferred = [];
+      for (const job of jobs) {
+        if (isNearViewport(job.el, 120)) job.run();
+        else deferred.push(job);
       }
-      if (vFeatures) {
-        applyPositionColorsFast(vFeatures, 'steel', null, ctxExtras);
-        tasks.push(updateFeatureDisplay());
+      if (!deferred.length) return;
+
+      await new Promise((r) => window.requestAnimationFrame(r));
+      let idx = 0;
+      while (idx < deferred.length) {
+        if (myGen !== themeToggleGen) return;
+        const frameStart = performance.now();
+        do {
+          deferred[idx++].run();
+        } while (idx < deferred.length && (performance.now() - frameStart) < 8.0);
+        if (idx < deferred.length) {
+          await new Promise((r) => window.requestAnimationFrame(r));
+        }
       }
-      await Promise.all(tasks);
-      if (myGen !== themeToggleGen) return;
     });
 
     // Local P2Rank files loader
@@ -9965,6 +10266,9 @@
     });
     document.getElementById('slabOpacity').addEventListener('input', (e) => {
       document.getElementById('slabOpacityVal').textContent = parseFloat(e.target.value).toFixed(2);
+      updateSurfLabStyleOnly();
+    });
+    document.getElementById('slabOpacity').addEventListener('change', () => {
       void updateSurfLab(false);
     });
     document.getElementById('slabHideCartoon').addEventListener('change', () => { void updateSurfLab(false); });
