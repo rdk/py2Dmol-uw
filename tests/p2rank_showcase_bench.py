@@ -428,7 +428,8 @@ PRELOAD_PROBE_JS = r"""
       let prevDraws = glStats.draws;
       let prevBlits = glStats.blits;
       let prevW = safeWorkers();
-      let prevCompleted = prevW ? prevW.completed : 0;
+      let prevDispatched = prevW ? (prevW.dispatched || 0) : 0;
+      let prevCompleted = prevW ? (prevW.completed || 0) : 0;
       let prevRafTs = null;
       let maxFrameGapMs = 0;
       let frames = 0;
@@ -443,13 +444,15 @@ PRELOAD_PROBE_JS = r"""
         const curDraws = glStats.draws;
         const curBlits = glStats.blits;
         const w = safeWorkers();
-        const wDone = w ? w.completed : 0;
-        const wBusy = w ? ((w.activeWorkers || 0) > 0 || w.dispatched > w.completed) : false;
+        const wDisp = w ? (w.dispatched || 0) : 0;
+        const wDone = w ? (w.completed || 0) : 0;
+        const wBusy = w ? ((w.activeWorkers || 0) > 0) : false;
         const surfBusy = hasSurfaceInFlight();
-        const dirty = (curDraws !== prevDraws) || (curBlits !== prevBlits) || (wDone !== prevCompleted) || wBusy || surfBusy;
+        const dirty = (curDraws !== prevDraws) || (curBlits !== prevBlits) || (wDisp !== prevDispatched) || (wDone !== prevCompleted) || wBusy || surfBusy;
         if (dirty) {
           prevDraws = curDraws;
           prevBlits = curBlits;
+          prevDispatched = wDisp;
           prevCompleted = wDone;
           quiet = 0;
         } else if (frames >= 3) {
