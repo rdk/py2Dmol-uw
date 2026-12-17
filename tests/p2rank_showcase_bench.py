@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Objective headless WebGL2 benchmark for examples/p2rank-visualization-examples.html.
 
-Measures cold boot, startup/steady idle overhead, interactive drag smoothness,
-synchronized 3-up camera lag, animated fly-to synchronization, feature and
-recipe switching, pocket toggling, planar clip scrubbing, theme switching, and
-full-page scroll responsiveness across branches/worktrees using real Chrome CDP
-input events and interleaved AB/BA cold-process trials.
+Covers cold boot, GC-cleaned JS heap & VRAM accounting, visual non-blank and
+pixel-parity checks, startup/steady idle overhead, uncapped 3-up GPU throughput
+via EXT_disjoint_timer_query_webgl2, synchronized drag/flyTo/interrupt/wheel
+camera tests (both pre-rAF microtask and post-rAF sampling), hover picking,
+Surface Lab remesh, recipe/feature/pocket/mold/grid switches, synchronous
+clip-scrub and full-page scroll work via LoAF + input timing, theme-toggle
+perceived latency and Total Blocking Time, viewport resize churn, CPU
+throttling, baseline regression gating, and paired Wilcoxon / Hodges-Lehmann
+statistics across interleaved AB/BA cold-process trials.
 
 Zero third-party Python dependencies (pure stdlib + headless Chrome CDP).
 
@@ -33,21 +37,39 @@ import tempfile
 import threading
 import time
 import urllib.request
+import zlib
 
 DEFAULT_VIEWPORT = (1440, 900)
+NOISE_FLOOR_BY_UNIT = {
+    "ms": 2.0,
+    "fps": 0.5,
+    "MB": 1.0,
+    "deg": 0.1,
+    "count": 5.0,
+    "frames": 1.0,
+    "pct": 0.5,
+    "zoom": 0.05,
+}
 ALL_SCENARIOS = (
     "cold_boot",
     "startup_idle",
+    "visual_check",
     "sec1_drag_spin",
+    "sec2_sas_hover_sweep",
+    "sec4_surflab_remesh",
+    "sec5_uncapped_throughput",
     "sec5_sync3_drag",
     "sec5_sync3_flyto",
+    "sec5_sync3_interrupt_and_zoom",
     "sec5_feature_switch",
     "sec1_recipe_switch",
     "sec3_feature_switch",
+    "sec6_micro_and_sec7_grid",
     "sec9_pocket_toggle",
     "sec10_clip_scrub",
     "theme_toggle",
     "scroll_sweep",
+    "viewport_resize_churn",
     "steady_idle",
 )
 
@@ -57,18 +79,33 @@ KEY_METRICS = (
     ("cold_boot", "glDraws", "count", "low"),
     ("cold_boot", "scratchBlits", "count", "low"),
     ("cold_boot", "jsHeapMB", "MB", "low"),
+    ("cold_boot", "fboMB", "MB", "low"),
     ("startup_idle", "rafCallbacks", "count", "low"),
     ("startup_idle", "glDraws", "count", "low"),
     ("startup_idle", "scratchBlits", "count", "low"),
+    ("visual_check", "minNonBlankPct", "pct", "high"),
     ("sec1_drag_spin", "fps", "fps", "high"),
     ("sec1_drag_spin", "frameP95Ms", "ms", "low"),
     ("sec1_drag_spin", "workMedMs", "ms", "low"),
     ("sec1_drag_spin", "scratchBlits", "count", "low"),
+    ("sec2_sas_hover_sweep", "fps", "fps", "high"),
+    ("sec2_sas_hover_sweep", "frameP95Ms", "ms", "low"),
+    ("sec2_sas_hover_sweep", "workMedMs", "ms", "low"),
+    ("sec2_sas_hover_sweep", "glDrawsPerFrame", "count", "low"),
+    ("sec4_surflab_remesh", "opacityFrameP95Ms", "ms", "low"),
+    ("sec4_surflab_remesh", "opacityWorkMedMs", "ms", "low"),
+    ("sec4_surflab_remesh", "modeSwitchTotalMs", "ms", "low"),
+    ("sec5_uncapped_throughput", "submitMedMs", "ms", "low"),
+    ("sec5_uncapped_throughput", "gpuMedMs", "ms", "low"),
+    ("sec5_uncapped_throughput", "gpuP95Ms", "ms", "low"),
+    ("sec5_uncapped_throughput", "uncappedFps", "fps", "high"),
+    ("sec5_uncapped_throughput", "glDrawsPerFrame", "count", "low"),
     ("sec5_sync3_drag", "fps", "fps", "high"),
     ("sec5_sync3_drag", "frameP95Ms", "ms", "low"),
     ("sec5_sync3_drag", "workMedMs", "ms", "low"),
     ("sec5_sync3_drag", "totalLaggedFrames", "frames", "low"),
     ("sec5_sync3_drag", "maxLagDeg", "deg", "low"),
+    ("sec5_sync3_drag", "maxImmediateLagDeg", "deg", "low"),
     ("sec5_sync3_drag", "postSettleLagDeg", "deg", "low"),
     ("sec5_sync3_drag", "glDrawsPerFrame", "count", "low"),
     ("sec5_sync3_drag", "scratchBlits", "count", "low"),
@@ -78,28 +115,48 @@ KEY_METRICS = (
     ("sec5_sync3_flyto", "postFlyLagDeg", "deg", "low"),
     ("sec5_sync3_flyto", "driverAnimatedFrames", "frames", "high"),
     ("sec5_sync3_flyto", "peerAnimatedFrames", "frames", "high"),
+    ("sec5_sync3_interrupt_and_zoom", "interruptLagFrames", "frames", "low"),
+    ("sec5_sync3_interrupt_and_zoom", "interruptMaxLagDeg", "deg", "low"),
+    ("sec5_sync3_interrupt_and_zoom", "interruptPostLagDeg", "deg", "low"),
+    ("sec5_sync3_interrupt_and_zoom", "wheelZoomDelta", "zoom", "high"),
+    ("sec5_sync3_interrupt_and_zoom", "wheelZoomLagMax", "zoom", "low"),
+    ("sec5_sync3_interrupt_and_zoom", "wheelFps", "fps", "high"),
     ("sec5_feature_switch", "totalActiveMs", "ms", "low"),
     ("sec5_feature_switch", "medSwitchMs", "ms", "low"),
     ("sec1_recipe_switch", "totalActiveMs", "ms", "low"),
     ("sec1_recipe_switch", "medRecipeMs", "ms", "low"),
     ("sec3_feature_switch", "totalActiveMs", "ms", "low"),
     ("sec3_feature_switch", "medSwitchMs", "ms", "low"),
+    ("sec6_micro_and_sec7_grid", "microTotalMs", "ms", "low"),
+    ("sec6_micro_and_sec7_grid", "microSwitchMedMs", "ms", "low"),
+    ("sec6_micro_and_sec7_grid", "gridTotalMs", "ms", "low"),
+    ("sec6_micro_and_sec7_grid", "gridSwitchMedMs", "ms", "low"),
     ("sec9_pocket_toggle", "totalActiveMs", "ms", "low"),
     ("sec9_pocket_toggle", "medToggleMs", "ms", "low"),
     ("sec10_clip_scrub", "fps", "fps", "high"),
     ("sec10_clip_scrub", "frameP95Ms", "ms", "low"),
     ("sec10_clip_scrub", "workMedMs", "ms", "low"),
+    ("sec10_clip_scrub", "workP95Ms", "ms", "low"),
+    ("theme_toggle", "toDarkVisibleMs", "ms", "low"),
+    ("theme_toggle", "toLightVisibleMs", "ms", "low"),
     ("theme_toggle", "toDarkActiveMs", "ms", "low"),
     ("theme_toggle", "toLightActiveMs", "ms", "low"),
     ("theme_toggle", "avgActiveMs", "ms", "low"),
     ("theme_toggle", "maxStallMs", "ms", "low"),
+    ("theme_toggle", "tbtMs", "ms", "low"),
+    ("theme_toggle", "loafMaxMs", "ms", "low"),
     ("scroll_sweep", "fps", "fps", "high"),
     ("scroll_sweep", "frameP95Ms", "ms", "low"),
     ("scroll_sweep", "workMedMs", "ms", "low"),
+    ("viewport_resize_churn", "totalResizeMs", "ms", "low"),
+    ("viewport_resize_churn", "medResizeMs", "ms", "low"),
+    ("viewport_resize_churn", "occAllocs", "count", "low"),
     ("steady_idle", "rafCallbacks", "count", "low"),
     ("steady_idle", "glDraws", "count", "low"),
     ("steady_idle", "scratchBlits", "count", "low"),
     ("steady_idle", "groupPresents", "count", "low"),
+    ("steady_idle", "finalJsHeapMB", "MB", "low"),
+    ("steady_idle", "heapGrowthMB", "MB", "low"),
 )
 
 PRELOAD_PROBE_JS = r"""
@@ -124,6 +181,8 @@ PRELOAD_PROBE_JS = r"""
     uploads: 0,
     readPixels: 0,
   };
+  const glRecs = [];
+  const glToRec = new WeakMap();
   let rafScheduled = 0;
   let rafCallbacks = 0;
   let lastActivityMs = performance.now();
@@ -133,6 +192,60 @@ PRELOAD_PROBE_JS = r"""
   let workBuckets = Object.create(null);
   let activeProbe = null;
   let glWrapped = false;
+
+  const loafState = { count: 0, maxMs: 0, tbtMs: 0, eventMaxMs: 0, eventCount: 0 };
+  if (typeof PerformanceObserver !== 'undefined') {
+    const sup = PerformanceObserver.supportedEntryTypes || [];
+    if (sup.includes('long-animation-frame')) {
+      try {
+        new PerformanceObserver((list) => {
+          for (const e of list.getEntries()) {
+            const dur = Number(e.duration) || 0;
+            loafState.count++;
+            if (dur > loafState.maxMs) loafState.maxMs = dur;
+            if (dur > 50) loafState.tbtMs += (dur - 50);
+          }
+        }).observe({ type: 'long-animation-frame', buffered: false });
+      } catch (_) {}
+    }
+    if (sup.includes('event')) {
+      try {
+        new PerformanceObserver((list) => {
+          for (const e of list.getEntries()) {
+            const dur = Number(e.duration) || 0;
+            loafState.eventCount++;
+            if (dur > loafState.eventMaxMs) loafState.eventMaxMs = dur;
+          }
+        }).observe({ type: 'event', buffered: false, durationThreshold: 0 });
+      } catch (_) {}
+    }
+  }
+
+  const origGetContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type) {
+    const ctx = origGetContext.apply(this, arguments);
+    if (ctx && type === 'webgl2' && !glToRec.has(ctx)) {
+      const rec = { gl: ctx, draws: 0 };
+      glToRec.set(ctx, rec);
+      glRecs.push(rec);
+    }
+    return ctx;
+  };
+
+  function getPrimaryGl() {
+    let best = null;
+    let bestDraws = -1;
+    for (let i = 0; i < glRecs.length; i++) {
+      const r = glRecs[i];
+      if (!r || !r.gl) continue;
+      if (typeof r.gl.isContextLost === 'function' && r.gl.isContextLost()) continue;
+      if (r.draws > bestDraws) {
+        bestDraws = r.draws;
+        best = r.gl;
+      }
+    }
+    return best;
+  }
 
   const markActivity = () => {
     const t = performance.now();
@@ -146,6 +259,19 @@ PRELOAD_PROBE_JS = r"""
     if (mode === 4) return Math.floor(c / 3) * n;
     if (mode === 5 || mode === 6) return Math.max(0, c - 2) * n;
     return 0;
+  }
+
+  function recordSyncWork(dt, tsHint) {
+    const ms = Number(dt) || 0;
+    if (ms <= 0 || !activeProbe || !activeProbe.active) return;
+    if (typeof tsHint === 'number' && Number.isFinite(tsHint)) {
+      const key = Math.round(tsHint);
+      const existing = activeProbe.frameByKey[key];
+      if (existing) existing.workMs += ms;
+      else workBuckets[key] = (workBuckets[key] || 0) + ms;
+      return;
+    }
+    activeProbe.pendingSyncWorkMs += ms;
   }
 
   function wrapWebGL2() {
@@ -162,38 +288,31 @@ PRELOAD_PROBE_JS = r"""
     const origTex = proto.texImage2D;
     const origRead = proto.readPixels;
 
+    const noteDraw = (ctx, tris) => {
+      if (!trackGl) return;
+      glStats.draws++;
+      glStats.tris += tris;
+      const rec = glToRec.get(ctx);
+      if (rec) rec.draws++;
+      markActivity();
+    };
+
     proto.drawArrays = function (mode, first, count) {
-      if (trackGl) {
-        glStats.draws++;
-        glStats.tris += triCount(mode, count, 1);
-        markActivity();
-      }
+      noteDraw(this, triCount(mode, count, 1));
       return origDrawArrays.apply(this, arguments);
     };
     proto.drawArraysInstanced = function (mode, first, count, instanceCount) {
-      if (trackGl) {
-        glStats.draws++;
-        glStats.instancedDraws++;
-        glStats.tris += triCount(mode, count, instanceCount);
-        markActivity();
-      }
+      if (trackGl) glStats.instancedDraws++;
+      noteDraw(this, triCount(mode, count, instanceCount));
       return origDrawArraysInstanced.apply(this, arguments);
     };
     proto.drawElements = function (mode, count, type, offset) {
-      if (trackGl) {
-        glStats.draws++;
-        glStats.tris += triCount(mode, count, 1);
-        markActivity();
-      }
+      noteDraw(this, triCount(mode, count, 1));
       return origDrawElements.apply(this, arguments);
     };
     proto.drawElementsInstanced = function (mode, count, type, offset, instanceCount) {
-      if (trackGl) {
-        glStats.draws++;
-        glStats.instancedDraws++;
-        glStats.tris += triCount(mode, count, instanceCount);
-        markActivity();
-      }
+      if (trackGl) glStats.instancedDraws++;
+      noteDraw(this, triCount(mode, count, instanceCount));
       return origDrawElementsInstanced.apply(this, arguments);
     };
     if (origBlit) {
@@ -326,21 +445,28 @@ PRELOAD_PROBE_JS = r"""
       prevTs: null,
       frames: [],
       frameByKey: Object.create(null),
+      pendingSyncWorkMs: 0,
       mode: mode || 'none',
     };
     activeProbe = probe;
     const sampleCam = () => {
-      if (probe.mode === 'compare') {
+      if (probe.mode === 'compare' || probe.mode === 'compare_zoom') {
         const vs = window.__p2rankShowcase && window.__p2rankShowcase.viewers;
         if (!vs) return null;
         const cA = vs.cmpA && typeof vs.cmpA.getCamera === 'function' ? vs.cmpA.getCamera() : null;
         const cB = vs.cmpB && typeof vs.cmpB.getCamera === 'function' ? vs.cmpB.getCamera() : null;
         const cC = vs.cmpC && typeof vs.cmpC.getCamera === 'function' ? vs.cmpC.getCamera() : null;
-        return {
+        const out = {
           A: cA ? cA.rotation : null,
           B: cB ? cB.rotation : null,
           C: cC ? cC.rotation : null,
         };
+        if (probe.mode === 'compare_zoom') {
+          out.zA = cA ? cA.zoom : null;
+          out.zB = cB ? cB.zoom : null;
+          out.zC = cC ? cC.zoom : null;
+        }
+        return out;
       }
       if (probe.mode === 'pockets') {
         const vs = window.__p2rankShowcase && window.__p2rankShowcase.viewers;
@@ -362,10 +488,12 @@ PRELOAD_PROBE_JS = r"""
       const key = Math.round(ts);
       const dtMs = probe.prevTs === null ? null : (ts - probe.prevTs);
       probe.prevTs = ts;
+      const wMs = (workBuckets[key] || 0) + probe.pendingSyncWorkMs;
+      probe.pendingSyncWorkMs = 0;
       const entry = {
         ts,
         dtMs,
-        workMs: workBuckets[key] || 0,
+        workMs: wMs,
         cam: sampleCam(),
       };
       delete workBuckets[key];
@@ -432,6 +560,7 @@ PRELOAD_PROBE_JS = r"""
       let prevCompleted = prevW ? (prevW.completed || 0) : 0;
       let prevRafTs = null;
       let maxFrameGapMs = 0;
+      let tbtMs = 0;
       let frames = 0;
 
       const check = (ts) => {
@@ -439,6 +568,7 @@ PRELOAD_PROBE_JS = r"""
         if (prevRafTs !== null) {
           const dt = ts - prevRafTs;
           if (dt > maxFrameGapMs) maxFrameGapMs = dt;
+          if (dt > 50) tbtMs += (dt - 50);
         }
         prevRafTs = ts;
         const curDraws = glStats.draws;
@@ -464,6 +594,7 @@ PRELOAD_PROBE_JS = r"""
             settledMs: now - refT0,
             activeMs: Math.max(0, lastActivityMs - refT0),
             maxFrameGapMs,
+            tbtMs,
             timedOut: quiet < 3,
           });
           return;
@@ -487,10 +618,16 @@ PRELOAD_PROBE_JS = r"""
   function sampleCompare() {
     const vs = window.__p2rankShowcase && window.__p2rankShowcase.viewers;
     if (!vs) return null;
+    const cA = vs.cmpA && vs.cmpA.getCamera ? vs.cmpA.getCamera() : null;
+    const cB = vs.cmpB && vs.cmpB.getCamera ? vs.cmpB.getCamera() : null;
+    const cC = vs.cmpC && vs.cmpC.getCamera ? vs.cmpC.getCamera() : null;
     return {
-      A: vs.cmpA && vs.cmpA.getCamera ? vs.cmpA.getCamera()?.rotation : null,
-      B: vs.cmpB && vs.cmpB.getCamera ? vs.cmpB.getCamera()?.rotation : null,
-      C: vs.cmpC && vs.cmpC.getCamera ? vs.cmpC.getCamera()?.rotation : null,
+      A: cA ? cA.rotation : null,
+      B: cB ? cB.rotation : null,
+      C: cC ? cC.rotation : null,
+      zA: cA ? cA.zoom : null,
+      zB: cB ? cB.zoom : null,
+      zC: cC ? cC.zoom : null,
     };
   }
 
@@ -508,31 +645,78 @@ PRELOAD_PROBE_JS = r"""
     }
   }
 
+  let immMon = null;
+  function startImmediateCompareMonitor(driverKey) {
+    stopImmediateCompareMonitor();
+    const peers = ['A', 'B', 'C'].filter((k) => k !== driverKey);
+    const rec = { maxLagDeg: 0, samples: 0, handler: null };
+    rec.handler = () => {
+      queueMicrotask(() => {
+        if (immMon !== rec) return;
+        const c = sampleCompare();
+        if (!c || !c[driverKey]) return;
+        let mx = 0;
+        for (const pk of peers) {
+          if (c[pk]) {
+            const d = rotDiffDeg(c[driverKey], c[pk]);
+            if (Number.isFinite(d) && d > mx) mx = d;
+          }
+        }
+        rec.samples++;
+        if (mx > rec.maxLagDeg) rec.maxLagDeg = mx;
+      });
+    };
+    window.addEventListener('mousemove', rec.handler, { passive: true });
+    immMon = rec;
+  }
+
+  function stopImmediateCompareMonitor() {
+    if (!immMon) return { maxLagDeg: 0, samples: 0 };
+    const r = immMon;
+    window.removeEventListener('mousemove', r.handler);
+    immMon = null;
+    return { maxLagDeg: r.maxLagDeg, samples: r.samples };
+  }
+
   window.__p2Bench = {
     errors,
     glStats,
+    getPrimaryGl,
     beginActivity,
+    recordSyncWork,
     snapshotCounters,
     startFrameProbe,
     stopFrameProbe,
+    startImmediateCompareMonitor,
+    stopImmediateCompareMonitor,
     waitRafs,
     waitSettled,
     rotDiffDeg,
     sampleCompare,
     calmViewers,
     origRaf,
+    resetLoaf: () => {
+      loafState.count = 0;
+      loafState.maxMs = 0;
+      loafState.tbtMs = 0;
+      loafState.eventMaxMs = 0;
+      loafState.eventCount = 0;
+    },
+    readLoaf: () => Object.assign({}, loafState),
     setTrackers: (raf, gl, act) => {
       trackRaf = !!raf;
       trackGl = !!gl;
       trackActivity = !!act;
     },
     getErrors: () => errors.slice(),
-    setInputRangeValue: (id, val) => {
+    setInputRangeValue: (id, val, tsHint) => {
       const el = document.getElementById(id);
       if (!el) throw new Error('missing range #' + id);
+      const t0 = performance.now();
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
       setter.call(el, String(val));
       el.dispatchEvent(new Event('input', { bubbles: true }));
+      recordSyncWork(performance.now() - t0, tsHint);
     },
   };
 })();
@@ -696,7 +880,7 @@ def resolve_gpu_backend(gpu_arg):
     return gpu_arg
 
 
-def gpu_chrome_flags(backend, disable_shader_cache=False):
+def gpu_chrome_flags(backend, disable_shader_cache=False, uncapped_vsync=False):
     flags_map = {
         "metal": ["--use-gl=angle", "--use-angle=metal", "--enable-webgl", "--ignore-gpu-blocklist"],
         "egl": ["--no-sandbox", "--use-gl=angle", "--use-angle=gl-egl", "--enable-webgl", "--ignore-gpu-blocklist"],
@@ -711,6 +895,8 @@ def gpu_chrome_flags(backend, disable_shader_cache=False):
     args = list(flags_map[backend])
     if disable_shader_cache:
         args.append("--disable-gpu-shader-disk-cache")
+    if uncapped_vsync:
+        args.extend(["--disable-frame-rate-limit", "--disable-gpu-vsync"])
     return args
 
 
@@ -785,6 +971,152 @@ def cdp_drag_125hz(ws, cx, cy, steps, dx, dy, step_sec=0.008):
     ws.call("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y, button="left", buttons=0, clickCount=1)
 
 
+def cdp_sample_js_heap_mb(ws):
+    try:
+        ws.call("HeapProfiler.collectGarbage")
+    except Exception:
+        pass
+    perf_metrics = ws.call("Performance.getMetrics").get("metrics", [])
+    for m in perf_metrics:
+        if m.get("name") == "JSHeapUsedSize":
+            return round(float(m.get("value") or 0.0) / (1024.0 * 1024.0), 2)
+    return 0.0
+
+
+def decode_png_rgba(png_bytes):
+    """Decode an 8-bit non-interlaced RGB (2) or RGBA (6) PNG using stdlib only."""
+    if not png_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("Invalid PNG header")
+    pos = 8
+    w = h = color_type = 0
+    idat = bytearray()
+    while pos + 8 <= len(png_bytes):
+        length = struct.unpack(">I", png_bytes[pos:pos + 4])[0]
+        ctype = png_bytes[pos + 4:pos + 8]
+        chunk = png_bytes[pos + 8:pos + 8 + length]
+        pos += 12 + length
+        if ctype == b"IHDR":
+            w, h, bit_depth, color_type, _, _, interlace = struct.unpack(">IIBBBBB", chunk)
+            if bit_depth != 8 or color_type not in (2, 6) or interlace != 0:
+                raise ValueError(f"Unsupported PNG format bit={bit_depth} color={color_type} interlace={interlace}")
+        elif ctype == b"IDAT":
+            idat.extend(chunk)
+        elif ctype == b"IEND":
+            break
+    raw = zlib.decompress(bytes(idat))
+    bpp = 3 if color_type == 2 else 4
+    stride = w * bpp
+    rgba = bytearray(w * h * 4)
+    prev = bytearray(stride)
+    p = 0
+    for y in range(h):
+        ft = raw[p]
+        p += 1
+        row = bytearray(raw[p:p + stride])
+        p += stride
+        if ft == 1:
+            for i in range(bpp, stride):
+                row[i] = (row[i] + row[i - bpp]) & 255
+        elif ft == 2:
+            for i in range(stride):
+                row[i] = (row[i] + prev[i]) & 255
+        elif ft == 3:
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                row[i] = (row[i] + ((a + prev[i]) >> 1)) & 255
+        elif ft == 4:
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                row[i] = (row[i] + pr) & 255
+        elif ft != 0:
+            raise ValueError(f"Unsupported PNG filter {ft}")
+        dst_off = y * w * 4
+        if bpp == 4:
+            rgba[dst_off:dst_off + w * 4] = row
+        else:
+            for x in range(w):
+                s = x * 3
+                d = dst_off + x * 4
+                rgba[d] = row[s]
+                rgba[d + 1] = row[s + 1]
+                rgba[d + 2] = row[s + 2]
+                rgba[d + 3] = 255
+        prev = row
+    return w, h, rgba
+
+
+def non_blank_pct(rgba, w, h, step=4):
+    if w <= 4 or h <= 4:
+        return 0.0
+    bg_off = (2 * w + 2) * 4
+    bg_r, bg_g, bg_b = rgba[bg_off], rgba[bg_off + 1], rgba[bg_off + 2]
+    diff = 0
+    total = 0
+    for y in range(0, h, step):
+        row_off = y * w * 4
+        for x in range(0, w, step):
+            i = row_off + x * 4
+            total += 1
+            if max(abs(rgba[i] - bg_r), abs(rgba[i + 1] - bg_g), abs(rgba[i + 2] - bg_b)) > 12:
+                diff += 1
+    return round(100.0 * diff / max(1, total), 2)
+
+
+def compare_png_rgba(cur_bytes, ref_bytes):
+    w1, h1, a1 = decode_png_rgba(cur_bytes)
+    w2, h2, a2 = decode_png_rgba(ref_bytes)
+    if (w1, h1) != (w2, h2):
+        return {"meanAbsDiff": 255.0, "maxDiff": 255, "pctDiffGt12": 100.0, "dimMismatch": f"{w1}x{h1}!={w2}x{h2}"}
+    n = w1 * h1
+    sum_abs = 0
+    max_diff = 0
+    gt12 = 0
+    for i in range(0, len(a1), 4):
+        dr = abs(a1[i] - a2[i])
+        dg = abs(a1[i + 1] - a2[i + 1])
+        db = abs(a1[i + 2] - a2[i + 2])
+        sum_abs += dr + dg + db
+        mx = max(dr, dg, db)
+        if mx > max_diff:
+            max_diff = mx
+        if mx > 12:
+            gt12 += 1
+    return {
+        "meanAbsDiff": round(sum_abs / max(1, n * 3), 3),
+        "maxDiff": int(max_diff),
+        "pctDiffGt12": round(100.0 * gt12 / max(1, n), 3),
+    }
+
+
+def _capture_canvas_png(ws, wrapper_id):
+    _scroll_canvas_center(ws, wrapper_id)
+    cdp_eval(ws, "window.__p2Bench.waitRafs(3)")
+    doc_rect = cdp_eval(
+        ws,
+        f"""(() => {{
+          const wrap = document.getElementById({json.dumps(wrapper_id)});
+          const cv = wrap ? wrap.querySelector('canvas') : null;
+          if (!cv) return null;
+          const r = cv.getBoundingClientRect();
+          return {{
+            x: r.left + window.scrollX,
+            y: r.top + window.scrollY,
+            width: r.width,
+            height: r.height,
+            scale: 1,
+          }};
+        }})()""",
+    )
+    if not doc_rect:
+        raise RuntimeError(f"Missing #{wrapper_id} canvas for screenshot")
+    res = ws.call("Page.captureScreenshot", format="png", clip=doc_rect, fromSurface=True)
+    return base64.b64decode(res["data"])
+
+
 def percentile(values, q):
     if not values:
         return None
@@ -812,6 +1144,45 @@ def rot_deg(r1, r2):
     tr = sum(r1[i][j] * r2[i][j] for i in range(3) for j in range(3))
     c = max(-1.0, min(1.0, (tr - 1.0) * 0.5))
     return math.degrees(math.acos(c))
+
+
+def exact_wilcoxon_signed_rank_p(diffs):
+    """Exact two-sided Wilcoxon signed-rank p-value over non-zero diffs (n <= 16)."""
+    nz = [d for d in diffs if abs(d) > 1e-12]
+    n = len(nz)
+    if n == 0:
+        return 1.0
+    if n > 16:
+        return None
+    items = sorted((abs(d), d > 0) for d in nz)
+    ranks = [0.0] * n
+    i = 0
+    while i < n:
+        j = i + 1
+        while j < n and abs(items[j][0] - items[i][0]) <= 1e-12:
+            j += 1
+        avg_r = (i + 1 + j) * 0.5
+        for k in range(i, j):
+            ranks[k] = avg_r
+        i = j
+    w_pos = sum(ranks[k] for k in range(n) if items[k][1])
+    w_tot = sum(ranks)
+    w_obs = min(w_pos, w_tot - w_pos)
+    extreme = 0
+    total_masks = 1 << n
+    for mask in range(total_masks):
+        wp = sum(ranks[k] for k in range(n) if (mask >> k) & 1)
+        if min(wp, w_tot - wp) <= w_obs + 1e-9:
+            extreme += 1
+    return round(min(1.0, extreme / total_masks), 4)
+
+
+def hodges_lehmann_paired(diffs):
+    n = len(diffs)
+    if n == 0:
+        return None
+    walsh = [(diffs[i] + diffs[j]) * 0.5 for i in range(n) for j in range(i, n)]
+    return median(walsh)
 
 
 def counter_delta(s0, s1):
@@ -966,6 +1337,10 @@ def _require_canvas_center(ws, wrapper_id):
 def run_cold_boot(ws, url):
     ws.call("Page.enable")
     ws.call("Performance.enable")
+    try:
+        ws.call("HeapProfiler.enable")
+    except Exception:
+        pass
     ws.call("Page.addScriptToEvaluateOnNewDocument", source=PRELOAD_PROBE_JS)
 
     t0 = time.perf_counter()
@@ -975,43 +1350,40 @@ def run_cold_boot(ws, url):
 
     settle = cdp_eval(
         ws,
-        f"""(async () => {{
+        """(async () => {
           const st = await window.__p2Bench.waitSettled(0, 15000);
           const snap = window.__p2Bench.snapshotCounters();
           const nav = performance.getEntriesByType('navigation')[0];
-          const cv = document.createElement('canvas');
-          const gl = cv.getContext('webgl2');
+          const gl = window.__p2Bench.getPrimaryGl();
           const ext = gl ? gl.getExtension('WEBGL_debug_renderer_info') : null;
           const unmasked = (gl && ext) ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : (gl ? gl.getParameter(gl.RENDERER) : 'none');
-          return {{
+          const hasTimer = !!(gl && gl.getExtension('EXT_disjoint_timer_query_webgl2'));
+          return {
             settle: st,
             snap,
-            nav: nav ? {{ domContentLoadedMs: nav.domContentLoadedEventEnd, loadEventMs: nav.loadEventEnd }} : null,
+            nav: nav ? { domContentLoadedMs: nav.domContentLoadedEventEnd, loadEventMs: nav.loadEventEnd } : null,
             unmasked,
+            hasTimer,
             dpr: window.devicePixelRatio || 1,
             errors: window.__p2Bench.getErrors(),
-          }};
-        }})()""",
+          };
+        })()""",
     )
     total_ms = (time.perf_counter() - t0) * 1000.0
     if settle.get("errors"):
         raise RuntimeError(f"Page errors on boot: {settle['errors']}")
 
-    perf_metrics = ws.call("Performance.getMetrics").get("metrics", [])
-    heap_bytes = 0.0
-    for m in perf_metrics:
-        if m.get("name") == "JSHeapUsedSize":
-            heap_bytes = float(m.get("value") or 0.0)
-            break
-
+    js_heap_mb = cdp_sample_js_heap_mb(ws)
     snap = settle["snap"]
     occ = snap.get("occ") or {}
     w = snap.get("workers") or {}
+    layers = snap.get("layers") or {}
     nav = settle.get("nav") or {}
     gl = snap["gl"]
 
     env_info = {
         "unmaskedRenderer": settle.get("unmasked"),
+        "hasTimerQuery": bool(settle.get("hasTimer")),
         "dpr": settle.get("dpr"),
     }
     res = {
@@ -1029,8 +1401,14 @@ def run_cold_boot(ws, url):
         "aoPasses": int(occ.get("aoPasses") or 0),
         "scratchBlits": int(occ.get("scratchBlits") or 0),
         "workersDispatched": int(w.get("dispatched") or 0),
-        "jsHeapMB": round(heap_bytes / (1024.0 * 1024.0), 2),
+        "jsHeapMB": js_heap_mb,
     }
+    if "fboBytes" in layers:
+        res["fboMB"] = round(float(layers["fboBytes"]) / (1024.0 * 1024.0), 2)
+    if "peakFboBytes" in layers:
+        res["peakFboMB"] = round(float(layers["peakFboBytes"]) / (1024.0 * 1024.0), 2)
+    if "meshGlBytes" in layers:
+        res["meshGlMB"] = round(float(layers["meshGlBytes"]) / (1024.0 * 1024.0), 2)
     return res, env_info
 
 
@@ -1054,6 +1432,42 @@ def run_idle_window(ws, duration_sec):
         "groupPresents": d["occ"]["groupPresents"],
         "viewportOverlayPresents": d["occ"]["viewportOverlayPresents"],
         "aoPasses": d["occ"]["aoPasses"],
+    }
+
+
+def run_visual_check(ws, save_dir=None, check_dir=None, max_mean_diff=2.5, max_pct_gt12=1.5):
+    views = (
+        ("pockets", "v-pockets"),
+        ("cmpA", "v-cmp-a"),
+        ("cmpB", "v-cmp-b"),
+        ("cmpC", "v-cmp-c"),
+    )
+    pcts = {}
+    parity = {}
+    if save_dir:
+        os.makedirs(save_dir, exist_ok=True)
+    for name, wrap_id in views:
+        png = _capture_canvas_png(ws, wrap_id)
+        w, h, rgba = decode_png_rgba(png)
+        pcts[name] = non_blank_pct(rgba, w, h)
+        if save_dir:
+            with open(os.path.join(save_dir, f"{name}.png"), "wb") as f:
+                f.write(png)
+        if check_dir:
+            ref_path = os.path.join(check_dir, f"{name}.png")
+            if not os.path.isfile(ref_path):
+                raise FileNotFoundError(f"Missing reference PNG: {ref_path}")
+            pr = compare_png_rgba(png, open(ref_path, "rb").read())
+            parity[name] = pr
+            if "dimMismatch" in pr or pr["meanAbsDiff"] > max_mean_diff or pr["pctDiffGt12"] > max_pct_gt12:
+                raise RuntimeError(
+                    f"Pixel parity failed on {name}: {pr} "
+                    f"(tol meanAbsDiff<={max_mean_diff}, pctDiffGt12<={max_pct_gt12})"
+                )
+    return {
+        "minNonBlankPct": min(pcts.values()),
+        "nonBlankByView": pcts,
+        "parity": parity,
     }
 
 
@@ -1090,7 +1504,213 @@ def run_sec1_drag_spin(ws):
     out = frame_stats(after["probe"]["frames"], delta)
     rdeg = rot_deg(prep["r0"], after["r1"])
     out["rotDeltaDeg"] = round(rdeg, 2) if rdeg is not None else 0.0
-    out["errors"] = len(cdp_eval(ws, "window.__p2Bench.getErrors()"))
+    return out
+
+
+def run_sec2_sas_hover_sweep(ws):
+    _scroll_canvas_center(ws, "v-sas")
+    cdp_eval(ws, "window.__p2Bench.waitRafs(3)")
+    center = _require_canvas_center(ws, "v-sas")
+
+    s0 = cdp_eval(
+        ws,
+        """(() => {
+          const wrap = document.getElementById('v-sas');
+          window.__p2HoverT0 = 0;
+          window.__p2HoverStart = () => { window.__p2HoverT0 = performance.now(); };
+          window.__p2HoverEnd = () => { window.__p2Bench.recordSyncWork(performance.now() - window.__p2HoverT0); };
+          wrap.addEventListener('mousemove', window.__p2HoverStart, { capture: true, passive: true });
+          wrap.addEventListener('mousemove', window.__p2HoverEnd, { capture: false, passive: true });
+          const s = window.__p2Bench.snapshotCounters();
+          window.__p2Bench.startFrameProbe('none');
+          return s;
+        })()""",
+    )
+    cx, cy = center["x"], center["y"]
+    for i in range(24):
+        ox = -120.0 + i * 10.0
+        oy = -25.0 + (i % 5) * 12.0
+        ws.call("Input.dispatchMouseEvent", type="mouseMoved", x=cx + ox, y=cy + oy, button="none", buttons=0)
+        time.sleep(0.016)
+    time.sleep(0.15)
+    after = cdp_eval(
+        ws,
+        """(() => {
+          const wrap = document.getElementById('v-sas');
+          if (wrap) {
+            wrap.removeEventListener('mousemove', window.__p2HoverStart, { capture: true });
+            wrap.removeEventListener('mousemove', window.__p2HoverEnd, { capture: false });
+          }
+          const probe = window.__p2Bench.stopFrameProbe();
+          const s1 = window.__p2Bench.snapshotCounters();
+          return { probe, s1 };
+        })()""",
+    )
+    delta = counter_delta(s0, after["s1"])
+    return frame_stats(after["probe"]["frames"], delta)
+
+
+def run_sec4_surflab_remesh(ws):
+    _scroll_canvas_center(ws, "v-surf-lab")
+    out_op = cdp_eval(
+        ws,
+        """(async () => {
+          await window.__p2Bench.waitRafs(3);
+          const s0 = window.__p2Bench.snapshotCounters();
+          window.__p2Bench.startFrameProbe('none');
+          await new Promise((resolve) => {
+            const vals = ['0.92', '0.84', '0.76', '0.68', '0.60', '0.52', '0.44', '0.35'];
+            let i = 0;
+            const run = (ts) => {
+              if (i < vals.length) {
+                window.__p2Bench.setInputRangeValue('slabOpacity', vals[i++], ts);
+                window.__p2Bench.origRaf(run);
+              } else {
+                resolve();
+              }
+            };
+            window.__p2Bench.origRaf(run);
+          });
+          await window.__p2Bench.waitRafs(3);
+          const probe = window.__p2Bench.stopFrameProbe();
+          window.__p2Bench.setInputRangeValue('slabOpacity', '1.0');
+          await window.__p2Bench.waitRafs(2);
+          const s1 = window.__p2Bench.snapshotCounters();
+          return { probe, s0, s1 };
+        })()""",
+    )
+    op_stats = frame_stats(out_op["probe"]["frames"], counter_delta(out_op["s0"], out_op["s1"]))
+
+    out_mode = cdp_eval(
+        ws,
+        """(async () => {
+          const btnA = document.querySelector('#slabAtomModeSeg button[data-val="A"]');
+          const btnB = document.querySelector('#slabAtomModeSeg button[data-val="B"]');
+          if (!btnA || !btnB) throw new Error('missing #slabAtomModeSeg buttons');
+          const s0 = window.__p2Bench.snapshotCounters();
+          const times = [];
+          for (const btn of [btnA, btnB]) {
+            const t0 = window.__p2Bench.beginActivity();
+            btn.click();
+            const res = await window.__p2Bench.waitSettled(t0, 15000);
+            times.push(res.activeMs);
+          }
+          const s1 = window.__p2Bench.snapshotCounters();
+          return { times, s0, s1 };
+        })()""",
+    )
+    delta_m = counter_delta(out_mode["s0"], out_mode["s1"])
+    return {
+        "opacityFps": op_stats["fps"],
+        "opacityFrameP95Ms": op_stats["frameP95Ms"],
+        "opacityWorkMedMs": op_stats["workMedMs"],
+        "modeSwitchTotalMs": round(sum(out_mode["times"]), 2),
+        "modeSwitchMedMs": round(median(out_mode["times"]), 2) if out_mode["times"] else 0.0,
+        "modeSwitchWorkers": delta_m["workers"]["dispatched"],
+        "modeSwitchDraws": delta_m["gl"]["draws"],
+    }
+
+
+def run_sec5_uncapped_throughput(ws):
+    _scroll_canvas_center(ws, "v-cmp-a")
+    cdp_eval(ws, "window.__p2Bench.waitRafs(3)")
+    raw = cdp_eval(
+        ws,
+        """(async () => {
+          const vs = window.__p2rankShowcase.viewers;
+          const gl = window.__p2Bench.getPrimaryGl();
+          const ext = gl ? gl.getExtension('EXT_disjoint_timer_query_webgl2') : null;
+          window.__p2Bench.calmViewers(['cmpA', 'cmpB', 'cmpC']);
+          const cam0 = vs.cmpA.getCamera();
+          const warmup = 5;
+          const totalFrames = 45;
+          const submitMs = [];
+          const wallMs = [];
+          const queries = [];
+          let draws = 0;
+          let tris = 0;
+          for (let i = 0; i < totalFrames; i++) {
+            const th = (i + 1) * 0.04;
+            const c = Math.cos(th), s = Math.sin(th);
+            const cam = Object.assign({}, cam0, { rotation: [[c, 0, s], [0, 1, 0], [-s, 0, c]] });
+            const q = ext ? gl.createQuery() : null;
+            const s0 = (i === warmup) ? window.__p2Bench.snapshotCounters() : null;
+            if (s0) { draws = s0.gl.draws; tris = s0.gl.tris; }
+            const t0 = performance.now();
+            if (q) gl.beginQuery(ext.TIME_ELAPSED_EXT, q);
+            vs.cmpA.setCamera(cam, { animate: false, silent: true, motion: true });
+            vs.cmpB.setCamera(cam, { animate: false, silent: true, motion: true });
+            vs.cmpC.setCamera(cam, { animate: false, silent: true, motion: true });
+            vs.cmpA.render('uncapped');
+            vs.cmpB.render('uncapped');
+            vs.cmpC.render('uncapped');
+            const dtSub = performance.now() - t0;
+            if (q) gl.endQuery(ext.TIME_ELAPSED_EXT);
+            if (gl) gl.finish();
+            const dtTot = performance.now() - t0;
+            if (i >= warmup) {
+              submitMs.push(dtSub);
+              wallMs.push(dtTot);
+              if (q) queries.push(q);
+            } else if (q) {
+              gl.deleteQuery(q);
+            }
+            await new Promise((r) => setTimeout(r, 0));
+          }
+          const sEnd = window.__p2Bench.snapshotCounters();
+          const gpuMs = [];
+          if (ext && queries.length) {
+            for (let attempt = 0; attempt < 40; attempt++) {
+              const lastQ = queries[queries.length - 1];
+              if (gl.getQueryParameter(lastQ, gl.QUERY_RESULT_AVAILABLE)) break;
+              await new Promise((r) => setTimeout(r, 2));
+            }
+            const disjoint = !!gl.getParameter(ext.GPU_DISJOINT_EXT);
+            for (const q of queries) {
+              const avail = gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE);
+              if (avail && !disjoint) {
+                const ns = gl.getQueryParameter(q, gl.QUERY_RESULT);
+                if (typeof ns === 'number' && ns >= 0) gpuMs.push(ns / 1e6);
+              }
+              gl.deleteQuery(q);
+            }
+          }
+          vs.cmpA.setCamera(cam0, { animate: false, silent: true });
+          vs.cmpB.setCamera(cam0, { animate: false, silent: true });
+          vs.cmpC.setCamera(cam0, { animate: false, silent: true });
+          vs.cmpA.render('restore');
+          vs.cmpB.render('restore');
+          vs.cmpC.render('restore');
+          await window.__p2Bench.waitRafs(2);
+          return {
+            n: submitMs.length,
+            submitMs,
+            wallMs,
+            gpuMs,
+            draws: sEnd.gl.draws - draws,
+            tris: sEnd.gl.tris - tris,
+          };
+        })()""",
+    )
+    n = max(1, int(raw["n"]))
+    sub_med = median(raw["submitMs"]) or 0.0
+    wall_med = median(raw["wallMs"]) or 0.0
+    gpu_vals = raw["gpuMs"] or []
+    gpu_med = median(gpu_vals) if gpu_vals else None
+    gpu_p95 = percentile(gpu_vals, 0.95) if gpu_vals else None
+    eff_ms = max(sub_med, wall_med, gpu_med or 0.0, 0.05)
+    out = {
+        "frameCount": n,
+        "submitMedMs": round(sub_med, 3),
+        "submitP95Ms": round(percentile(raw["submitMs"], 0.95) or 0.0, 3),
+        "uncappedFps": round(1000.0 / eff_ms, 1),
+        "glDrawsPerFrame": round(raw["draws"] / n, 2),
+        "glTrisPerFrame": round(raw["tris"] / n, 0),
+    }
+    if gpu_med is not None:
+        out["gpuMedMs"] = round(gpu_med, 3)
+        out["gpuP95Ms"] = round(gpu_p95, 3)
+        out["gpuFps"] = round(1000.0 / max(gpu_med, 0.01), 1)
     return out
 
 
@@ -1147,6 +1767,7 @@ def run_sec5_sync3_drag(ws):
               const r0 = v.getCamera() ? v.getCamera().rotation : null;
               const s0 = window.__p2Bench.snapshotCounters();
               window.__p2Bench.startFrameProbe('compare');
+              window.__p2Bench.startImmediateCompareMonitor({json.dumps(key)});
               return {{ r0, s0 }};
             }})()""",
         )
@@ -1154,25 +1775,24 @@ def run_sec5_sync3_drag(ws):
         time.sleep(0.50)
         after = cdp_eval(
             ws,
-            f"""(() => {{
+            """(() => {
+              const imm = window.__p2Bench.stopImmediateCompareMonitor();
               const probe = window.__p2Bench.stopFrameProbe();
               const s1 = window.__p2Bench.snapshotCounters();
               const c = window.__p2Bench.sampleCompare();
               window.__p2Bench.calmViewers(['cmpA', 'cmpB', 'cmpC']);
-              return {{ probe, s1, c }};
-            }})()""",
+              return { imm, probe, s1, c };
+            })()""",
         )
         delta = counter_delta(prep["s0"], after["s1"])
         st = frame_stats(after["probe"]["frames"], delta)
         lag = _evaluate_compare_frames(after["probe"]["frames"], key)
         c_end = after["c"] or {}
         peers = [p for p in ("A", "B", "C") if p != key]
-        end_lag = max(
-            [rot_deg(c_end.get(key), c_end.get(p)) or 0.0 for p in peers],
-            default=0.0,
-        )
+        end_lag = max([rot_deg(c_end.get(key), c_end.get(p)) or 0.0 for p in peers], default=0.0)
         drot = rot_deg(prep["r0"], c_end.get(key)) or 0.0
         st.update(lag)
+        st["maxImmediateLagDeg"] = round(float(after["imm"]["maxLagDeg"]), 4)
         st["postSettleLagDeg"] = round(end_lag, 4)
         st["driverRotDeltaDeg"] = round(drot, 2)
         per_pane[key] = st
@@ -1194,6 +1814,7 @@ def run_sec5_sync3_drag(ws):
         "jankGt25ms": sum(per_pane[k]["jankGt25ms"] for k in ("A", "B", "C")),
         "totalLaggedFrames": sum(per_pane[k]["laggedFrames"] for k in ("A", "B", "C")),
         "maxLagDeg": max(per_pane[k]["maxLagDeg"] for k in ("A", "B", "C")),
+        "maxImmediateLagDeg": max(per_pane[k]["maxImmediateLagDeg"] for k in ("A", "B", "C")),
         "meanLagDeg": round(mean([per_pane[k]["meanLagDeg"] for k in ("A", "B", "C")]), 4),
         "postSettleLagDeg": max(per_pane[k]["postSettleLagDeg"] for k in ("A", "B", "C")),
         "glDrawsPerFrame": round(mean([per_pane[k]["glDrawsPerFrame"] for k in ("A", "B", "C")]), 3),
@@ -1278,6 +1899,94 @@ def run_sec5_sync3_flyto(ws):
         "peerAnimatedFrames": sum(f["peerAnimatedFrames"] for f in flights),
         "groupPresents": sum(f["groupPresents"] for f in flights),
         "scratchBlits": sum(f["scratchBlits"] for f in flights),
+    }
+
+
+def run_sec5_sync3_interrupt_and_zoom(ws):
+    _scroll_canvas_center(ws, "v-cmp-a")
+    cdp_eval(ws, "window.__p2Bench.calmViewers(['cmpA', 'cmpB', 'cmpC']); window.__p2Bench.waitRafs(3)")
+    center_b = _require_canvas_center(ws, "v-cmp-b")
+
+    cdp_eval(ws, "document.querySelector('[data-cmp-fly=\"1\"]').click();")
+    time.sleep(0.09)
+    prep_int = cdp_eval(
+        ws,
+        """(() => {
+          const b = window.__p2rankShowcase.viewers.cmpB;
+          const r0 = b.getCamera() ? b.getCamera().rotation : null;
+          window.__p2Bench.startFrameProbe('compare');
+          return { r0 };
+        })()""",
+    )
+    cdp_drag_125hz(ws, center_b["x"], center_b["y"], steps=12, dx=6.0, dy=2.0, step_sec=0.008)
+    time.sleep(0.30)
+    after_int = cdp_eval(
+        ws,
+        """(() => {
+          const probe = window.__p2Bench.stopFrameProbe();
+          const c = window.__p2Bench.sampleCompare();
+          window.__p2Bench.calmViewers(['cmpA', 'cmpB', 'cmpC']);
+          return { probe, c };
+        })()""",
+    )
+    lag_int = _evaluate_compare_frames(after_int["probe"]["frames"], "B")
+    cend = after_int["c"] or {}
+    int_post_lag = max(rot_deg(cend.get("B"), cend.get("A")) or 0.0, rot_deg(cend.get("B"), cend.get("C")) or 0.0)
+    int_drot = rot_deg(prep_int["r0"], cend.get("B")) or 0.0
+
+    # Wheel zoom over Pane B
+    cdp_eval(ws, "await window.__p2Bench.waitRafs(3)" if False else "window.__p2Bench.waitRafs(3)")
+    prep_z = cdp_eval(
+        ws,
+        """(() => {
+          const s0 = window.__p2Bench.snapshotCounters();
+          const c0 = window.__p2Bench.sampleCompare();
+          window.__p2Bench.startFrameProbe('compare_zoom');
+          return { s0, z0: c0 ? (c0.zB || 1.0) : 1.0 };
+        })()""",
+    )
+    for _ in range(10):
+        ws.call("Input.dispatchMouseEvent", type="mouseWheel", x=center_b["x"], y=center_b["y"], deltaX=0, deltaY=-120)
+        time.sleep(0.016)
+    time.sleep(0.25)
+    after_z = cdp_eval(
+        ws,
+        """(() => {
+          const probe = window.__p2Bench.stopFrameProbe();
+          const s1 = window.__p2Bench.snapshotCounters();
+          const c1 = window.__p2Bench.sampleCompare();
+          return { probe, s1, c1 };
+        })()""",
+    )
+    z_frames = after_z["probe"]["frames"]
+    z_stats = frame_stats(z_frames, counter_delta(prep_z["s0"], after_z["s1"]))
+    z_lag_max = 0.0
+    for f in z_frames:
+        cam = f.get("cam") or {}
+        if cam.get("zB") is not None and cam.get("zA") is not None and cam.get("zC") is not None:
+            z_lag_max = max(z_lag_max, abs(cam["zB"] - cam["zA"]), abs(cam["zB"] - cam["zC"]))
+    z1 = (after_z["c1"] or {}).get("zB") or prep_z["z0"]
+
+    # Reset Section 5 back to overview cleanly
+    cdp_eval(
+        ws,
+        """(async () => {
+          const ov = document.querySelector('[data-cmp-fly="overview"]');
+          if (ov) ov.click();
+          await new Promise((r) => setTimeout(r, 420));
+          window.__p2Bench.calmViewers(['cmpA', 'cmpB', 'cmpC']);
+          await window.__p2Bench.waitRafs(3);
+        })()""",
+    )
+    return {
+        "interruptLagFrames": lag_int["laggedFrames"],
+        "interruptMaxLagDeg": lag_int["maxLagDeg"],
+        "interruptPostLagDeg": round(int_post_lag, 4),
+        "interruptRotDeltaDeg": round(int_drot, 2),
+        "wheelZoomDelta": round(float(z1) - float(prep_z["z0"]), 3),
+        "wheelZoomLagMax": round(z_lag_max, 4),
+        "wheelFps": z_stats["fps"],
+        "wheelWorkMedMs": z_stats["workMedMs"],
     }
 
 
@@ -1399,6 +2108,55 @@ def run_sec3_feature_switch(ws):
     }
 
 
+def run_sec6_micro_and_sec7_grid(ws):
+    _scroll_canvas_center(ws, "v-micro")
+    m_out = cdp_eval(
+        ws,
+        """(async () => {
+          const s0 = window.__p2Bench.snapshotCounters();
+          const times = [];
+          for (const val of ['2', '3', '1']) {
+            const btn = document.querySelector('#microPocketSeg button[data-val="' + val + '"]');
+            if (!btn) continue;
+            const t0 = window.__p2Bench.beginActivity();
+            btn.click();
+            const res = await window.__p2Bench.waitSettled(t0, 15000);
+            times.push(res.activeMs);
+          }
+          const s1 = window.__p2Bench.snapshotCounters();
+          return { times, s0, s1 };
+        })()""",
+    )
+    _scroll_canvas_center(ws, "v-grid")
+    g_out = cdp_eval(
+        ws,
+        """(async () => {
+          const s0 = window.__p2Bench.snapshotCounters();
+          const times = [];
+          for (const rec of ['volsite-pharm', 'grid-mold', 'electro-pot']) {
+            const btn = document.querySelector('#gridRecipes button[data-recipe="' + rec + '"]');
+            if (!btn) continue;
+            const t0 = window.__p2Bench.beginActivity();
+            btn.click();
+            const res = await window.__p2Bench.waitSettled(t0, 15000);
+            times.push(res.activeMs);
+          }
+          const s1 = window.__p2Bench.snapshotCounters();
+          return { times, s0, s1 };
+        })()""",
+    )
+    m_times = m_out["times"]
+    g_times = g_out["times"]
+    return {
+        "microSwitchMedMs": round(median(m_times), 2) if m_times else 0.0,
+        "microTotalMs": round(sum(m_times), 2),
+        "gridSwitchMedMs": round(median(g_times), 2) if g_times else 0.0,
+        "gridTotalMs": round(sum(g_times), 2),
+        "microDraws": counter_delta(m_out["s0"], m_out["s1"])["gl"]["draws"],
+        "gridDraws": counter_delta(g_out["s0"], g_out["s1"])["gl"]["draws"],
+    }
+
+
 def run_sec9_pocket_toggle(ws):
     _scroll_canvas_center(ws, "v-blobs")
     out = cdp_eval(
@@ -1440,10 +2198,10 @@ def run_sec10_clip_scrub(ws):
           await new Promise((resolve) => {
             let step = 0;
             const total = 16;
-            const run = () => {
+            const run = (ts) => {
               if (step < total) {
                 const val = (-7.5 + step * 1.0).toFixed(1);
-                window.__p2Bench.setInputRangeValue('advClipOffset', val);
+                window.__p2Bench.setInputRangeValue('advClipOffset', val, ts);
                 step++;
                 window.__p2Bench.origRaf(run);
               } else {
@@ -1465,32 +2223,46 @@ def run_sec10_clip_scrub(ws):
 
 
 def run_theme_toggle(ws):
+    _scroll_canvas_center(ws, "v-pockets")
+    cdp_eval(ws, "window.__p2Bench.waitRafs(2)")
     out = cdp_eval(
         ws,
         """(async () => {
           const btn = document.getElementById('btnThemeToggle');
           if (!btn) throw new Error('missing #btnThemeToggle');
+          window.__p2Bench.resetLoaf();
           const s0 = window.__p2Bench.snapshotCounters();
           const t0 = window.__p2Bench.beginActivity();
           btn.click();
+          const visP0 = window.__p2Bench.waitRafs(1).then(() => performance.now() - t0);
           const rDark = await window.__p2Bench.waitSettled(t0, 20000);
+          const visDarkMs = await visP0;
           await new Promise((r) => setTimeout(r, 100));
           const t1 = window.__p2Bench.beginActivity();
           btn.click();
+          const visP1 = window.__p2Bench.waitRafs(1).then(() => performance.now() - t1);
           const rLight = await window.__p2Bench.waitSettled(t1, 20000);
+          const visLightMs = await visP1;
           const s1 = window.__p2Bench.snapshotCounters();
-          return { rDark, rLight, s0, s1 };
+          const loaf = window.__p2Bench.readLoaf();
+          return { rDark, rLight, visDarkMs, visLightMs, s0, s1, loaf };
         })()""",
     )
     delta = counter_delta(out["s0"], out["s1"])
     d_ms = float(out["rDark"]["activeMs"])
     l_ms = float(out["rLight"]["activeMs"])
     max_stall = max(float(out["rDark"].get("maxFrameGapMs") or 0.0), float(out["rLight"].get("maxFrameGapMs") or 0.0))
+    tbt_ms = float(out["rDark"].get("tbtMs") or 0.0) + float(out["rLight"].get("tbtMs") or 0.0)
+    loaf = out.get("loaf") or {}
     return {
+        "toDarkVisibleMs": round(float(out["visDarkMs"]), 2),
+        "toLightVisibleMs": round(float(out["visLightMs"]), 2),
         "toDarkActiveMs": round(d_ms, 2),
         "toLightActiveMs": round(l_ms, 2),
         "avgActiveMs": round((d_ms + l_ms) * 0.5, 2),
         "maxStallMs": round(max_stall, 2),
+        "tbtMs": round(tbt_ms, 2),
+        "loafMaxMs": round(float(loaf.get("maxMs") or 0.0), 2),
         "glDraws": delta["gl"]["draws"],
         "scratchBlits": delta["occ"]["scratchBlits"],
     }
@@ -1508,14 +2280,16 @@ def run_scroll_sweep(ws):
             let pos = 0;
             let steps = 0;
             const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-            const step = () => {
+            const step = (ts) => {
               if (pos >= maxScroll || steps >= 150) {
                 resolve();
                 return;
               }
               pos = Math.min(maxScroll, pos + 320);
               steps++;
+              const t0 = performance.now();
               window.scrollTo({ top: pos, behavior: 'instant' });
+              window.__p2Bench.recordSyncWork(performance.now() - t0, ts);
               window.__p2Bench.origRaf(step);
             };
             window.__p2Bench.origRaf(step);
@@ -1531,13 +2305,46 @@ def run_scroll_sweep(ws):
     return frame_stats(out["probe"]["frames"], delta)
 
 
-def run_steady_idle(ws):
+def run_viewport_resize_churn(ws, viewport, dpr):
+    _scroll_canvas_center(ws, "v-cmp-a")
+    cdp_eval(ws, "window.__p2Bench.waitRafs(2)")
+    s0 = cdp_eval(ws, "window.__p2Bench.snapshotCounters()")
+    sizes = ((1280, 800), (1440, 900), (1024, 720), viewport)
+    times = []
+    for rw, rh in sizes:
+        cdp_eval(ws, "window.__p2Bench.beginActivity();")
+        ws.call("Emulation.setDeviceMetricsOverride", width=rw, height=rh, deviceScaleFactor=dpr, mobile=False)
+        res = cdp_eval(
+            ws,
+            """(async () => {
+              await new Promise((r) => setTimeout(r, 80));
+              return await window.__p2Bench.waitSettled(undefined, 10000);
+            })()""",
+        )
+        times.append(float(res["settledMs"]))
+    s1 = cdp_eval(ws, "window.__p2Bench.snapshotCounters()")
+    d = counter_delta(s0, s1)
+    return {
+        "resizeCount": len(times),
+        "totalResizeMs": round(sum(times), 2),
+        "medResizeMs": round(median(times), 2) if times else 0.0,
+        "occAllocs": d["occ"]["occAllocs"],
+        "appResizes": d["occ"]["appResizes"],
+        "glDraws": d["gl"]["draws"],
+    }
+
+
+def run_steady_idle(ws, boot_heap_mb):
     _scroll_canvas_center(ws, "v-cmp-a")
     time.sleep(0.30)
-    return run_idle_window(ws, 1.00)
+    res = run_idle_window(ws, 1.00)
+    final_heap = cdp_sample_js_heap_mb(ws)
+    res["finalJsHeapMB"] = final_heap
+    res["heapGrowthMB"] = round(final_heap - float(boot_heap_mb or 0.0), 2)
+    return res
 
 
-def run_trial(meta, scenarios, backend, dpr, viewport, disable_shader_cache):
+def run_trial(meta, scenarios, backend, dpr, viewport, args):
     repo = meta["repo"]
     httpd, http_port = start_http_server(repo)
     cdp_port = free_port()
@@ -1546,8 +2353,12 @@ def run_trial(meta, scenarios, backend, dpr, viewport, disable_shader_cache):
     ws = None
     resolved_profile = None
     try:
-        gpu_flags = gpu_chrome_flags(backend, disable_shader_cache=disable_shader_cache)
-        proc, resolved_profile, ws = launch_cdp(cdp_port, profile, gpu_flags, disable_shader_cache=disable_shader_cache)
+        gpu_flags = gpu_chrome_flags(
+            backend,
+            disable_shader_cache=args.disable_shader_cache,
+            uncapped_vsync=args.uncapped_vsync,
+        )
+        proc, resolved_profile, ws = launch_cdp(cdp_port, profile, gpu_flags, disable_shader_cache=args.disable_shader_cache)
         ws.call(
             "Emulation.setDeviceMetricsOverride",
             width=viewport[0],
@@ -1555,6 +2366,8 @@ def run_trial(meta, scenarios, backend, dpr, viewport, disable_shader_cache):
             deviceScaleFactor=dpr,
             mobile=False,
         )
+        if args.cpu_throttle and args.cpu_throttle > 1.0:
+            ws.call("Emulation.setCPUThrottlingRate", rate=args.cpu_throttle)
         url = f"http://127.0.0.1:{http_port}/examples/p2rank-visualization-examples.html"
         results = {}
         env_info = {}
@@ -1562,20 +2375,35 @@ def run_trial(meta, scenarios, backend, dpr, viewport, disable_shader_cache):
         results["cold_boot"], env_info = run_cold_boot(ws, url)
         env_info["backend"] = backend
         env_info["viewport"] = f"{viewport[0]}x{viewport[1]}"
+        env_info["cpuThrottle"] = args.cpu_throttle
+        boot_heap = results["cold_boot"].get("jsHeapMB", 0.0)
 
         dispatch = {
             "startup_idle": lambda: run_idle_window(ws, 0.50),
+            "visual_check": lambda: run_visual_check(
+                ws,
+                save_dir=args.save_pixels,
+                check_dir=args.check_pixels,
+                max_mean_diff=args.pixel_max_mean_diff,
+                max_pct_gt12=args.pixel_max_pct_gt12,
+            ),
             "sec1_drag_spin": lambda: run_sec1_drag_spin(ws),
+            "sec2_sas_hover_sweep": lambda: run_sec2_sas_hover_sweep(ws),
+            "sec4_surflab_remesh": lambda: run_sec4_surflab_remesh(ws),
+            "sec5_uncapped_throughput": lambda: run_sec5_uncapped_throughput(ws),
             "sec5_sync3_drag": lambda: run_sec5_sync3_drag(ws),
             "sec5_sync3_flyto": lambda: run_sec5_sync3_flyto(ws),
+            "sec5_sync3_interrupt_and_zoom": lambda: run_sec5_sync3_interrupt_and_zoom(ws),
             "sec5_feature_switch": lambda: run_sec5_feature_switch(ws),
             "sec1_recipe_switch": lambda: run_sec1_recipe_switch(ws),
             "sec3_feature_switch": lambda: run_sec3_feature_switch(ws),
+            "sec6_micro_and_sec7_grid": lambda: run_sec6_micro_and_sec7_grid(ws),
             "sec9_pocket_toggle": lambda: run_sec9_pocket_toggle(ws),
             "sec10_clip_scrub": lambda: run_sec10_clip_scrub(ws),
             "theme_toggle": lambda: run_theme_toggle(ws),
             "scroll_sweep": lambda: run_scroll_sweep(ws),
-            "steady_idle": lambda: run_steady_idle(ws),
+            "viewport_resize_churn": lambda: run_viewport_resize_churn(ws, viewport, dpr),
+            "steady_idle": lambda: run_steady_idle(ws, boot_heap),
         }
         for name in scenarios:
             if name == "cold_boot":
@@ -1611,9 +2439,21 @@ def aggregate_trials(trials):
     sc_names = list(trials[0]["scenarios"].keys())
     for sc in sc_names:
         agg[sc] = {}
-        keys = [k for k, v in trials[0]["scenarios"][sc].items() if isinstance(v, (int, float)) and not isinstance(v, bool)]
+        keys = []
+        seen = set()
+        for t in trials:
+            for k, v in (t["scenarios"].get(sc) or {}).items():
+                if k not in seen and isinstance(v, (int, float)) and not isinstance(v, bool):
+                    seen.add(k)
+                    keys.append(k)
         for k in keys:
-            vals = [float(t["scenarios"][sc][k]) for t in trials]
+            vals = [
+                float(t["scenarios"][sc][k])
+                for t in trials
+                if sc in t["scenarios"] and isinstance(t["scenarios"][sc].get(k), (int, float))
+            ]
+            if not vals:
+                continue
             agg[sc][k] = {
                 "med": median(vals),
                 "p25": percentile(vals, 0.25),
@@ -1625,13 +2465,36 @@ def aggregate_trials(trials):
     return agg
 
 
+def compute_paired_stats(trials0, trials1):
+    n = min(len(trials0), len(trials1))
+    if n < 2:
+        return {}
+    paired = {}
+    for sc, metric, _, _ in KEY_METRICS:
+        diffs = []
+        for i in range(n):
+            v0 = (trials0[i]["scenarios"].get(sc) or {}).get(metric)
+            v1 = (trials1[i]["scenarios"].get(sc) or {}).get(metric)
+            if isinstance(v0, (int, float)) and isinstance(v1, (int, float)):
+                diffs.append(float(v1) - float(v0))
+        if len(diffs) == n:
+            paired.setdefault(sc, {})[metric] = {
+                "n": n,
+                "hlDiff": hodges_lehmann_paired(diffs),
+                "wilcoxonP": exact_wilcoxon_signed_rank_p(diffs),
+            }
+    return paired
+
+
 def fmt_val(v, unit):
     if v is None:
         return "-"
     if unit == "count" or unit == "frames":
         return f"{v:.0f}" if abs(v - round(v)) < 1e-6 else f"{v:.1f}"
-    if unit == "deg":
+    if unit in ("deg", "zoom"):
         return f"{v:.3f}" if abs(v) < 10 else f"{v:.2f}"
+    if unit == "pct":
+        return f"{v:.1f}%"
     if unit in ("fps", "MB", "ms"):
         return f"{v:.1f}" if abs(v) >= 100 else f"{v:.2f}"
     return f"{v:.2f}"
@@ -1648,35 +2511,43 @@ def fmt_stat(stat, unit):
     return f"{med} [{p25}..{p75}]"
 
 
-def fmt_delta(base_val, new_val, unit, direction):
+def fmt_delta(base_val, new_val, unit, direction, paired_info=None):
     if base_val is None or new_val is None:
         return "-"
     diff = new_val - base_val
+    p_tag = ""
+    if paired_info and paired_info.get("wilcoxonP") is not None:
+        p_tag = f", p={paired_info['wilcoxonP']:.3f}"
     if unit == "deg":
         sign = "+" if diff > 0 else ""
-        return f"{sign}{diff:.3f}deg"
+        return f"{sign}{diff:.3f}deg{p_tag}"
+    if unit == "pct":
+        sign = "+" if diff > 0 else ""
+        return f"{sign}{diff:.1f}pp{p_tag}"
     if abs(base_val) < 1e-9:
         if abs(diff) < 1e-9:
             return "0"
-        return f"+{fmt_val(diff, unit)}"
+        return f"+{fmt_val(diff, unit)}{p_tag}"
     pct = (diff / base_val) * 100.0
     better = (diff < -1e-9) if direction == "low" else (diff > 1e-9)
     tag = "faster/better" if better else ("regression" if abs(diff) > 1e-9 else "same")
     sign = "+" if pct > 0 else ""
-    return f"{sign}{pct:.1f}% ({tag})"
+    return f"{sign}{pct:.1f}% ({tag}{p_tag})"
 
 
 def build_markdown_report(summary):
     targets = summary["targets"]
+    paired = summary.get("pairedStats") or {}
     lines = ["# P2Rank Showcase Benchmark Report", ""]
     for t in targets:
         m = t["meta"]
         e = t["env"]
+        extra = f", cpuThrottle={e['cpuThrottle']}x" if (e.get("cpuThrottle") or 1) > 1 else ""
         lines.append(
             f"- **{m['label']}**: git `{m['gitSha']}` (`{m['gitRef']}`), "
             f"py2Dmol `{m['py2dmolVersion']}`, bundle `{m['bundleBytes']}`B (`{m['bundleSha256'][:12]}`), "
             f"showcase `{m['showcaseBytes']}`B (`{m['showcaseSha256'][:12]}`), "
-            f"GPU `{e.get('unmaskedRenderer')}` (backend={e.get('backend')}, dpr={e.get('dpr')}, {e.get('viewport')})"
+            f"GPU `{e.get('unmaskedRenderer')}` (backend={e.get('backend')}, dpr={e.get('dpr')}, {e.get('viewport')}{extra})"
         )
     lines.append("")
     if len(targets) == 1:
@@ -1699,9 +2570,47 @@ def build_markdown_report(summary):
             s1 = (t1["summary"].get(sc) or {}).get(metric)
             if s0 is None and s1 is None:
                 continue
-            d_str = fmt_delta(s0["med"] if s0 else None, s1["med"] if s1 else None, unit, direction)
+            pi = (paired.get(sc) or {}).get(metric)
+            d_str = fmt_delta(s0["med"] if s0 else None, s1["med"] if s1 else None, unit, direction, pi)
             lines.append(f"| `{sc}` | `{metric}` ({unit}) | {fmt_stat(s0, unit)} | {fmt_stat(s1, unit)} | {d_str} |")
     return "\n".join(lines) + "\n"
+
+
+def check_against_baseline(cur_summary, base_path, target_label, max_reg_pct):
+    base_data = json.load(open(base_path, encoding="utf-8"))
+    candidates = base_data.get("targets") or []
+    ref_target = None
+    for t in candidates:
+        if t.get("meta", {}).get("label") == target_label:
+            ref_target = t
+            break
+    if ref_target is None and candidates:
+        ref_target = candidates[-1]
+    if not ref_target:
+        raise RuntimeError(f"No targets found in baseline JSON: {base_path}")
+
+    ref_sum = ref_target.get("summary") or {}
+    cur_t = next((t for t in cur_summary["targets"] if t["meta"]["label"] == target_label), cur_summary["targets"][-1])
+    cur_sum = cur_t["summary"]
+
+    failures = []
+    checked = 0
+    for sc, metric, unit, direction in KEY_METRICS:
+        b = ((ref_sum.get(sc) or {}).get(metric) or {}).get("med")
+        c = ((cur_sum.get(sc) or {}).get(metric) or {}).get("med")
+        if b is None or c is None:
+            continue
+        checked += 1
+        floor = NOISE_FLOOR_BY_UNIT.get(unit, 1.0)
+        if direction == "low":
+            allowed = max(b * (1.0 + max_reg_pct / 100.0), b + floor)
+            if c > allowed:
+                failures.append(f"{sc}.{metric}: {c:.2f}{unit} > allowed {allowed:.2f}{unit} (baseline={b:.2f}{unit})")
+        else:
+            allowed = min(b * max(0.0, 1.0 - max_reg_pct / 100.0), b - floor)
+            if c < allowed:
+                failures.append(f"{sc}.{metric}: {c:.2f}{unit} < allowed {allowed:.2f}{unit} (baseline={b:.2f}{unit})")
+    return checked, ref_target.get("meta", {}).get("label", "?"), failures
 
 
 def parse_args(argv):
@@ -1717,10 +2626,18 @@ def parse_args(argv):
     ap.add_argument("--repeats", type=int, default=3, help="Interleaved cold-process repeats per target (default: 3)")
     ap.add_argument("--cooldown-sec", type=float, default=0.5, help="Sleep between cold trials (default: 0.5)")
     ap.add_argument("--disable-shader-cache", action="store_true", help="Disable Chromium/GL shader disk cache")
+    ap.add_argument("--uncapped-vsync", action="store_true", help="Disable Chrome VSync / frame rate limit")
+    ap.add_argument("--cpu-throttle", type=float, default=1.0, help="Emulation CPU slowdown factor (e.g. 4.0)")
+    ap.add_argument("--save-pixels", default=None, help="Save initial showcase PNG clips into this directory")
+    ap.add_argument("--check-pixels", default=None, help="Compare initial PNG clips against reference directory")
+    ap.add_argument("--pixel-max-mean-diff", type=float, default=2.5, help="Pixel check max mean channel diff")
+    ap.add_argument("--pixel-max-pct-gt12", type=float, default=1.5, help="Pixel check max %% pixels > 12")
+    ap.add_argument("--check-baseline", default=None, help="Check results against saved baseline JSON")
+    ap.add_argument("--max-regression-pct", type=float, default=20.0, help="Max regression %% vs --check-baseline")
     ap.add_argument("--only", default=None, help="Comma-separated scenario names to run (cold_boot always runs first)")
     ap.add_argument("--json", default=None, help="Write full JSON output to this path")
     ap.add_argument("--md", default=None, help="Write Markdown table output to this path")
-    ap.add_argument("--no-verify", action="store_true", help="Do not fail if rotDeltaDeg <= 5 on drags")
+    ap.add_argument("--no-verify", action="store_true", help="Do not fail on drag/blank-render/interrupt checks")
     return ap.parse_args(argv)
 
 
@@ -1752,6 +2669,8 @@ def main(argv=None):
         if unknown:
             raise SystemExit(f"Unknown scenarios in --only: {unknown}")
         scenarios = ["cold_boot"] + [s for s in req if s != "cold_boot"]
+        if (args.save_pixels or args.check_pixels) and "visual_check" not in scenarios:
+            scenarios.insert(1, "visual_check")
     else:
         scenarios = list(ALL_SCENARIOS)
 
@@ -1760,19 +2679,41 @@ def main(argv=None):
         order = list(metas) if (r % 2 == 0) else list(reversed(metas))
         for meta in order:
             lbl = meta["label"]
-            sys.stderr.write(f"[p2rank-bench] repeat {r + 1}/{args.repeats} target={lbl} ({meta['gitSha']}, backend={backend}, dpr={dpr})...\n")
+            sys.stderr.write(
+                f"[p2rank-bench] repeat {r + 1}/{args.repeats} target={lbl} "
+                f"({meta['gitSha']}, backend={backend}, dpr={dpr})...\n"
+            )
             sys.stderr.flush()
-            tr = run_trial(meta, scenarios, backend, dpr, (vw, vh), args.disable_shader_cache)
+            tr = run_trial(meta, scenarios, backend, dpr, (vw, vh), args)
             if not args.no_verify:
+                vc = tr["scenarios"].get("visual_check")
+                if vc and vc.get("minNonBlankPct", 0.0) < 2.0:
+                    raise RuntimeError(f"{lbl}: visual_check minNonBlankPct={vc.get('minNonBlankPct')} < 2.0 ({vc})")
                 s1 = tr["scenarios"].get("sec1_drag_spin")
                 if s1 and s1.get("rotDeltaDeg", 0.0) <= 5.0:
                     raise RuntimeError(f"{lbl}: sec1_drag_spin rotDeltaDeg={s1.get('rotDeltaDeg')} <= 5")
                 s5 = tr["scenarios"].get("sec5_sync3_drag")
                 if s5 and s5.get("minDriverRotDeltaDeg", 0.0) <= 5.0:
                     raise RuntimeError(f"{lbl}: sec5_sync3_drag minDriverRotDeltaDeg={s5.get('minDriverRotDeltaDeg')} <= 5")
+                s5iz = tr["scenarios"].get("sec5_sync3_interrupt_and_zoom")
+                if s5iz and s5iz.get("interruptRotDeltaDeg", 0.0) <= 2.0:
+                    raise RuntimeError(f"{lbl}: interruptRotDeltaDeg={s5iz.get('interruptRotDeltaDeg')} <= 2")
             trials_by_label[lbl].append(tr)
             if args.cooldown_sec > 0:
                 time.sleep(args.cooldown_sec)
+
+    targets_out = [
+        {
+            "meta": m,
+            "env": trials_by_label[m["label"]][0]["env"],
+            "summary": aggregate_trials(trials_by_label[m["label"]]),
+            "trials": trials_by_label[m["label"]],
+        }
+        for m in metas
+    ]
+    paired_stats = {}
+    if len(targets_out) == 2 and args.repeats >= 2:
+        paired_stats = compute_paired_stats(targets_out[0]["trials"], targets_out[1]["trials"])
 
     summary = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -1781,15 +2722,8 @@ def main(argv=None):
         "viewport": f"{vw}x{vh}",
         "repeats": args.repeats,
         "scenarios": scenarios,
-        "targets": [
-            {
-                "meta": m,
-                "env": trials_by_label[m["label"]][0]["env"],
-                "summary": aggregate_trials(trials_by_label[m["label"]]),
-                "trials": trials_by_label[m["label"]],
-            }
-            for m in metas
-        ],
+        "targets": targets_out,
+        "pairedStats": paired_stats,
     }
 
     md = build_markdown_report(summary)
@@ -1805,6 +2739,19 @@ def main(argv=None):
         with open(args.md, "w", encoding="utf-8") as f:
             f.write(md)
         sys.stderr.write(f"[p2rank-bench] Wrote Markdown -> {args.md}\n")
+
+    if args.check_baseline:
+        checked, ref_lbl, failures = check_against_baseline(
+            summary, args.check_baseline, metas[-1]["label"], args.max_regression_pct
+        )
+        if failures:
+            sys.stderr.write(f"[p2rank-bench] BASELINE GATE FAILED vs {ref_lbl} ({checked} metrics checked):\n")
+            for f in failures:
+                sys.stderr.write(f"  {f}\n")
+            raise SystemExit(1)
+        sys.stderr.write(
+            f"[p2rank-bench] Baseline gate OK vs {ref_lbl} ({checked} metrics checked, tol=+{args.max_regression_pct:g}%)\n"
+        )
 
 
 if __name__ == "__main__":
