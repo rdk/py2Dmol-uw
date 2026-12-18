@@ -1,5 +1,22 @@
 # Changelog
 
+## 3.3.3 (2026-12-18)
+
+Fixes Linux ANGLE GL-EGL opaque-surface blanking, unifies the high-water FBO pool (-52.7% showcase VRAM), preserves point-cloud KNN spatial caches across style/color updates, and lands visible-first progressive theme toggling and Surface Lab fast paths.
+
+### Fixed
+
+- **Non-blocking `gl.flush()` before 2D `drawImage` blits (`src/cartoon/paintgl.js`).** Flushes WebGL2 commands before copying `appCv` onto 2D canvases inside `blitApp`, `freezeGroupFrames`, and `keepOwnerFrame`, fixing a Linux ANGLE GL-EGL driver race where direct default-framebuffer opaque surfaces dropped randomly (`#v-pockets` / `#v-features` blank frames).
+
+### Performance
+
+- **High-water unified FBO pool (`src/cartoon/paintgl_layers.js`, `src/cartoon/paintgl_layers_aux.js`, `AGENTS.md`).** Lowered `MAX_FBO_BUCKETS` to `4` (`HARD_MAX_FBO_BUCKETS = 8`, `128 MiB` soft / `256 MiB` hard cap), merged `:0`/`:1` buckets, and reused existing larger buckets within a `4x` area window with scissored clears (`fboMB`: `98.48` -> `46.55` MB on the P2Rank showcase, `-52.7%`).
+- **Point-cloud KNN spatial weight cache preservation (`src/parts/pointcloud.js`).** Preserves `geomVersion` when point-cloud coordinates are unchanged, removes `rec.seq` from the worker `cacheKey`, and adds `reproject: false` opt-out (`tests/surface_mesher.js`).
+
+### Showcase & Benchmarks
+
+- **Progressive theme toggle, opacity fast path, and cloud reuse (`examples/p2rank-visualization-examples.html`, `tests/p2rank_showcase_bench.py`, `tests/baselines/p2rank_showcase_1db9d12_vs_v3.3.2.json`).** Updates visible viewers first and drains off-screen viewers/trays in an 8 ms time-sliced `rAF` queue (`theme_toggle` `tbtMs` `199.9` -> `0.00` ms, `loafMaxMs` `226.1` -> `0.00` ms), switches Surface Lab opacity scrubbing to style-only (`17.8` -> `0.20` ms, locked 60 fps), reuses unchanged point clouds/surfaces with `320 ms` pocket fly-to, defers syntax highlighting until `<details>` opens, and records the hardened v3 benchmark baseline.
+
 ## 3.3.2 (2026-12-16)
 
 Fixes a 1-frame `py2Dmol.syncCameras()` phase-lock lag during drags and orient handoffs, restores drag inertia clamping, adds direct pre-parsed frame support to `show()` / `showAsync()` / `mountGridAsync()` / `load()`, and modernizes the P2Rank and surface showcase pages.
