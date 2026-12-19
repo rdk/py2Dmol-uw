@@ -203,9 +203,64 @@ export async function verifyHostInterface(py2dmol: Py2DmolGlobal): Promise<void>
   const contactsCleared: boolean = syncViewer.clearContacts(null, { skipRender: true });
   const opacitySet: boolean = syncViewer.setObjectOpacity({ '0': 0.5 }, 'structure');
   const removed: boolean = syncViewer.removeObject('partner', { skipRender: true });
+
+  // 3D layers, overlays, clip planes, and spatial orient APIs
+  const surfMesh = await syncViewer.setSurface({ spacing: 1.5, opacity: 0.4, style: 'fresnel', colorMode: 'solid', solidColor: '#38bdf8' });
+  const surfNamed = await syncViewer.setSurface('pocket', { preset: 'pocket', opacity: 0.6, sync: true });
+  const isoMesh = await syncViewer.setIsosurface('esp', { dims: [2, 2, 2], origin: [0, 0, 0], spacing: 1.0, values: new Float32Array(8), iso: 0.5, sign: 'both' });
+  const surfStyled: boolean = syncViewer.updateSurfaceStyle('pocket', { opacity: 0.5, hideCartoon: false });
+  const surfCatOk: boolean = syncViewer.setSurfaceCategoryState('pocket', { visible: { 1: true }, opacity: { 1: 0.8 }, colors: { 1: '#f59e0b' } });
+  const surfState = syncViewer.getSurface('pocket');
+  const allSurfs = syncViewer.getSurfaces();
+  const surfCacheStats = syncViewer.configureSurfaceMeshCache({ maxEntries: 8 });
+  const surfCacheRead = syncViewer.surfaceMeshCacheStats();
+  const cloudSum = syncViewer.setPointCloud('pockets', {
+    positions: new Float32Array([0, 0, 0, 1, 0, 0]),
+    values: new Float32Array([0.1, 0.9]),
+    categoryIds: [1, 2],
+    reproject: false,
+    shape: 'sphere',
+  });
+  const pcStyled: boolean = syncViewer.updatePointCloudStyle('pockets', { opacity: 0.8, sizeScale: 1.2 });
+  const pcCatOk: boolean = syncViewer.setPointCloudCategoryState('pockets', { visible: { 1: true }, colors: { 1: '#10b981' } });
+  const pcRead = syncViewer.getPointCloudSummary('pockets');
+  const pcAll = syncViewer.getPointCloudSummary();
+  const projRes = await syncViewer.projectPointCloudToSurface('pockets', 'default', { surfaceId: 'pocket', colormap: 'viridis' });
+  const pickHit = syncViewer.pickPointCloud(100, 100, { cloudId: 'pockets', minPickPx: 4 });
+  const shapesSum = syncViewer.setShapes('axes', {
+    arrows: [{ start: [0, 0, 0], end: [1, 0, 0], color: '#ef4444' }],
+    spheres: [{ center: [0, 0, 0], radius: 0.5 }],
+  });
+  const vecsSum = syncViewer.setVectors('disp', { origins: [[0, 0, 0]], directions: [[0, 1, 0]], colormap: 'plasma' });
+  const shapesStyled: boolean = syncViewer.updateShapesStyle('axes', { opacity: 0.7 });
+  const shapesRead = syncViewer.getShapes('axes');
+  const labelsSum = syncViewer.setLabels('notes', { items: [{ position: [0, 0, 0], text: 'Site A' }], avoidOverlap: true });
+  const labelsStyled: boolean = syncViewer.updateLabelsStyle('notes', { fontSize: 12 });
+  const labelsRead = syncViewer.getLabels('notes');
+  const planes1 = syncViewer.setClipPlane({ axis: 'z', offset: 0, cap: 'planar' });
+  const planesN = syncViewer.setClipPlanes([{ normal: [0, 0, 1], point: [0, 0, 0] }]);
+  const planesOn: boolean = syncViewer.clipPlanesOn();
+  const planeAcc: boolean = syncViewer.clipPlanesAccept(0, 0, 1);
+  const planesGet = syncViewer.getClipPlanes();
+  const planesCleared = syncViewer.clearClipPlanes();
+  syncViewer.orientToPoints([[0, 0, 0], [5, 0, 0]], { animate: false, padding: 1.2 });
+  syncViewer.orientToPocket('pockets', 1, { animate: false });
+  syncViewer.removeLabels('notes');
+  syncViewer.clearLabels();
+  syncViewer.removeShapes('axes');
+  syncViewer.clearShapes();
+  syncViewer.removePointCloud('pockets');
+  syncViewer.removeSurface('pocket');
+  syncViewer.clearSurface();
+  const layerStats = window.py2dmolLayers?.stats?.();
+  const surfCacheGlobal = window.py2dmolSurfaceCache?.meshCacheStats?.();
   void [
     hasStruct, names, active, frameCount, frame0, extent, center, viewCenter,
     objStyle, styled, switched, rotCleared, colCleared, updatedInPlace, contactsCleared, opacitySet, removed,
+    surfMesh, surfNamed, isoMesh, surfStyled, surfCatOk, surfState, allSurfs, surfCacheStats, surfCacheRead,
+    cloudSum, pcStyled, pcCatOk, pcRead, pcAll, projRes, pickHit,
+    shapesSum, vecsSum, shapesStyled, shapesRead, labelsSum, labelsStyled, labelsRead,
+    planes1, planesN, planesOn, planeAcc, planesGet, planesCleared, layerStats, surfCacheGlobal,
   ];
   syncViewer.clearAllObjects();
 

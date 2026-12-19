@@ -124,6 +124,7 @@ export interface Py2DmolShowOptions {
   select?: boolean;
   biounit?: boolean;
   assembly?: boolean | string;
+  name?: string;
   keepAuthorIds?: boolean;
   width?: number;
   height?: number;
@@ -261,6 +262,589 @@ export interface Py2DmolWorldToScreenResult {
   behindCamera: boolean;
 }
 
+export type Py2DmolColorInput = string | readonly [number, number, number] | readonly [number, number, number, number];
+
+export type Py2DmolVec3Input = readonly [number, number, number] | Float32Array | { x: number; y: number; z: number };
+
+export type Py2DmolSurfaceMaterial = 'shaded' | 'fresnel' | 'glass' | 'silhouette' | 'flat' | 'wireframe' | 'mesh';
+
+export type Py2DmolSurfaceColorMode = 'solid' | 'residue' | 'chain' | 'palette' | 'scalar';
+
+export type Py2DmolSurfaceClipCap = boolean | 'none' | 'planar' | 'interior';
+
+export interface Py2DmolScalarOpacitySpec {
+  stops?: Array<[number, number]>;
+  range?: [number, number];
+  minOpacity?: number;
+  maxOpacity?: number;
+  discardBelow?: number | null;
+  [key: string]: unknown;
+}
+
+export interface Py2DmolSurfaceMesh {
+  _id?: number;
+  vertexCount: number;
+  triCount: number;
+  positions: Float32Array;
+  normals?: Float32Array;
+  indices?: Uint32Array | Uint16Array;
+  owners?: Int32Array;
+  centre?: [number, number, number] | Float32Array;
+  caOnly?: boolean;
+  [key: string]: unknown;
+}
+
+export interface Py2DmolSurfaceProjectionSummary {
+  cloudId: string;
+  channel: string;
+  vmin: number;
+  vmax: number;
+}
+
+export interface Py2DmolSurfaceOptions {
+  enabled?: boolean;
+  source?: 'atoms' | 'isosurface';
+  order?: number;
+  opacity?: number;
+  style?: Py2DmolSurfaceMaterial;
+  colorMode?: Py2DmolSurfaceColorMode;
+  solidColor?: Py2DmolColorInput;
+  palette?: Record<string | number, Py2DmolColorInput> | Py2DmolColorInput[] | null;
+  categoryVisible?: Record<string | number, boolean>;
+  categoryOpacity?: Record<string | number, number>;
+  colormap?: string;
+  reverse?: boolean;
+  vmin?: number;
+  vmax?: number;
+  scalarOpacity?: Py2DmolScalarOpacitySpec | null;
+  opacityByScalar?: Py2DmolScalarOpacitySpec | null;
+  projection?: null;
+  clipCap?: Py2DmolSurfaceClipCap;
+  clipCapColor?: Py2DmolColorInput | null;
+  wireframeAlpha?: number | null;
+  hideCartoon?: boolean;
+  preset?: string;
+  sigma?: number;
+  iso?: number;
+  spacing?: number;
+  softProbe?: boolean;
+  adaptSmall?: boolean;
+  caOnly?: boolean;
+  maxPoints?: number;
+  excludeLigands?: boolean;
+  includeShortPeptides?: boolean;
+  chains?: string[] | null;
+  atomSource?: 'visible' | 'heavyAtoms' | 'explicit' | string;
+  atoms?:
+    | Float32Array
+    | number[]
+    | Array<readonly [number, number, number] | { x: number; y: number; z: number }>
+    | {
+        coords: Float32Array | ArrayBufferView;
+        owners?: Int32Array | number[];
+        chains?: Uint16Array | Uint32Array | string[];
+        chainNames?: string[];
+        caOnly?: boolean;
+        nResidues?: number;
+      };
+  owners?: Int32Array | number[];
+  atomChains?: string[];
+  sync?: boolean;
+  [key: string]: unknown;
+}
+
+export interface Py2DmolIsosurfaceOptions extends Py2DmolSurfaceOptions {
+  source?: 'isosurface';
+  dims?: [number, number, number];
+  origin?: [number, number, number];
+  values?: Float32Array | number[];
+  points?: Float32Array | number[] | Array<readonly [number, number, number]>;
+  field?: unknown;
+  grid?: unknown;
+  cloudId?: string;
+  transform?: number[] | number[][] | null;
+  gridTransform?: number[] | number[][] | null;
+  sign?: 'positive' | 'negative' | 'both' | string;
+  smoothPasses?: number;
+  posOwner?: number;
+  negOwner?: number;
+}
+
+export interface Py2DmolSurfaceStylePatch {
+  enabled?: boolean;
+  order?: number;
+  opacity?: number;
+  style?: Py2DmolSurfaceMaterial;
+  colorMode?: Py2DmolSurfaceColorMode;
+  projection?: null;
+  solidColor?: Py2DmolColorInput;
+  palette?: Record<string | number, Py2DmolColorInput> | Py2DmolColorInput[] | null;
+  categoryVisible?: Record<string | number, boolean>;
+  categoryOpacity?: Record<string | number, number>;
+  colormap?: string;
+  reverse?: boolean;
+  vmin?: number;
+  vmax?: number;
+  scalarOpacity?: Py2DmolScalarOpacitySpec | null;
+  opacityByScalar?: Py2DmolScalarOpacitySpec | null;
+  clipCap?: Py2DmolSurfaceClipCap;
+  clipCapColor?: Py2DmolColorInput | null;
+  wireframeAlpha?: number | null;
+  hideCartoon?: boolean;
+}
+
+export interface Py2DmolSurfaceCategoryUpdates {
+  visible?: Record<string | number, boolean>;
+  opacity?: Record<string | number, number>;
+  opacities?: Record<string | number, number>;
+  colors?: Record<string | number, Py2DmolColorInput>;
+}
+
+export interface Py2DmolSurfaceState {
+  id: string;
+  enabled: boolean;
+  source: 'atoms' | 'isosurface' | string;
+  building: boolean;
+  order: number;
+  opacity: number;
+  style: Py2DmolSurfaceMaterial | string;
+  colorMode: Py2DmolSurfaceColorMode | string;
+  colormap: string;
+  reverse: boolean;
+  vmin: number;
+  vmax: number;
+  scalarOpacity: Py2DmolScalarOpacitySpec | null;
+  clipCap: Py2DmolSurfaceClipCap;
+  wireframeAlpha: number | null;
+  hideCartoon: boolean;
+  preset: string | null;
+  sigma: number;
+  iso: number;
+  sign: string | null;
+  spacing: number;
+  softProbe: boolean;
+  adaptSmall: boolean;
+  hasPalette: boolean;
+  categoryVisible: Record<string, boolean> | null;
+  categoryOpacity: Record<string, number> | null;
+  caOnly: boolean;
+  vertexCount: number;
+  triCount: number;
+  mesh: Py2DmolSurfaceMesh | null;
+  projection: Py2DmolSurfaceProjectionSummary | null;
+}
+
+export interface Py2DmolSurfaceMeshCacheStats {
+  entries: number;
+  pending: number;
+  leases: number;
+  retainedBytes: number;
+  cpuBytes: number;
+  maxBytes: number;
+  maxEntries: number;
+  hits: number;
+  misses: number;
+  evictions: number;
+}
+
+export interface Py2DmolSurfaceMeshCacheConfig {
+  maxEntries?: number;
+  maxBytes?: number;
+}
+
+export type Py2DmolPointCloudShape = 'sphere' | 'disc' | 'ring' | 'glow' | string;
+
+export type Py2DmolPointCloudColorMode = 'solid' | 'scalar' | 'category' | 'colors' | string;
+
+export interface Py2DmolPointCloudCategorySpec {
+  ids: ArrayLike<number>;
+  colors?: Record<string | number, Py2DmolColorInput> | Py2DmolColorInput[];
+  labels?: Record<string | number, string> | string[];
+  visible?: Record<string | number, boolean>;
+}
+
+export interface Py2DmolPointCloudSpec {
+  positions: Float32Array | number[] | Array<readonly [number, number, number] | { x: number; y: number; z: number }>;
+  normals?: Float32Array | number[] | Array<readonly [number, number, number]>;
+  colors?: Uint8Array | Uint8ClampedArray | Float32Array | number[] | Py2DmolColorInput[];
+  radii?: Float32Array | number[];
+  radius?: number;
+  sizeScale?: number;
+  channel?: string;
+  values?: Float32Array | number[];
+  channels?: Record<string, Float32Array | number[]>;
+  activeChannel?: string;
+  categories?: Record<string, Py2DmolPointCloudCategorySpec>;
+  categoryIds?: ArrayLike<number>;
+  categoryColors?: Record<string | number, Py2DmolColorInput> | Py2DmolColorInput[];
+  categoryLabels?: Record<string | number, string> | string[];
+  categoryVisible?: Record<string | number, boolean>;
+  activeCategory?: string;
+  filterChannel?: string;
+  filterRange?: [number, number] | null;
+  shape?: Py2DmolPointCloudShape;
+  colorMode?: Py2DmolPointCloudColorMode;
+  solidColor?: Py2DmolColorInput;
+  colormap?: string;
+  reverse?: boolean;
+  vmin?: number;
+  vmax?: number;
+  scalarOpacity?: Py2DmolScalarOpacitySpec | null;
+  opacityByScalar?: Py2DmolScalarOpacitySpec | null;
+  opacity?: number;
+  depthMode?: 'front' | 'scene';
+  space?: 'view' | 'world';
+  visible?: boolean;
+  reproject?: boolean;
+  sync?: boolean;
+}
+
+export interface Py2DmolPointCloudStylePatch {
+  shape?: Py2DmolPointCloudShape;
+  opacity?: number;
+  radius?: number;
+  sizeScale?: number;
+  colorMode?: Py2DmolPointCloudColorMode;
+  solidColor?: Py2DmolColorInput;
+  colormap?: string;
+  reverse?: boolean;
+  activeChannel?: string;
+  activeCategory?: string;
+  filterChannel?: string;
+  filterRange?: [number, number] | null;
+  vmin?: number;
+  vmax?: number;
+  scalarOpacity?: Py2DmolScalarOpacitySpec | null;
+  opacityByScalar?: Py2DmolScalarOpacitySpec | null;
+  depthMode?: 'front' | 'scene';
+  space?: 'view' | 'world';
+  visible?: boolean;
+}
+
+export interface Py2DmolPointCloudCategoryUpdates {
+  categoryName?: string;
+  visible?: Record<string | number, boolean>;
+  colors?: Record<string | number, Py2DmolColorInput>;
+}
+
+export interface Py2DmolPointCloudSummary {
+  id: string;
+  count: number;
+  visible: boolean;
+  shape: Py2DmolPointCloudShape;
+  colorMode: Py2DmolPointCloudColorMode;
+  opacity: number;
+  radius: number;
+  sizeScale: number;
+  depthMode: 'front' | 'scene';
+  space: 'view' | 'world';
+  activeChannel: string | null;
+  activeCategory: string | null;
+  filterChannel: string | null;
+  filterRange: number[] | null;
+  colormap: string;
+  reverse: boolean;
+  vmin: number;
+  vmax: number;
+  scalarOpacity: Py2DmolScalarOpacitySpec | null;
+  channels: Record<string, { min: number; max: number; finiteCount: number }>;
+  categories: Record<string, Array<{ id: number; label: string; visible: boolean; color: [number, number, number, number] }>>;
+}
+
+export interface Py2DmolPointCloudProjectOptions {
+  surfaceId?: string;
+  colormap?: string;
+  reverse?: boolean;
+  vmin?: number;
+  vmax?: number;
+  scalarOpacity?: Py2DmolScalarOpacitySpec | null;
+  opacityByScalar?: Py2DmolScalarOpacitySpec | null;
+  cutoff?: number;
+  eps?: number;
+  power?: number;
+  maxNeighbors?: number;
+  cellSize?: number;
+  sync?: boolean;
+}
+
+export interface Py2DmolPointCloudProjectionResult {
+  values: Float32Array;
+  valid: Uint8Array;
+  vmin: number;
+  vmax: number;
+}
+
+export interface Py2DmolPointCloudPickOptions {
+  cloudId?: string;
+  minPickPx?: number;
+  pickRadiusScale?: number;
+}
+
+export interface Py2DmolPointCloudPickHit {
+  cloudId: string;
+  index: number;
+  point: [number, number, number];
+  viewZ: number;
+  distance: number;
+  values: Record<string, number>;
+  categories: Record<string, { id: number; label: string }>;
+}
+
+export type Py2DmolShapeStyle = 'shaded' | 'fresnel' | 'glass' | 'wireframe' | 'mesh' | string;
+
+export interface Py2DmolLayerBounds {
+  minX: number;
+  minY: number;
+  minZ: number;
+  maxX: number;
+  maxY: number;
+  maxZ: number;
+  maxRad: number;
+}
+
+export interface Py2DmolShapeArrow {
+  type?: 'arrow' | 'vector';
+  start?: Py2DmolVec3Input;
+  origin?: Py2DmolVec3Input;
+  from?: Py2DmolVec3Input;
+  end?: Py2DmolVec3Input;
+  to?: Py2DmolVec3Input;
+  dir?: Py2DmolVec3Input;
+  length?: number;
+  radius?: number;
+  headRadius?: number;
+  headLength?: number;
+  color?: Py2DmolColorInput;
+  opacity?: number;
+}
+
+export interface Py2DmolShapeSegment {
+  type?: 'cylinder' | 'line' | 'bond' | 'dashed';
+  start?: Py2DmolVec3Input;
+  from?: Py2DmolVec3Input;
+  a?: Py2DmolVec3Input;
+  end?: Py2DmolVec3Input;
+  to?: Py2DmolVec3Input;
+  b?: Py2DmolVec3Input;
+  radius?: number;
+  dashed?: boolean;
+  dashLength?: number;
+  gapLength?: number;
+  color?: Py2DmolColorInput;
+  opacity?: number;
+}
+
+export interface Py2DmolShapeSphere {
+  type?: 'sphere';
+  center?: Py2DmolVec3Input;
+  pos?: Py2DmolVec3Input;
+  position?: Py2DmolVec3Input;
+  radius?: number;
+  color?: Py2DmolColorInput;
+  opacity?: number;
+  style?: Py2DmolShapeStyle;
+  wireframe?: boolean;
+  segments?: number;
+}
+
+export interface Py2DmolShapeEllipsoid {
+  type?: 'ellipsoid';
+  center?: Py2DmolVec3Input;
+  pos?: Py2DmolVec3Input;
+  position?: Py2DmolVec3Input;
+  radii?: readonly [number, number, number] | Float32Array;
+  radius?: number;
+  axes?: number[][] | number[] | Float32Array;
+  color?: Py2DmolColorInput;
+  opacity?: number;
+  style?: Py2DmolShapeStyle;
+  wireframe?: boolean;
+  segments?: number;
+}
+
+export type Py2DmolShapeItem =
+  | Py2DmolShapeArrow
+  | Py2DmolShapeSegment
+  | Py2DmolShapeSphere
+  | Py2DmolShapeEllipsoid;
+
+export interface Py2DmolShapesSpec {
+  enabled?: boolean;
+  color?: Py2DmolColorInput;
+  solidColor?: Py2DmolColorInput;
+  radius?: number;
+  headRadius?: number;
+  headLength?: number;
+  style?: Py2DmolShapeStyle;
+  opacity?: number;
+  depthMode?: 'front' | 'scene';
+  visible?: boolean;
+  arrows?: Py2DmolShapeArrow[];
+  cylinders?: Py2DmolShapeSegment[];
+  lines?: Py2DmolShapeSegment[];
+  dashed?: Py2DmolShapeSegment[];
+  ellipsoids?: Py2DmolShapeEllipsoid[];
+  spheres?: Py2DmolShapeSphere[];
+  items?: Py2DmolShapeItem[];
+}
+
+export interface Py2DmolVectorsSpec {
+  enabled?: boolean;
+  origins?: Float32Array | number[] | Py2DmolVec3Input[];
+  positions?: Float32Array | number[] | Py2DmolVec3Input[];
+  directions?: Float32Array | number[] | Py2DmolVec3Input[];
+  vectors?: Float32Array | number[] | Py2DmolVec3Input[];
+  scale?: number;
+  lengths?: ArrayLike<number>;
+  minLength?: number;
+  maxLength?: number;
+  values?: ArrayLike<number>;
+  colormap?: string;
+  reverse?: boolean;
+  vmin?: number;
+  vmax?: number;
+  colors?: Py2DmolColorInput[];
+  color?: Py2DmolColorInput;
+  radii?: ArrayLike<number>;
+  radius?: number;
+  headRadius?: number;
+  headLength?: number;
+  opacity?: number;
+  style?: Py2DmolShapeStyle;
+  depthMode?: 'front' | 'scene';
+  visible?: boolean;
+}
+
+export interface Py2DmolShapesStylePatch {
+  enabled?: boolean;
+  opacity?: number;
+  style?: Py2DmolShapeStyle;
+  depthMode?: 'front' | 'scene';
+  visible?: boolean;
+}
+
+export interface Py2DmolShapesSummary {
+  id: string;
+  count: number;
+  visible: boolean;
+  opacity: number;
+  style: Py2DmolShapeStyle;
+  depthMode: 'front' | 'scene';
+  bounds: Py2DmolLayerBounds;
+}
+
+export interface Py2DmolLabelItem {
+  position?: Py2DmolVec3Input;
+  pos?: Py2DmolVec3Input;
+  xyz?: Py2DmolVec3Input;
+  text?: string;
+  label?: string;
+  subtext?: string;
+  color?: string | null;
+  bg?: string | null;
+  textColor?: string | null;
+  borderColor?: string | null;
+  offset?: [number, number] | null;
+  fontSize?: number | null;
+  dot?: boolean;
+  dotRadius?: number | null;
+}
+
+export interface Py2DmolLabelsSpec {
+  enabled?: boolean;
+  items?: Py2DmolLabelItem[];
+  labels?: Py2DmolLabelItem[];
+  visible?: boolean;
+  fontSize?: number;
+  fontFamily?: string;
+  fontWeight?: string;
+  bg?: string | null;
+  textColor?: string | null;
+  borderColor?: string | null;
+  paddingX?: number;
+  paddingY?: number;
+  borderRadius?: number;
+  dot?: boolean;
+  dotRadius?: number;
+  leader?: boolean;
+  depthFade?: boolean;
+  avoidOverlap?: boolean;
+  respectClip?: boolean;
+  opacity?: number;
+  offset?: [number, number];
+}
+
+export interface Py2DmolLabelsStylePatch {
+  enabled?: boolean;
+  visible?: boolean;
+  fontSize?: number;
+  fontFamily?: string;
+  fontWeight?: string;
+  paddingX?: number;
+  paddingY?: number;
+  borderRadius?: number;
+  dotRadius?: number;
+  bg?: string | null;
+  textColor?: string | null;
+  borderColor?: string | null;
+  dot?: boolean;
+  leader?: boolean;
+  avoidOverlap?: boolean;
+  respectClip?: boolean;
+  depthFade?: boolean;
+  opacity?: number;
+  offset?: [number, number];
+}
+
+export interface Py2DmolLabelsSummary {
+  id: string;
+  visible: boolean;
+  count: number;
+  items: Array<{
+    text: string;
+    subtext: string;
+    position: [number, number, number];
+    color: string | null;
+    screen: Py2DmolWorldToScreenResult | null;
+  }>;
+}
+
+export interface Py2DmolClipPlaneSpec {
+  enabled?: boolean;
+  normal?: readonly [number, number, number] | string;
+  axis?: 'x' | 'y' | 'z' | '-x' | '-y' | '-z' | string;
+  invert?: boolean;
+  point?: Py2DmolVec3Input;
+  d?: number;
+  offset?: number;
+  cap?: Py2DmolSurfaceClipCap;
+  capColor?: Py2DmolColorInput | null;
+}
+
+export interface Py2DmolClipPlaneState {
+  normal: [number, number, number];
+  point: [number, number, number];
+  d: number;
+  offset: number;
+  cap: false | 'planar' | 'interior';
+  capColor: Py2DmolColorInput | null;
+}
+
+export interface Py2DmolOrientToPointsOptions {
+  outwardDir?: readonly [number, number, number] | null;
+  padding?: number;
+  minExtent?: number;
+  animate?: boolean;
+  durationMs?: number;
+  keepSpin?: boolean;
+  syncReason?: string;
+  silent?: boolean;
+}
+
+export interface Py2DmolOrientToPocketOptions extends Py2DmolOrientToPointsOptions {
+  category?: string;
+}
+
 export interface Py2DmolHydrophobicityBand {
   min: number;
   hex: string;
@@ -395,6 +979,67 @@ export interface Py2DmolViewer {
   setClipFade(fade: number | string): void;
   clipSlabOn(): boolean;
   clipTo(sel?: Py2DmolSelector | null): this;
+  setClipPlane(spec: Py2DmolClipPlaneSpec | false | null): Py2DmolClipPlaneState[];
+  setClipPlanes(specs: Py2DmolClipPlaneSpec | Py2DmolClipPlaneSpec[] | false | null): Py2DmolClipPlaneState[];
+  clearClipPlanes(): Py2DmolClipPlaneState[];
+  getClipPlanes(): Py2DmolClipPlaneState[];
+  clipPlanesOn(): boolean;
+  clipPlanesAccept(x: number, y: number, z: number): boolean;
+
+  orientToPoints(
+    xyzInput: Float32Array | number[] | Py2DmolVec3Input[],
+    options?: Py2DmolOrientToPointsOptions
+  ): this;
+  orientToPocket(cloudId: string, pocketId: string | number, options?: Py2DmolOrientToPocketOptions): this;
+
+  setSurface(opts?: Py2DmolSurfaceOptions | false): Promise<Py2DmolSurfaceMesh | null>;
+  setSurface(id: string, opts?: Py2DmolSurfaceOptions | false, syncInputOrFrame?: Py2DmolFrame | Record<string, unknown>): Promise<Py2DmolSurfaceMesh | null>;
+  setIsosurface(spec?: Py2DmolIsosurfaceOptions | false): Promise<Py2DmolSurfaceMesh | null>;
+  setIsosurface(id: string, spec?: Py2DmolIsosurfaceOptions | false): Promise<Py2DmolSurfaceMesh | null>;
+  updateSurfaceStyle(partial: Py2DmolSurfaceStylePatch): boolean;
+  updateSurfaceStyle(id: string, partial: Py2DmolSurfaceStylePatch): boolean;
+  setSurfaceCategoryState(updates: Py2DmolSurfaceCategoryUpdates): boolean;
+  setSurfaceCategoryState(id: string, updates: Py2DmolSurfaceCategoryUpdates): boolean;
+  removeSurface(id?: string): boolean;
+  clearSurface(id?: string | null): boolean;
+  getSurface(id?: string | null): Py2DmolSurfaceState | null;
+  getSurfaces(): Record<string, Py2DmolSurfaceState>;
+  surfaceMeshCacheStats(): Py2DmolSurfaceMeshCacheStats;
+  configureSurfaceMeshCache(opts?: Py2DmolSurfaceMeshCacheConfig): Py2DmolSurfaceMeshCacheStats;
+
+  setPointCloud(id: string, spec?: Py2DmolPointCloudSpec | false): Py2DmolPointCloudSummary | null;
+  updatePointCloudStyle(partial: Py2DmolPointCloudStylePatch): boolean;
+  updatePointCloudStyle(id: string, partial: Py2DmolPointCloudStylePatch): boolean;
+  setPointCloudCategoryState(id: string, updates?: Py2DmolPointCloudCategoryUpdates): boolean;
+  removePointCloud(id: string): boolean;
+  getPointCloudSummary(id: string): Py2DmolPointCloudSummary | null;
+  getPointCloudSummary(id?: null): Record<string, Py2DmolPointCloudSummary> | null;
+  projectPointCloudToSurface(
+    id: string,
+    channel?: string,
+    opts?: Py2DmolPointCloudProjectOptions
+  ): Promise<Py2DmolPointCloudProjectionResult | null>;
+  pickPointCloud(xCss: number, yCss: number, opts?: Py2DmolPointCloudPickOptions): Py2DmolPointCloudPickHit | null;
+
+  setShapes(spec: Py2DmolShapesSpec | false): Py2DmolShapesSummary | null;
+  setShapes(id: string, spec: Py2DmolShapesSpec | false): Py2DmolShapesSummary | null;
+  setVectors(spec: Py2DmolVectorsSpec | false): Py2DmolShapesSummary | null;
+  setVectors(id: string, spec: Py2DmolVectorsSpec | false): Py2DmolShapesSummary | null;
+  updateShapesStyle(partial: Py2DmolShapesStylePatch): boolean;
+  updateShapesStyle(id: string, partial: Py2DmolShapesStylePatch): boolean;
+  removeShapes(id?: string): boolean;
+  clearShapes(id?: string | null): boolean;
+  getShapes(id: string): Py2DmolShapesSummary | null;
+  getShapes(id?: null): Record<string, Py2DmolShapesSummary>;
+
+  setLabels(spec: Py2DmolLabelsSpec | Py2DmolLabelItem[] | false): Py2DmolLabelsSummary | null;
+  setLabels(id: string, spec: Py2DmolLabelsSpec | Py2DmolLabelItem[] | false): Py2DmolLabelsSummary | null;
+  updateLabelsStyle(partial: Py2DmolLabelsStylePatch): boolean;
+  updateLabelsStyle(id: string, partial: Py2DmolLabelsStylePatch): boolean;
+  removeLabels(id?: string): boolean;
+  clearLabels(id?: string | null): boolean;
+  getLabels(id: string): Py2DmolLabelsSummary | null;
+  getLabels(id?: null): Record<string, Py2DmolLabelsSummary>;
 
   validCamera(cam: unknown): boolean;
   getCamera(opts?: Py2DmolGetCameraOptions): Py2DmolCameraState | null;
@@ -519,10 +1164,54 @@ export interface Py2DmolCartoonGPU {
   screenFrame?: (renderer?: Py2DmolViewer) => Record<string, unknown> | null;
 }
 
+export interface Py2DmolLayersStats {
+  hasFbo: boolean;
+  fboCount: number;
+  fboBytes: number;
+  peakFboBytes: number;
+  fboPoolByteCap: number;
+  fboW: number;
+  fboH: number;
+  msaaSamples: number;
+  cloudCount: number;
+  surfacePalCount: number;
+  shapeCount: number;
+  cmapCount: number;
+  meshLruCount: number;
+  meshGlBytes: number;
+  ownerCount: number;
+  epoch: number;
+}
+
+export interface Py2DmolLayersGlobal {
+  hasActiveLayers?: (renderer: Py2DmolViewer) => boolean;
+  releaseSurface?: (renderer: Py2DmolViewer, id: string) => void;
+  releaseUnusedSurfaceMeshes?: (renderer: Py2DmolViewer) => void;
+  releaseShape?: (renderer: Py2DmolViewer, id: string) => void;
+  releaseCloud?: (renderer: Py2DmolViewer, id: string) => void;
+  releaseOwner?: (renderer: Py2DmolViewer) => void;
+  releaseOwnerIfEmpty?: (renderer: Py2DmolViewer) => void;
+  stats?: () => Py2DmolLayersStats;
+  [key: string]: unknown;
+}
+
+export interface Py2DmolSurfaceCacheGlobal {
+  configure?: (opts?: Py2DmolSurfaceMeshCacheConfig) => Py2DmolSurfaceMeshCacheStats;
+  setConfig?: (opts?: Py2DmolSurfaceMeshCacheConfig) => Py2DmolSurfaceMeshCacheStats;
+  clear?: () => void;
+  releaseOwner?: (viewer: Py2DmolViewer) => void;
+  releaseLease?: (viewer: Py2DmolViewer, slotId: string, expectedLease?: unknown) => void;
+  meshCacheStats?: () => Py2DmolSurfaceMeshCacheStats;
+  stats?: () => Py2DmolSurfaceMeshCacheStats;
+  [key: string]: unknown;
+}
+
 declare global {
   interface Window {
     py2Dmol?: Py2DmolGlobal;
     py2DmolUW?: Py2DmolGlobal;
     py2dmolCartoonGPU?: Py2DmolCartoonGPU;
+    py2dmolLayers?: Py2DmolLayersGlobal;
+    py2dmolSurfaceCache?: Py2DmolSurfaceCacheGlobal;
   }
 }

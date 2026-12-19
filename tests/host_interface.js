@@ -102,6 +102,15 @@ for (const name of [
     'setObjectOpacity', 'addObject', 'addFrame', 'replaceFrame', 'updateFrameInPlace',
     'setFrame', 'showObjects', 'setShownObjects', 'drawnObjects', 'batch', 'render',
     'noteMotion', 'setClipSlab', 'setClipFade', 'clipSlabOn', 'clipTo',
+    'setClipPlane', 'setClipPlanes', 'clearClipPlanes', 'getClipPlanes', 'clipPlanesOn', 'clipPlanesAccept',
+    'orientToPoints', 'orientToPocket',
+    'setSurface', 'setIsosurface', 'updateSurfaceStyle', 'setSurfaceCategoryState',
+    'removeSurface', 'clearSurface', 'getSurface', 'getSurfaces',
+    'surfaceMeshCacheStats', 'configureSurfaceMeshCache',
+    'setPointCloud', 'updatePointCloudStyle', 'setPointCloudCategoryState',
+    'removePointCloud', 'getPointCloudSummary', 'projectPointCloudToSurface', 'pickPointCloud',
+    'setShapes', 'setVectors', 'updateShapesStyle', 'removeShapes', 'clearShapes', 'getShapes',
+    'setLabels', 'updateLabelsStyle', 'removeLabels', 'clearLabels', 'getLabels',
     'validCamera', 'getCamera', 'setCamera', 'exportCameraJSON', 'importCameraJSON',
     'onCameraChange', 'onFrame', 'onDispose', 'setLigandLodPolicy', 'setWheelZoomPolicy', 'dispose',
 ]) {
@@ -276,14 +285,36 @@ for (const fnName of ['show', 'showAsync', 'mountGridAsync', 'syncCameras']) {
 const parts = sb.window.py2dmolMolParts || [];
 const clipPart = parts.find((p) => p && p.name === 'clip');
 const camPart = parts.find((p) => p && p.name === 'camera');
+const surfPart = parts.find((p) => p && p.name === 'surface');
+const pcPart = parts.find((p) => p && p.name === 'pointcloud');
+const shapesPart = parts.find((p) => p && p.name === 'shapes');
+const labelsPart = parts.find((p) => p && p.name === 'labels');
 assert(clipPart && clipPart.proto, 'clip part missing in staged embed bundle');
 assert(camPart && camPart.proto, 'camera part missing in staged embed bundle');
-for (const m of ['setClipSlab', 'setClipFade', 'clipSlabOn']) {
+assert(surfPart && surfPart.proto, 'surface part missing in staged embed bundle');
+assert(pcPart && pcPart.proto, 'pointcloud part missing in staged embed bundle');
+assert(shapesPart && shapesPart.proto, 'shapes part missing in staged embed bundle');
+assert(labelsPart && labelsPart.proto, 'labels part missing in staged embed bundle');
+for (const m of ['setClipSlab', 'setClipFade', 'clipSlabOn', 'setClipPlane', 'setClipPlanes', 'clearClipPlanes', 'getClipPlanes', 'clipPlanesOn', 'clipPlanesAccept']) {
     assert.strictEqual(typeof clipPart.proto[m], 'function', `clipPart.proto.${m} missing`);
 }
-for (const m of ['getCamera', 'setCamera', 'exportCameraJSON', 'importCameraJSON', 'validCamera']) {
+for (const m of ['getCamera', 'setCamera', 'exportCameraJSON', 'importCameraJSON', 'validCamera', 'orientToPoints', 'orientToPocket']) {
     assert.strictEqual(typeof camPart.proto[m], 'function', `camPart.proto.${m} missing`);
 }
+for (const m of ['setSurface', 'setIsosurface', 'updateSurfaceStyle', 'setSurfaceCategoryState', 'removeSurface', 'clearSurface', 'getSurface', 'getSurfaces', 'surfaceMeshCacheStats', 'configureSurfaceMeshCache']) {
+    assert.strictEqual(typeof surfPart.proto[m], 'function', `surfPart.proto.${m} missing`);
+}
+for (const m of ['setPointCloud', 'updatePointCloudStyle', 'setPointCloudCategoryState', 'removePointCloud', 'getPointCloudSummary', 'projectPointCloudToSurface', 'pickPointCloud']) {
+    assert.strictEqual(typeof pcPart.proto[m], 'function', `pcPart.proto.${m} missing`);
+}
+for (const m of ['setShapes', 'setVectors', 'updateShapesStyle', 'removeShapes', 'clearShapes', 'getShapes']) {
+    assert.strictEqual(typeof shapesPart.proto[m], 'function', `shapesPart.proto.${m} missing`);
+}
+for (const m of ['setLabels', 'updateLabelsStyle', 'removeLabels', 'clearLabels', 'getLabels']) {
+    assert.strictEqual(typeof labelsPart.proto[m], 'function', `labelsPart.proto.${m} missing`);
+}
+assert(sb.window.py2dmolLayers && typeof sb.window.py2dmolLayers.stats === 'function', 'window.py2dmolLayers.stats missing');
+assert(sb.window.py2dmolSurfaceCache && typeof sb.window.py2dmolSurfaceCache.meshCacheStats === 'function', 'window.py2dmolSurfaceCache.meshCacheStats missing');
 
 // Verify runtime camera clip tuple [near, far, fade] | null and object-form rejection on staged bundle
 const fakeRenderer = {

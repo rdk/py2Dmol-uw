@@ -13065,7 +13065,9 @@ function initializePy2DmolViewer(containerElement, viewerId) {
          * the difference between a chord and a curve does not exist.
          */
         _wantRibbonTrace() {
-            return (this.coords || []).length <= 20000;
+            const n = (this.coords || []).length;
+            const sc = this.sidechainMap ? this.sidechainMap.size : 0;
+            return (n - sc) <= 20000;
         }
 
         /**

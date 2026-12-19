@@ -181,6 +181,33 @@ from the outside:
     does not stop that today - the give-up tests `stationAuto` alone and would
     have to test the flag too.
 
+**Status (v3.3.4):** Re-measured on RTX 4090 (EGL) and SwiftShader after
+`_gpuRibCollector` (`00890c6`) and `prog3Clean` landed. Global
+`frames.length >= 1` arming is now a net regression and stays intentionally
+lazy (`frames.length > 1 || _stationEligible` plus interactive style sliders):
+
+  * `useRibCap = !stationDraw` disables `_gpuRibCollector` on armed static
+    builds, raising `cold_load_large` build time (12.3 ms -> 20.1 ms, +63%) and
+    cold shader startup on `small` (41.2 ms -> 141.5 ms, 3.4x).
+  * `useClean = !useStations` skips `prog3Clean` and installs
+    `shadowUniforms(gl)` globally, regressing static spin (0.1 -> 0.2 ms med,
+    0.1 -> 0.4 ms p90 on `small`).
+  * `VS3D_STATIONS` FP32 GPU corner reconstruction differs by 21-41 px (worst
+    channel 8-9) from `VS3D` on 6 of 7 SwiftShader parity modes.
+
+Three real station-path defects found during that re-measurement were fixed in
+`v3.3.4` (covering trajectories, `updateFrameInPlace`, and sliders):
+
+  1. `_wantRibbonTrace()` (`src/core/mol.js`) counted appended side-chain atoms
+     against the 20,000-coord cap (8,788-residue `4V81` jumped to 30,757 coords
+     and dropped `_ribbonTrace`), and `stationMeshOf()` proceeded into `pass === 1`
+     to emit a side-chain-only non-prefix table (16.39% missing ribbon pixels).
+  2. `drawResident()` hardcoded `residentPartSpans[1]` for the non-station tail
+     even when `residentStationedSide` places `other` at span index 2.
+  3. `captureMesh()` / `restoreMeshGL()` dropped pure-station meshes where
+     `lastFillBytes === 0`, causing unnecessary rebuilds on side-chain toggles
+     (`P69905`: 4 builds -> 2).
+
 ---
 
 ## 7. Focus mode and nucleotides

@@ -1,5 +1,23 @@
 # Changelog
 
+## 3.3.4 (2026-12-19)
+
+Completes the TypeScript embed declaration contract for 3D layers, overlays, clip planes, and spatial orientation, and fixes three station-path correctness and caching bugs uncovered while re-evaluating static-structure station arming (`docs/OPEN_WORK.md` #6b).
+
+### Added
+
+- **Complete 3D layers & overlays TypeScript declarations (`types/py2dmol.embed.d.ts`, `tests/host_interface.js`, `tests/fixtures/host_interface_check.ts`).** Declares surface, isosurface, surface mesh cache, point cloud (including `reproject?: boolean`), shapes, vectors, labels, clip planes, `orientToPoints`, `orientToPocket`, `window.py2dmolLayers`, and `window.py2dmolSurfaceCache`, plus `name?: string` on `Py2DmolShowOptions`, enforced by `tests/host_interface.js` under strict `tsc`.
+
+### Fixed
+
+- **Station-path ribbon trace cap & side-chain-only guard (`src/core/mol.js`, `src/cartoon/paintgl.js`).** Excludes appended side-chain atoms from `_wantRibbonTrace()`'s 20,000-coord threshold so large structures like `4V81` retain `_ribbonTrace` when side chains are shown, and aborts `stationMeshOf()` before `pass === 1` if ribbon prims were dropped so a non-prefix side-chain-only table can never drop ribbon faces.
+- **Stationed side-chain tail span index (`src/cartoon/paintgl.js`).** Uses `residentPartSpans[residentStationedSide ? 2 : 1]` in `drawResident()` instead of hardcoding index `1`.
+- **Mesh cache retention for pure-station meshes (`src/cartoon/paintgl.js`).** Allows `captureMesh()`, `keepMesh()`, `restoreMesh()`, and `restoreMeshGL()` to cache and restore `stationsOnly` meshes where `lastFillBytes === 0`, avoiding unnecessary rebuilds during side-chain toggles while stations are active (`P69905`: `4` builds -> `2`).
+
+### Notes
+
+- **Static-structure station arming (`docs/OPEN_WORK.md` #6b).** Re-measurement on RTX 4090 (EGL) and SwiftShader confirmed that global `frames.length >= 1` arming is superseded by `_gpuRibCollector` + `prog3Clean`; static single-frame structures stay on the lazy on-demand arming rule (`frames.length > 1 || _stationEligible` plus interactive style sliders).
+
 ## 3.3.3 (2026-12-18)
 
 Fixes Linux ANGLE GL-EGL opaque-surface blanking, unifies the high-water FBO pool (-52.7% showcase VRAM), preserves point-cloud KNN spatial caches across style/color updates, and lands visible-first progressive theme toggling and Surface Lab fast paths.

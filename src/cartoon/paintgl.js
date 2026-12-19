@@ -5879,6 +5879,7 @@ function stationMeshOf(prims, trace, rot, centre, rich, liveCentre) {
     let lastSegId = -1;
     let segBaseStation = 0;
     let segPieceId = 0;
+    let ribPrimsSeen = 0;
     // TWO PASSES, IN THE ORDER makeResident CONCATENATES THE PARTS: all `rib`
     // prims first (group 0: backbone and nucleic base plates, which geom.js
     // emits after drawSticks), then side-chain `stickFace` and `joint` prims
@@ -5887,6 +5888,11 @@ function stationMeshOf(prims, trace, rot, centre, rich, liveCentre) {
     // `SM` by the base-plate face count (336 on 1EHZ, 56 whole 6-face stick
     // boxes) relative to `groups[0].concat(groups[2])`.
     for (let pass = 0; pass < 2; pass++) {
+        // Never emit a side-chain-only table if ribbon prims were dropped
+        // (e.g. missing _ribbonTrace); it would match face 0 of the ribbon span.
+        if (pass === 1 && ribPrimsSeen > 0 && (missing > 0 || fo === 0)) {
+            return null;
+        }
         for (const p of prims) {
             if (!p) continue;
             if (pass === 1 && p.kind === 'stickFace' && p.stA && p.stB) {
@@ -5987,6 +5993,7 @@ function stationMeshOf(prims, trace, rot, centre, rich, liveCentre) {
                 continue;
             }
             if (pass !== 0 || p.kind !== 'rib' || !p.Lp) continue;
+            ribPrimsSeen += 1;
         if (!p.ub || !p.wa || !p.tv || !p.half) {
             missing += 1; why.noFrame += 1; continue;
         }
@@ -9111,8 +9118,8 @@ function drawResident(cv, prm, prmAO) {
         capInstances(useStations ? residentStations.count : resident.count));
     tmEnd(tmS);
     if (useStations && residentStations.count < resident.count) {
-        const restAt = (residentPartSpans && residentPartSpans[1]
-            ? residentPartSpans[1].fillAt : residentStations.count * FILL_STRIDE) * 4;
+        const tailSpan = residentPartSpans && residentPartSpans[residentStationedSide ? 2 : 1];
+        const restAt = (tailSpan ? tailSpan.fillAt : residentStations.count * FILL_STRIDE) * 4;
         if (!prog3) ensureCartoonProgs(false, false);
         gl.useProgram(prog3);
         getOrCreateVAO('rest:' + restAt, buf3, () => bindPackedFillVAO(prog3, restAt));
@@ -9958,14 +9965,18 @@ function captureFrom(renderer, w, h, colors) {
  * cannot be forgotten by one path and not the other: there is only one path.
  */
 function captureMesh(sig) {
+    if (!sig || !resident) return null;
     const hasFill = !!(lastFill || (gl && buf3 && lastFillBytes > 0));
-    if (!sig || !resident || !hasFill) return null;
+    const stationsOnly = !hasFill && !!(residentStations && residentStations.count >= resident.count && resident.count > 0);
+    if (!hasFill && !stationsOnly) return null;
     const hasEdges = edgeCount > 0 && !!(lastEdges || (gl && bufInk && lastEdgeBytes > 0));
+    const stationSnap = stationsSnapshot(residentStations);
     return {
         sig,
         fill: lastFill,
         edges: lastEdges,
         hasEdges,
+        stationsOnly,
         fillBytes: lastFillBytes,
         edgeBytes: lastEdgeBytes,
         owner: appOwner,
@@ -9997,7 +10008,7 @@ function captureMesh(sig) {
         // wrong parts and refuses, which is a rebuild on every step.
         stationedSide: residentStationedSide,
         // a SNAPSHOT: the arrays without the GL handles - see stationsSnapshot
-        residentStations: stationsSnapshot(residentStations),
+        residentStations: stationSnap,
         hasContacts: residentHasContacts,
         pluginKey: residentPluginKey,
         glFillBuf: (gl && buf3 && hasFill) ? buf3 : null,
@@ -10008,19 +10019,21 @@ function captureMesh(sig) {
         glPalSig: appPalSig,
         srCache,
         srKey,
-        bytes: lastFillBytes + lastEdgeBytes,
+        bytes: lastFillBytes + lastEdgeBytes + (stationsOnly && stationSnap ? (stationSnap.bytes || 0) : 0),
     };
 }
 
 function restoreMeshGL(m, hasEdges, skipUnsharedRelease) {
-    const reuseFill = isLiveGL(m.glFillBuf);
+    if (m.stationsOnly && !m.residentStations) return false;
+    const reuseFill = m.stationsOnly || isLiveGL(m.glFillBuf);
     const reuseEdge = !hasEdges || isLiveGL(m.glEdgeBuf);
     if (reuseFill && reuseEdge) {
+        const keepFill = m.stationsOnly ? null : m.glFillBuf;
         const keepPal = isLiveGL(m.glPalTex) ? m.glPalTex : null;
         if (!skipUnsharedRelease) {
-            releaseUnsharedLiveGL(m.glFillBuf, hasEdges ? m.glEdgeBuf : null, keepPal);
+            releaseUnsharedLiveGL(keepFill, hasEdges ? m.glEdgeBuf : null, keepPal);
         }
-        buf3 = m.glFillBuf;
+        buf3 = keepFill;
         bufInk = hasEdges ? m.glEdgeBuf : null;
         palTex = keepPal;
         palW = keepPal ? m.glPalW : 0;
@@ -10028,19 +10041,26 @@ function restoreMeshGL(m, hasEdges, skipUnsharedRelease) {
         appPalSig = keepPal ? (m.glPalSig || '') : '';
         return true;
     }
-    if (!m.fill || (hasEdges && !m.edges)) return false;
-    if (!buf3 || isCachedHandle('glFillBuf', buf3)) buf3 = trackGL(gl.createBuffer());
+    if ((!m.stationsOnly && !m.fill) || (hasEdges && !m.edges)) return false;
+    if (!m.stationsOnly && (!buf3 || isCachedHandle('glFillBuf', buf3))) buf3 = trackGL(gl.createBuffer());
     if (hasEdges && (!bufInk || isCachedHandle('glEdgeBuf', bufInk))) bufInk = trackGL(gl.createBuffer());
     if (palTex && isCachedHandle('glPalTex', palTex)) palTex = null;
     palW = 0; palH = 0; appPalSig = '';
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf3);
-    gl.bufferData(gl.ARRAY_BUFFER, m.fill, gl.STATIC_DRAW);
+    if (!m.stationsOnly) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf3);
+        gl.bufferData(gl.ARRAY_BUFFER, m.fill, gl.STATIC_DRAW);
+    } else if (!skipUnsharedRelease && buf3 && !isCachedHandle('glFillBuf', buf3)) {
+        dropGLBuf(buf3);
+        buf3 = null;
+    } else if (m.stationsOnly) {
+        buf3 = null;
+    }
     if (hasEdges && bufInk) {
         gl.bindBuffer(gl.ARRAY_BUFFER, bufInk);
         gl.bufferData(gl.ARRAY_BUFFER, m.edges, gl.STATIC_DRAW);
     }
     if (m._inMeshCache) adjustMeshEntryRefs(m, -1);
-    m.glFillBuf = buf3;
+    m.glFillBuf = m.stationsOnly ? null : buf3;
     m.glEdgeBuf = hasEdges ? bufInk : null;
     m.glPalTex = null; m.glPalW = 0; m.glPalH = 0; m.glPalSig = '';
     if (m._inMeshCache) adjustMeshEntryRefs(m, 1);
@@ -10133,7 +10153,8 @@ function keepMesh(sig, protectedSig) {
         return;
     }
     if (activeCacheEntry && activeCacheEntry.sig === sig && activeCacheEntry._inMeshCache
-        && activeCacheEntry.glFillBuf === buf3 && activeCacheEntry.glEdgeBuf === bufInk
+        && (activeCacheEntry.stationsOnly ? !buf3 : activeCacheEntry.glFillBuf === buf3)
+        && activeCacheEntry.glEdgeBuf === bufInk
         && activeCacheEntry.glPalTex === palTex) {
         spareMesh = activeCacheEntry;
         if (typeof window !== 'undefined') {
@@ -10183,13 +10204,15 @@ function restoreMesh(sig) {
     // to the same value is free. Only when there IS a live table to lose -
     // with none, a restore takes nothing away and the ordinary decline
     // handles it.
+    if (m.stationsOnly && (!stationDraw || !m.residentStations)) return false;
     if (stationDraw && residentStations && !m.residentStations) return false;
     const capEntries = effectiveMeshCacheMaxEntries();
     const canKeepInPlace = !!(!appResized && meshCache.has(sig)
         && meshCache.size < capEntries && meshCacheBytesTotal <= meshCacheMaxBytes);
     if (canKeepInPlace) {
         const outReady = !!(activeCacheEntry && activeCacheEntry._inMeshCache
-            && activeCacheEntry.glFillBuf === buf3 && activeCacheEntry.glEdgeBuf === bufInk
+            && (activeCacheEntry.stationsOnly ? !buf3 : activeCacheEntry.glFillBuf === buf3)
+            && activeCacheEntry.glEdgeBuf === bufInk
             && activeCacheEntry.glPalTex === palTex);
         if (!outReady && appSig && appSig !== sig) keepMesh(appSig, sig);
         spareMesh = m;
