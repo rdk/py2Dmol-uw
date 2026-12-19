@@ -88,6 +88,7 @@ const facesOf = new Function('len3', `
     // initialised with is what a structure with no materialised side chains
     // has, which is every fixture here.
     let resMap = { nBase: 0, sidechainMap: null };
+    let _DBG = {};
     let _foThinAt = new Uint8Array(64);
     ${foMeanSrc}
     ${residueOfSrc}

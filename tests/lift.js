@@ -50,6 +50,7 @@ const ROOT = path.dirname(__dirname);
 // msa, scatter) are NOT here: nothing lifts methods out of them through this,
 // and pulling them in would make every `indexOf` ambiguous.
 const SOURCES = [
+    'src/core/debug.js',
     // The registry and the ligand cache moved out of core/mol.js; both are
     // still lifted from - the OBJECT_STATE slab by its markers, objectStateAbsent
     // by name - so this list is how the tests follow them.

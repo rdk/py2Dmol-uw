@@ -562,7 +562,7 @@ void main() {
   // with the 2D pass, 149 away from it, and every structure's big-difference
   // count fell.
   //
-  // window.__flatCull = true restores the per-face test.
+  // __py2dmolDebug.flatCull = true restores the per-face test.
   if (aSheet > 0.5) {
     float oBcull = dot(normalize(uRot * aFlatShade), vd);
     bool away = uFlatCull > 0.5 ? (dot(fn, vd) <= 0.0) : ((aTop > 0.5) != (oBcull > 0.0));
@@ -593,7 +593,7 @@ void main() {
  * captures corners that geom.js has already PROJECTED and buildMeshPart
  * unprojects them again; this one never leaves model space. The two agree to
  * the accuracy of that round trip and no further, so the gate compares the
- * instance rows with a tolerance - window.__fill under __gpuDiag - rather than
+ * instance rows with a tolerance - __py2dmolDebug.fill under __gpuDiag - rather than
  * by equality.
  */
 const VS3D_STATIONS = (() => {

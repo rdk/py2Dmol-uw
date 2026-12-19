@@ -2685,10 +2685,6 @@ function initializePy2DmolViewer(containerElement, viewerId) {
          * translating the old one.
          */
         _composeAndApplyMask(skip3DRender = false) {
-            const maskT0 = (typeof window !== 'undefined') ? performance.now() : 0;
-            if (typeof window !== 'undefined') {
-                window.__maskComposes = (window.__maskComposes || 0) + 1;
-            }
             const n = this.coords ? this.coords.length : 0;
             if (n === 0) {
                 this.visiblePositions = null;
@@ -2757,10 +2753,6 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             // ...and NOT-A-MASK is null OR undefined: a renderer that has
             // never composed one has neither, and `=== null` alone read the
             // size of undefined.
-            if (typeof window !== 'undefined') {
-                window.__maskMs = (window.__maskMs || 0) + (performance.now() - maskT0);
-                window.__maskEverything = everything;
-            }
             const visibilityChanged = (
                 oldVisiblePositions !== this.visiblePositions
                 && (!oldVisiblePositions || !this.visiblePositions
@@ -9876,9 +9868,6 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 this.rotatedCoords.push(new Vec3(0, 0, 0));
             }
 
-            // declared out here because the timer is stopped hundreds of lines
-            // below, past the end of the branch that starts it
-            let segT0 = 0;
             if (canUseCache) {
                 // Reuse cached segment indices (deep copy to avoid mutation)
                 this.segmentIndices = this.cachedSegmentIndices.map(seg => ({ ...seg }));
@@ -9892,13 +9881,12 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 }
             } else {
                 // HOW OFTEN THE SEGMENT LIST IS ACTUALLY REBUILT, beside
-                // window.__faceBuilds for the mesh. This carries the secondary
+                // window.__py2dmolDebug.faceBuilds for the mesh. This carries the secondary
                 // structure assignment and the base pairing with it, so it is
                 // the other expensive thing a frame can be made to redo, and it
                 // was not countable at all.
-                segT0 = (typeof window !== 'undefined') ? performance.now() : 0;
                 if (typeof window !== 'undefined') {
-                    window.__segmentBuilds = (window.__segmentBuilds || 0) + 1;
+                    (window.__py2dmolDebug || (window.__py2dmolDebug = {})).segmentBuilds = ((window.__py2dmolDebug || (window.__py2dmolDebug = {})).segmentBuilds || 0) + 1;
                 }
                 // Generate Segment Definitions ONCE
                 this.segmentIndices = [];
@@ -10384,10 +10372,6 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             // Rebuild if:
             // 1. adjList is missing or wrong size (coords changed)
             // 2. segmentOrder is missing or too small (segments increased)
-            if (!canUseCache && typeof window !== 'undefined') {
-                window.__segmentMs = (window.__segmentMs || 0)
-                    + (performance.now() - segT0);
-            }
             // 3. We just generated new segments (canUseCache was false)
 
             const needBuild = !this.adjList ||
@@ -10450,10 +10434,10 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 this._colorVersion = (this._colorVersion || 0) + 1;
                 this._segmentColourKeyValue = colourKey;
                 if (typeof window !== 'undefined') {
-                    window.__colourBuilds = (window.__colourBuilds || 0) + 1;
+                    (window.__py2dmolDebug || (window.__py2dmolDebug = {})).colourBuilds = ((window.__py2dmolDebug || (window.__py2dmolDebug = {})).colourBuilds || 0) + 1;
                 }
             } else if (typeof window !== 'undefined') {
-                window.__colourKept = (window.__colourKept || 0) + 1;
+                (window.__py2dmolDebug || (window.__py2dmolDebug = {})).colourKept = ((window.__py2dmolDebug || (window.__py2dmolDebug = {})).colourKept || 0) + 1;
             }
             this.colorsNeedUpdate = false;
 
@@ -12051,8 +12035,8 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             };
             // WHAT THE MARK ACTUALLY STROKED, for a probe that has to tell a
             // curve from a chord without reading pixels. Off unless asked.
-            const pathLog = (typeof window !== 'undefined' && window.__haloPath)
-                ? (window.__haloPath = { chord: 0, drawn: 0, pts: 0, curved: 0 })
+            const pathLog = (typeof window !== 'undefined' && (window.__py2dmolDebug || (window.__py2dmolDebug = {})).haloPath)
+                ? ((window.__py2dmolDebug || (window.__py2dmolDebug = {})).haloPath = { chord: 0, drawn: 0, pts: 0, curved: 0 })
                 : null;
             for (let k = 0; k + 1 < edges.length; k += 2) {
                 const a = edges[k]; const b = edges[k + 1];
@@ -13209,16 +13193,12 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             // one of these is a debt some reader created: a capture, a pick, a
             // halo. Counted so "which reader, and does it have to" is a
             // question with an answer.
-            const rotT0 = (typeof window !== 'undefined') ? performance.now() : 0;
             if (typeof window !== 'undefined') {
-                window.__rotations = (window.__rotations || 0) + 1;
+                (window.__py2dmolDebug || (window.__py2dmolDebug = {})).rotations = ((window.__py2dmolDebug || (window.__py2dmolDebug = {})).rotations || 0) + 1;
             }
             const object = this.objectsData[this.currentObjectName];
             if (object) this._rotateCoords(object, this._computeViewCentre(object));
             else this._rotPending = false;
-            if (typeof window !== 'undefined') {
-                window.__rotMs = (window.__rotMs || 0) + (performance.now() - rotT0);
-            }
         }
 
         /**
@@ -13356,7 +13336,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 naCells, bigSegs, bigNa };
             this._pickIdx = idx;
             if (typeof window !== 'undefined') {
-                window.__pickIndexBuilds = (window.__pickIndexBuilds || 0) + 1;
+                (window.__py2dmolDebug || (window.__py2dmolDebug = {})).pickIndexBuilds = ((window.__py2dmolDebug || (window.__py2dmolDebug = {})).pickIndexBuilds || 0) + 1;
             }
             return idx;
         }
@@ -13522,7 +13502,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 // WHICH HALF DREW, for the probes: two painters that decline
                 // silently are indistinguishable from one that drew badly.
                 if (typeof window !== 'undefined') {
-                    window.__mixedFrame = { cartoon: !!okC, tube: !!okT,
+                    (window.__py2dmolDebug || (window.__py2dmolDebug = {})).mixedFrame = { cartoon: !!okC, tube: !!okT,
                         nCartoon: this._styleMaskFor(cartoonNames, 'cartoon', keep).size,
                         nTube: this._styleMaskFor(tubeNames, 'tube', keep).size };
                 }
@@ -13816,15 +13796,14 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 this._projectAt(i, P, fid);
             }
             if (typeof window !== 'undefined') {
-                window.__markProjections = (window.__markProjections || 0) + 1;
+                (window.__py2dmolDebug || (window.__py2dmolDebug = {})).markProjections = ((window.__py2dmolDebug || (window.__py2dmolDebug = {})).markProjections || 0) + 1;
             }
             return true;
         }
 
         _projectForPicking(displayWidth, displayHeight, scale) {
-            const projT0 = (typeof window !== 'undefined') ? performance.now() : 0;
             if (typeof window !== 'undefined') {
-                window.__projections = (window.__projections || 0) + 1;
+                (window.__py2dmolDebug || (window.__py2dmolDebug = {})).projections = ((window.__py2dmolDebug || (window.__py2dmolDebug = {})).projections || 0) + 1;
             }
             const np = this.coords.length;
             const sx = this.screenX; const sy = this.screenY;
@@ -13846,10 +13825,6 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             for (let i = 0; i < np; i++) {
                 if (!wanted(i)) { sv[i] = 0; continue; }
                 this._projectAt(i, P, fid);
-            }
-            if (typeof window !== 'undefined') {
-                window.__projectMs = (window.__projectMs || 0)
-                    + (performance.now() - projT0);
             }
         }
 
@@ -14349,7 +14324,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             // there is otherwise no way to tell a Richardson from a ribbon
             // except by looking at the pixels.
             if (typeof window !== 'undefined') {
-                window.__drawProfile = { style: drawStyle,
+                (window.__py2dmolDebug || (window.__py2dmolDebug = {})).drawProfile = { style: drawStyle,
                     thickness: this.cartoonThickness, pencil: this.cartoonPencil,
                     sheetFlat: this.cartoonSheetFlat,
                     outline: this.relativeOutlineWidth,

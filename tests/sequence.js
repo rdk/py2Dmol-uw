@@ -124,6 +124,7 @@ global.document = {
 global.CustomEvent = function CustomEvent(name) { this.name = name; };
 global.requestAnimationFrame = (fn) => { fn(); return 1; };
 
+eval(fs.readFileSync(path.join(ROOT, 'src/core/debug.js'), 'utf8'));
 eval(fs.readFileSync(path.join(ROOT, 'src/panels/seq.js'), 'utf8'));
 const SEQ = global.window.SEQ;
 if (!SEQ || !SEQ.buildView) throw new Error('viewer-seq did not install window.SEQ');

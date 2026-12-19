@@ -922,7 +922,7 @@ async function runAlign(mode) {
         // worker is not visible in the picture and not visible in the
         // status line, and it is the half of this feature most likely to
         // fail silently by falling back to the main thread for good.
-        window.__alignResult = { ref: out.ref, inWorker: out.inWorker,
+        (window.__py2dmolDebug || (window.__py2dmolDebug = {})).alignResult = { ref: out.ref, inWorker: out.inWorker,
             results: out.results, skipped: out.skipped };
         const res = out.results;
         if (!res.length) { selectionHost.setStatus('nothing could be aligned', true); return; }

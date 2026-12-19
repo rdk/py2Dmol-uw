@@ -18,6 +18,8 @@
 (function () {
 'use strict';
 
+const _DBG = (typeof window !== 'undefined') ? (window.__py2dmolDebug || (window.__py2dmolDebug = {})) : {};
+
 // LENGTH OF A VECTOR, WHICH IS NOT WHAT `Math.hypot` IS FOR. That builtin
 // exists to survive arguments whose squares overflow or underflow a double,
 // and it pays for that with a compensated summation. Nothing here is ever
@@ -1652,7 +1654,7 @@ const HB_NH_LENGTH = 1.01;
 // not. The identical one is luck rather than a guarantee - a pair 8.5 A apart
 // falls in adjacent 7 A cells only when it straddles the boundaries kindly - and
 // a search that is right on the fixtures and wrong on a structure nobody has
-// tried is worse than a slow one. `window.__hbSpan = {max: 0}` before an
+// tried is worse than a slow one. `_DBG.hbSpan = {max: 0}` before an
 // assignment measures the bound again on anything else.
 const HB_SEARCH = 9.0;      // A between C-alphas; an H-bond cannot be longer
 // Rungs to walk past the end of a detected ladder. DSSP's strand boundaries
@@ -2163,7 +2165,7 @@ function _ssFindHBonds(
         const c = cellOf[i];
         if (c >= 0) { items[fill[c]] = i; fill[c] += 1; }
     }
-    const spanHb = (typeof window !== 'undefined') ? window.__hbSpan : null;
+    const spanHb = (typeof window !== 'undefined') ? _DBG.hbSpan : null;
     const nxy = nx * ny;
     for (let i = loP; i <= hiP; i++) {
         const c = cellOf[i];
@@ -2355,9 +2357,6 @@ function _ssFindBridgesAndExtend(coords, n, positionTypes, phiE, helix, strand, 
 }
 
 function assignSecondaryOpen(coords, n, positionTypes, opts) {
-    let __tp = 0;
-    const __trace = (typeof window !== 'undefined') && window.__ssTrace;
-    if (__trace) __tp = performance.now();
     const cutoff = (opts && opts.hbCutoff !== undefined) ? opts.hbCutoff : HB_ENERGY_CUTOFF;
     const groups = (opts && opts.groups) || null;
     const links = (opts && opts.links) || groups || null;
@@ -2408,22 +2407,8 @@ function assignSecondaryOpen(coords, n, positionTypes, opts) {
     _ssPredictBackbone(coords, n, positionTypes, links, loP, hiP, bb, mirrored);
     _ssComputeHAndPhiPsi(coords, n, positionTypes, links, bb, mirrored, loP, hiP, H, hasH, phiH, phiE);
     _ssFindHBonds(coords, n, positionTypes, groups, bb, H, hasH, cutoff, loP, hiP, mnx, mny, mnz, mxx, mxy, mxz, nProt);
-    if (__trace) {
-        const M = (window.__ssPhase = window.__ssPhase || {});
-        M.hbonds = (M.hbonds || 0) + (performance.now() - __tp);
-        __tp = performance.now();
-    }
     _ssAssignHelices(n, loP, hiP, phiH, helix);
-    if (__trace) {
-        const M = (window.__ssPhase = window.__ssPhase || {});
-        M.helix = (M.helix || 0) + (performance.now() - __tp);
-        __tp = performance.now();
-    }
     _ssFindBridgesAndExtend(coords, n, positionTypes, phiE, helix, strand, ladders, LADDER_EXTEND, extendGate, loP, hiP);
-    if (__trace) {
-        const M = (window.__ssPhase = window.__ssPhase || {});
-        M.sheet = (M.sheet || 0) + (performance.now() - __tp);
-    }
     for (let i = loP; i <= hiP; i++) {
         if (positionTypes && positionTypes[i] !== 'P') continue;
         sec[i] = strand[i] ? 'E' : (helix[i] ? 'H' : 'C');
@@ -6517,11 +6502,11 @@ const emitSlabInk = (Lp, Lm, Rp, Rm, oN, oB, oK, col, selFlag, gs0In, outerOnly,
         // This is the expensive half of what _invalidateSegmentCache throws
         // away - the segment list beside it is 0.7-2.3 ms even at 2,267
         // positions - so it is the number that decides whether a cache is
-        // worth arguing about. Counted beside window.__faceBuilds and
-        // window.__segmentBuilds.
+        // worth arguing about. Counted beside _DBG.faceBuilds and
+        // _DBG.segmentBuilds.
         const secT0 = (typeof window !== 'undefined') ? performance.now() : 0;
         if (typeof window !== 'undefined') {
-            window.__ssBuilds = (window.__ssBuilds || 0) + 1;
+            _DBG.ssBuilds = (_DBG.ssBuilds || 0) + 1;
         }
         // A merged view has more than one structure in `coords` at once -
         // every frame of a trajectory in overlay mode, or several objects
@@ -6548,7 +6533,7 @@ const emitSlabInk = (Lp, Lm, Rp, Rm, oN, oB, oK, col, selFlag, gs0In, outerOnly,
         renderer._cartoonSecStable = secStable;
         renderer._cartoonSecAge = 0;
         if (typeof window !== 'undefined') {
-            window.__ssMs = (window.__ssMs || 0) + (performance.now() - secT0);
+            _DBG.ssMs = (_DBG.ssMs || 0) + (performance.now() - secT0);
         }
     }
     if (!ladders || renderer._cartoonLadderKey !== secKey) ladders = [];
@@ -7960,12 +7945,12 @@ function _drBuildCutSet(renderer, nsub, seamIdx, oB, oN) {
     }
     let needSort = false;
     if (renderer._noFoldCuts !== true) {
-        if (typeof window !== 'undefined') window.__foldCutScans = (window.__foldCutScans || 0) + 1;
+        if (typeof window !== 'undefined') _DBG.foldCutScans = (_DBG.foldCutScans || 0) + 1;
         for (let k = 1; k < nsub; k++) {
             if ((oB[k - 1] < 0) !== (oB[k] < 0) || (oN[k - 1] < 0) !== (oN[k] < 0)) {
                 cutSet.push(k);
                 needSort = true;
-                if (typeof window !== 'undefined') window.__foldCutsFound = (window.__foldCutsFound || 0) + 1;
+                if (typeof window !== 'undefined') _DBG.foldCutsFound = (_DBG.foldCutsFound || 0) + 1;
             }
         }
     }

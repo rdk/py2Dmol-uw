@@ -25,6 +25,8 @@
 (function () {
 'use strict';
 
+const _DBG = (typeof window !== 'undefined') ? (window.__py2dmolDebug || (window.__py2dmolDebug = {})) : {};
+
 // LENGTH OF A VECTOR, WHICH IS NOT WHAT `Math.hypot` IS FOR. That builtin
 // exists to survive arguments whose squares overflow or underflow a double,
 // and it pays for that with a compensated summation. Nothing here is ever
@@ -392,16 +394,12 @@ function facesOf(prims, prm, consume) {
             skipKinds[p.kind] = (skipKinds[p.kind] || 0) + 1;
         }
     }
-    // WHAT THE MESH DOES NOT HOLD, by kind. Anything here is simply absent from
-    // the GPU frame, which is how contacts and the round backbone tube went
-    // missing without a word.
-    window.__gpuSkipped = skipKinds;
-    // ...and whether every face could be repainted from the palette. A prim
+    // Whether every face could be repainted from the palette. A prim
     // whose colour did NOT come from `colors` - an ss-mode colour, or any
     // per-residue override, which is what a selection is - reports ciPalette
     // false and carries a baked colour instead. The mesh can still draw it; it
     // just cannot RECOLOUR it, so a colour change has to rebuild.
-    window.__gpuPaletteComplete = palComplete;
+    _DBG.gpuPaletteComplete = palComplete;
     return { faces, skipped, lines, paletteComplete: palComplete };
 }
 
@@ -1101,7 +1099,7 @@ function clearTubeCache() {
     tubeSig = null;
     tubeOwner = null;
     tubeCount = 0;
-    if (typeof window !== 'undefined' && window.__spareTube) window.__spareTube = null;
+    if (typeof window !== 'undefined' && _DBG.spareTube) _DBG.spareTube = null;
 }
 
 let voTickActive = false;
@@ -1163,7 +1161,7 @@ function clearCacheEntries() {
     meshCacheClear();
     for (const entry of entries) freeMeshGL(entry);
     if (sp) freeMeshGL(sp);
-    if (typeof window !== 'undefined' && window.__spareMesh) window.__spareMesh = null;
+    if (typeof window !== 'undefined' && _DBG.spareMesh) _DBG.spareMesh = null;
 }
 
 function clearMeshCache() {
@@ -1304,7 +1302,7 @@ let tubeData = null;            // the instance staging array, reused
 // steady-state drag, which is what this measures.
 //
 // One query may be active at a time, so the passes are timed in sequence and
-// never nested. window.__gpuTimers turns it on; window.__gpuTimes holds the
+// never nested. _DBG.gpuTimers turns it on; _DBG.gpuTimes holds the
 // last complete set, in milliseconds.
 let timerExt = null, timerOn = false;
 const timerPending = [];        // { pass, q }
@@ -1325,7 +1323,7 @@ function tmEnd(h) {
 }
 function tmCollect() {
     if (!timerOn || !timerExt) return;
-    const out = window.__gpuTimes || (window.__gpuTimes = {});
+    const out = _DBG.gpuTimes || (_DBG.gpuTimes = {});
     for (let i = timerPending.length - 1; i >= 0; i--) {
         const h = timerPending[i];
         if (!gl.getQueryParameter(h.q, gl.QUERY_RESULT_AVAILABLE)) continue;
@@ -3284,7 +3282,7 @@ function _rcEmGrow() {
     _rc_emKV = nkv;
 }
 function _rcGGrow() {
-    if (typeof window !== 'undefined') window.__gGrow = (window.__gGrow || 0) + 1;
+    if (typeof window !== 'undefined') _DBG.gGrow = (_DBG.gGrow || 0) + 1;
     const oldN = _rc_gN > 0 ? _rc_gN - 1 : 0;
     while (_rc_gCap < _rc_gN) _rc_gCap *= 2;
     if (_rc_gHead.length >= _rc_gCap && _rc_gTail.length >= _rc_gCap) return;
@@ -3293,7 +3291,7 @@ function _rcGGrow() {
     if (_rc_retain && _rc_gCap <= 262144) { _bmGHead = h2; _bmGTail = t2; }
 }
 function _rcEGrow() {
-    if (typeof window !== 'undefined') window.__eGrow = (window.__eGrow || 0) + 1;
+    if (typeof window !== 'undefined') _DBG.eGrow = (_DBG.eGrow || 0) + 1;
     const oldN = _rc_eN > 0 ? _rc_eN - 1 : 0;
     while (_rc_eCap < _rc_eN) _rc_eCap *= 2;
     const f2 = new Float32Array(_rc_eCap * _RC_E_F); f2.set(_rc_eF.subarray(0, oldN * _RC_E_F)); _rc_eF = f2;
@@ -4274,7 +4272,7 @@ function _rcResolveGhosts(col, richMode) {
 
 function _rcEmitEdges(col, P0, wantOutline, richMode, nFaces, nRibs) {
     if (!wantOutline) {
-        window.__edgeStats = { edges: 0, faces: nFaces, skipped: true };
+        _DBG.edgeStats = { edges: 0, faces: nFaces, skipped: true };
         return { edges: null, edgeCount: 0 };
     }
     if (_rc_ghN > 0) _rcResolveGhosts(col, richMode);
@@ -4291,7 +4289,7 @@ function _rcEmitEdges(col, P0, wantOutline, richMode, nFaces, nRibs) {
     const ei16 = new Int16Array(edBuf), eu8 = new Uint8Array(edBuf);
     const isLE = _IS_LE;
     let ei = 0, nBoundary = 0, nCrease = 0, nNonManifold = 0, nGhostOnly = 0;
-    const edgeFlipFirst = !!(typeof window !== 'undefined' && window.__edgeFlipFirst);
+    const edgeFlipFirst = !!(typeof window !== 'undefined' && _DBG.edgeFlipFirst);
     const gHead = _rc_gHead, eNext = _rc_eNext;
     for (let g = 0; g < gN; g++) for (let e = gHead[g]; e >= 0; e = eNext[e]) {
         const eb = e * _RC_E_I, ef = e * _RC_E_F, bits = eIn[eb + 4];
@@ -4351,7 +4349,7 @@ function _rcEmitEdges(col, P0, wantOutline, richMode, nFaces, nRibs) {
         ei++;
     }
     const edUp = ed.subarray(0, ei * ED_FLOATS);
-    window.__edgeStats = { edges: ei, boundary: nBoundary, crease: nCrease, faces: nFaces,
+    _DBG.edgeStats = { edges: ei, boundary: nBoundary, crease: nCrease, faces: nFaces,
         interiorDropped: 0, nonManifoldDropped: nNonManifold, ghostOnly: nGhostOnly,
         tableEdges: edgeTotal, groups: gN, caps: 0, ribs: nRibs };
     if (!_rc_retain) {
@@ -4367,11 +4365,11 @@ function buildRibbonMeshFromCollector(col, scale, prm, computeKeepHdr) {
     const P0 = prm || defaultParams();
     if (P0.ortho !== undefined) setOrtho(P0.ortho);
     const nFaces = col.faceCount;
-    const MP = (window.__mrPhase = { t0: performance.now(), faces: nFaces });
+    const MP = (_DBG.mrPhase = { t0: performance.now(), faces: nFaces });
     const mark = (k) => { MP[k] = +(performance.now() - MP.t0).toFixed(1); };
     if (!nFaces) {
         const wantEdgesEmpty = !!P0.ink;
-        window.__edgeStats = { edges: 0, faces: 0, skipped: !wantEdgesEmpty };
+        _DBG.edgeStats = { edges: 0, faces: 0, skipped: !wantEdgesEmpty };
         mark('end');
         return { count: 0, rad: 0, scale, centroids: EMPTY_FILL, fill: EMPTY_FILL, edges: null, edgeSrc: null, edgeCount: 0, hasContacts: false, bytes: 0, _ribHash: 0 };
     }
@@ -4389,7 +4387,7 @@ function buildRibbonMeshFromCollector(col, scale, prm, computeKeepHdr) {
     const fl0 = focalLength();
     const persp0 = isPersp();
     const wantOutline = !!P0.ink;
-    const hashQ = window.__edgeQuantum || 1000;
+    const hashQ = _DBG.edgeQuantum || 1000;
     const retainScratch = nFaces <= 65536;
 
     mark('unprojectFrames');
@@ -4532,7 +4530,7 @@ function _bmEmGrow() {
 }
 
 function _bmGGrow() {
-    if (typeof window !== 'undefined') window.__gGrow = (window.__gGrow || 0) + 1;
+    if (typeof window !== 'undefined') _DBG.gGrow = (_DBG.gGrow || 0) + 1;
     const oldN = _bm_gN > 0 ? _bm_gN - 1 : 0;
     let gCap = _bm_gCap;
     while (gCap < _bm_gN) gCap *= 2;
@@ -4544,7 +4542,7 @@ function _bmGGrow() {
 }
 
 function _bmEGrow() {
-    if (typeof window !== 'undefined') window.__eGrow = (window.__eGrow || 0) + 1;
+    if (typeof window !== 'undefined') _DBG.eGrow = (_DBG.eGrow || 0) + 1;
     const oldN = _bm_eN > 0 ? _bm_eN - 1 : 0;
     let eCap = _bm_eCap;
     while (eCap < _bm_eN) eCap *= 2;
@@ -4756,7 +4754,7 @@ function _bmCollectPieceFrames(faces, M, hasM, scale, invScale, persp0, fl0, w2,
 
 function _bmAssignFaceNormals(faces, M, hasM, nLenOf, pieceFrame, scale, VR, inv, invScale, persp0, fl0, w2, h2,
     i00, i01, i02, i10, i11, i12, i20, i21, i22, dMx, dMy, dMz, SM, smOff, rowsUnused) {
-    const scNormalCheckOn = typeof window !== 'undefined' && window.__stationNormalCheck === true;
+    const scNormalCheckOn = typeof window !== 'undefined' && _DBG.stationNormalCheck === true;
     const scStatNormTrack = typeof window !== 'undefined';
     let prevPieceId = undefined;
     let prevPieceFrame = null;
@@ -4847,7 +4845,7 @@ function _bmAssignFaceNormals(faces, M, hasM, nLenOf, pieceFrame, scale, VR, inv
             f._outN = on;
             f._inkN = on;
             f._emitOK = 1;
-            if (scStatNormTrack) window.__stationNormals = (window.__stationNormals || 0) + 1;
+            if (scStatNormTrack) _DBG.stationNormals = (_DBG.stationNormals || 0) + 1;
             continue;
         }
         const sideSign = f.surf === 2 ? -1 : 1;
@@ -4899,7 +4897,7 @@ function _bmAssignFaceNormals(faces, M, hasM, nLenOf, pieceFrame, scale, VR, inv
         if (scNormalCheckOn
             && stationCoverMesh && stationCoverMesh.faceCount === faces.length
             && f.surf !== undefined && f.surf < 4) {
-            const D = (window.__stationNormalDiff = window.__stationNormalDiff
+            const D = (_DBG.stationNormalDiff = _DBG.stationNormalDiff
                 || { faces: 0, worst: 0, at: null });
             const k9 = stationCoverMesh.faceStation[fi] * 16;
             const s9 = stationCoverMesh.stations;
@@ -5079,7 +5077,7 @@ function _bmWeldInterior(faces, M, hasM, nFaces, scProbeOn, wantOutline, hashQ, 
             if (!f._interior) { f._interior = 1; nInterior++; }
         }
     }
-    if (typeof window !== 'undefined' && window.__scProbe) {
+    if (typeof window !== 'undefined' && _DBG.scProbe) {
         const kinds = new Map();
         for (const f of faces) {
             if (f._fkey === undefined || !f._fkey) continue;
@@ -5093,7 +5091,7 @@ function _bmWeldInterior(faces, M, hasM, nFaces, scProbeOn, wantOutline, hashQ, 
             welds++;
             if (e.a && e.b) mixed++;
         }
-        const P = window.__scProbe;
+        const P = _DBG.scProbe;
         P.welds = (P.welds || 0) + welds;
         P.mixedWelds = (P.mixedWelds || 0) + mixed;
         P.scFaces = (P.scFaces || 0) + faces.filter((f) => f.sc).length;
@@ -5384,10 +5382,10 @@ function _bmPutContactEdge(c, always, col, w, ed, ef32, ei16, eu8, ei) {
 }
 
 function _bmEmitEdgeRows(P0, wantOutline, contactEdges, nFaces, nInterior, nCaps, nRibs) {
-    if (typeof window !== 'undefined' && window.__scProbe) {
+    if (typeof window !== 'undefined' && _DBG.scProbe) {
         let both = 0;
         for (const k of Object.keys(_bm_eSc)) if (_bm_eOther[k]) both++;
-        const P = window.__scProbe;
+        const P = _DBG.scProbe;
         P.edgesBothKinds = (P.edgesBothKinds || 0) + both;
         P.edges = (P.edges || 0) + _bm_eN;
     }
@@ -5397,7 +5395,7 @@ function _bmEmitEdgeRows(P0, wantOutline, contactEdges, nFaces, nInterior, nCaps
     const richCos = RICH_CREASE_COS;
     edgeRichPreset = !!P0.rich;
     const edgeTotal = _bm_eN;
-    const edgeFlipFirst = typeof window !== 'undefined' && !!window.__edgeFlipFirst;
+    const edgeFlipFirst = typeof window !== 'undefined' && !!_DBG.edgeFlipFirst;
     const ed = new Uint32Array((edgeTotal + contactEdges.length * 2) * ED_FLOATS);
     const edBuf = ed.buffer;
     const ef32 = new Float32Array(edBuf);
@@ -5482,7 +5480,7 @@ function _bmEmitEdgeRows(P0, wantOutline, contactEdges, nFaces, nInterior, nCaps
         ei = _bmPutContactEdge(c, 3, c.c, c.wA, ed, ef32, ei16, eu8, ei);
     }
     if (typeof window !== 'undefined') {
-        window.__edgeStats = {
+        _DBG.edgeStats = {
             edges: ei, boundary: nBoundary, crease: nCrease,
             faces: nFaces, interiorDropped: nInterior, nonManifoldDropped: nNonManifold,
             ghostOnly: nGhostOnly, tableEdges: edgeTotal, groups: gN, caps: nCaps, ribs: nRibs,
@@ -5522,9 +5520,9 @@ function buildMeshPart(faces, scale, prm, lines, rowsUnused, smOffset, computeKe
     const P0 = prm || defaultParams();
     if (P0.ortho !== undefined) setOrtho(P0.ortho);
     const MP = (typeof window !== 'undefined')
-        ? (window.__mrPhase = { t0: performance.now(), faces: faces.length })
+        ? (_DBG.mrPhase = { t0: performance.now(), faces: faces.length })
         : { t0: 0, faces: faces.length };
-    const heapProbeOn = typeof window !== 'undefined' && !!window.__heapProbe;
+    const heapProbeOn = typeof window !== 'undefined' && !!_DBG.heapProbe;
     const mark = (k) => {
         MP[k] = +(performance.now() - MP.t0).toFixed(1);
         if (heapProbeOn) {
@@ -5536,7 +5534,7 @@ function buildMeshPart(faces, scale, prm, lines, rowsUnused, smOffset, computeKe
     if (nFaces === 0 && (!lines || !lines.length)) {
         const wantEdgesEmpty = !!P0.ink;
         if (typeof window !== 'undefined') {
-            window.__edgeStats = { edges: 0, faces: 0, skipped: !wantEdgesEmpty };
+            _DBG.edgeStats = { edges: 0, faces: 0, skipped: !wantEdgesEmpty };
         }
         mark('end');
         return {
@@ -5572,7 +5570,7 @@ function buildMeshPart(faces, scale, prm, lines, rowsUnused, smOffset, computeKe
     const smOff = smOffset || 0;
     const SM = (rowsUnused && stationCoverMesh
         && stationCoverMesh.faceCount >= smOff + nFaces
-        && !(typeof window !== 'undefined' && window.__stationNormalCheck))
+        && !(typeof window !== 'undefined' && _DBG.stationNormalCheck))
         ? stationCoverMesh : null;
 
     const needM = nFaces * 12;
@@ -5602,12 +5600,12 @@ function buildMeshPart(faces, scale, prm, lines, rowsUnused, smOffset, computeKe
     let edSrcUp = null;
     let hasContacts = false;
     if (typeof window !== 'undefined') {
-        window.__edgeStats = { edges: 0, faces: nFaces, skipped: !wantEdges };
+        _DBG.edgeStats = { edges: 0, faces: nFaces, skipped: !wantEdges };
     }
     if (wantEdges) {
-        const hashQ = (typeof window !== 'undefined' && window.__edgeQuantum) || 1000;
+        const hashQ = (typeof window !== 'undefined' && _DBG.edgeQuantum) || 1000;
         const retainScratch = nFaces <= 65536;
-        const scProbeOn = typeof window !== 'undefined' && !!window.__scProbe;
+        const scProbeOn = typeof window !== 'undefined' && !!_DBG.scProbe;
         let H = null;
         let hasH = null;
         if (scProbeOn) {
@@ -5639,7 +5637,6 @@ function buildMeshPart(faces, scale, prm, lines, rowsUnused, smOffset, computeKe
     mark('edges');
 
     const rc = _bmComputeRadAndCentroids(M, hasM, nFaces, lineRad2);
-    if (typeof window !== 'undefined' && window.__gpuDiag) window.__faces = faces;
     mark('buffers');
     const partBytes = data.byteLength + (edUp ? edUp.byteLength : 0);
     const _ribHash = (computeKeepHdr !== undefined && partBytes <= MESH_KEEP_MAX_BYTES)
@@ -6296,7 +6293,7 @@ function makeResident(faces, scale, prm, lines, ribCap) {
     // because a stationed face's outward normal comes from its station's frame
     // rather than from the winding. See the SM offset below.
     const stationedSide = (groups[2].length > 0 && !!groups[2][0].stationed);
-    const RB = window.__rebuild || {};
+    const RB = _DBG.rebuild || {};
     const t0 = performance.now();
 
     // ...and the same question for the side chains, asked once: the table has
@@ -6312,7 +6309,7 @@ function makeResident(faces, scale, prm, lines, ribCap) {
     // else, for good. The skip and the install now ask the same question.
     const sideRowsUnused = stationedSide && stationDraw
         && stationCoverCount === groups[0].length + groups[2].length
-        && !(typeof window !== 'undefined' && window.__stationRowCheck);
+        && !(typeof window !== 'undefined' && _DBG.stationRowCheck);
     // ...the two that are worth keeping, each against a hash of its own faces
     const parts = [];
     for (let g = 0; g < 3; g++) {
@@ -6359,13 +6356,13 @@ function makeResident(faces, scale, prm, lines, ribCap) {
         // tests/station_rows.py's alone.
         const rowsUnused = (g === 0) && stationDraw
             && stationCoverCount === face.length + (stationedSide ? groups[2].length : 0) && face.length > 0   // exactly what installStations will accept: see sideRowsUnused
-            && !(typeof window !== 'undefined' && window.__stationRowCheck);
+            && !(typeof window !== 'undefined' && _DBG.stationRowCheck);
         // ...and the cache is keyed on it, because a part built without its
         // rows must never be handed to a frame that will draw them.
         if (g === 0 && typeof window !== 'undefined') {
-            window.__ribbonRowsSkipped = (window.__ribbonRowsSkipped || 0)
+            _DBG.ribbonRowsSkipped = (_DBG.ribbonRowsSkipped || 0)
                 + (rowsUnused ? 1 : 0);
-            window.__ribbonRowsBuilt = (window.__ribbonRowsBuilt || 0)
+            _DBG.ribbonRowsBuilt = (_DBG.ribbonRowsBuilt || 0)
                 + (rowsUnused ? 0 : 1);
         }
         const hasRibCap = (g === 0 && ribCap && ribCap.pieceCount > 0 && !rowsUnused);
@@ -6384,8 +6381,8 @@ function makeResident(faces, scale, prm, lines, ribCap) {
         if (g === 0) {
             RB.ribbonReused = cameFromCache;
             if (typeof window !== 'undefined') {
-                if (cameFromCache) window.__sidechainBuilds = (window.__sidechainBuilds || 0) + 1;
-                else window.__ribbonBuilds = (window.__ribbonBuilds || 0) + 1;
+                if (cameFromCache) _DBG.sidechainBuilds = (_DBG.sidechainBuilds || 0) + 1;
+                else _DBG.ribbonBuilds = (_DBG.ribbonBuilds || 0) + 1;
             }
         }
         if (g === 1) RB.otherReused = cameFromCache;
@@ -6415,8 +6412,8 @@ function makeResident(faces, scale, prm, lines, ribCap) {
                 part = buildMeshPart(face, scale, P0, ln, rowsUnused, 0, canKeep ? hdrHash : undefined);
             }
             if (g === 0) {
-                window.__mrRibbon = Object.assign({}, window.__mrPhase);
-                window.__edgeStatsRibbon = Object.assign({}, window.__edgeStats);
+                _DBG.mrRibbon = Object.assign({}, _DBG.mrPhase);
+                _DBG.edgeStatsRibbon = Object.assign({}, _DBG.edgeStats);
             }
             const finalHash = canKeep ? ((part._ribHash ^ extraKey) >>> 0) : 0;
             const keep = (canKeep && part.bytes <= MESH_KEEP_MAX_BYTES)
@@ -6539,7 +6536,7 @@ function installParts(parts, scale) {
     const glFillReady = isLiveGL(buf3);
     const useSubFill = !singleFill && glFillReady && nFill > 65536
         && typeof gl.bufferSubData === 'function'
-        && !stationDraw && !window.__gpuDiag && !window.__meshDigest;
+        && !stationDraw && !_DBG.gpuDiag && !_DBG.meshDigest;
     const fill = (singleFill || useSubFill) ? (singleFill ? onlyFillPart.fill : null) : new Uint32Array(nFill);
     const cen = singleCen ? onlyCenPart.centroids : new Float32Array(nCen);
     if (useSubFill) {
@@ -6597,7 +6594,7 @@ function installParts(parts, scale) {
     // comments in this file were written against them on the strength of that
     // sentence. What is here is the array itself, which is strictly more than
     // a hash and is what a tolerance comparison needs.
-    if (window.__gpuDiag) window.__fill = _unpackFillRows(fill);
+    if (_DBG.gpuDiag) _DBG.fill = _unpackFillRows(fill);
     // ...and kept for the station path, which needs the row it lifts its flags
     // and colours out of. Only while that path is switched on: it is the whole
     // mesh, 1.3 MB on a mid-sized protein, and pinning it for everyone to hold
@@ -6637,7 +6634,7 @@ function installParts(parts, scale) {
         }
         const useSubEdge = edgeParts > 1 && !anyEdgeSrc && glEdgeReady && nEdge > 65536
             && typeof gl.bufferSubData === 'function'
-            && !window.__gpuDiag && !window.__meshDigest && !window.__edgeCapture;
+            && !_DBG.gpuDiag && !_DBG.meshDigest && !_DBG.edgeCapture;
         if (edgeParts === 1 && !anyEdgeSrc) {
             ed = onlyEdgePart.edges;
             gl.bindBuffer(gl.ARRAY_BUFFER, bufInk);
@@ -6693,11 +6690,10 @@ function installParts(parts, scale) {
     // the next build and `ed` is the very buffer the refresh writes through.
     // Only while the flag is set - it is the whole outline, megabytes on a
     // large structure. See tests/station_edges.py.
-    if (window.__edgeCapture) {
-        window.__edgeCaptured = ed && edSrc
+    if (_DBG.edgeCapture) {
+        _DBG.edgeCaptured = ed && edSrc
             ? { ed: _unpackEdgeRows(ed), edSrc: Int32Array.from(edSrc) }
             : null;
-        window.__edgeCaptures = (window.__edgeCaptures || 0) + 1;
     }
     // ASKED OF THE WHOLE MESH, not of each part. They are kept and dropped
     // together - a mesh restored with its fills and without its outline is not
@@ -6716,7 +6712,7 @@ function installParts(parts, scale) {
     edgeCount = edges;
     residentHasContacts = hasContacts;
 
-    if (window.__meshDigest) {
+    if (_DBG.meshDigest) {
         const rowHash = (arr, stride) => {
             let acc = 0;
             for (let i = 0; i + stride <= arr.length; i += stride) {
@@ -6733,7 +6729,7 @@ function installParts(parts, scale) {
         };
         const uFill = _unpackFillRows(fill);
         const uEd = ed ? _unpackEdgeRows(ed) : null;
-        window.__meshDigest = { fill: rowHash(uFill, 48), fillN: uFill.length / 48,
+        _DBG.meshDigest = { fill: rowHash(uFill, 48), fillN: uFill.length / 48,
             edges: uEd ? rowHash(uEd, 19) : 0, edgeN: uEd ? uEd.length / 19 : 0 };
     }
 
@@ -7392,7 +7388,7 @@ function makeResidentStations(mesh, fill) {
     // argument as a measurement: stationRowsFromFaces reads them off the face,
     // and every float has to agree. Off unless asked for - it builds a second
     // table - and tests/station_rows.py is what asks.
-    if (typeof window !== 'undefined' && window.__stationRowCheck) {
+    if (typeof window !== 'undefined' && _DBG.stationRowCheck) {
         const alt = stationRowsFromFaces(stationFillFaces, rows);
         const d = { rows, faces: stationFillFaces ? stationFillFaces.length : -1,
             built: !!alt, diffs: 0, first: null };
@@ -7409,7 +7405,7 @@ function makeResidentStations(mesh, fill) {
                 }
             }
         }
-        window.__stationRowDiff = d;
+        _DBG.stationRowDiff = d;
     }
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -7500,7 +7496,7 @@ function stationMeshNow(renderer, w, h, colors) {
     // fail: without the held capture the rebuild takes its own, which is the
     // second 2D pass that gate exists to forbid. Off in every build but the
     // probe's.
-    heldCapture = window.__noHeldCapture ? null : cap;
+    heldCapture = _DBG.noHeldCapture ? null : cap;
     // ...and the centre line lands where every other consumer reads it, so the
     // selection halo follows this frame rather than the last one.
     if (typeof renderer._storeRibbonTrace === 'function') {
@@ -7995,7 +7991,7 @@ function refreshEdgesFromStations(mesh) {
     let touched = 0;
     let worstMoved = 0;
     let alwaysMoved = 0;
-    const selfCheck = (typeof window !== 'undefined') && !!window.__edgeSelfCheck;
+    const selfCheck = (typeof window !== 'undefined') && !!_DBG.edgeSelfCheck;
     for (let r = 0; r < rows; r += 1) {
         const srcBase = r * ED_SRC;
         const oa = edSrc[srcBase];
@@ -8330,9 +8326,9 @@ function updateStations(mesh) {
     // subarrays of a scratch buffer that the next capture overwrites, so a
     // reference kept here would compare the next frame with itself - which is
     // the trap residentStations' own comment describes about faceStation.
-    if (window.__stationFloatProbe) {
-        window.__lastStations = Float32Array.from(mesh.stations);
-        window.__lastPieces = Float32Array.from(mesh.pieces);
+    if (_DBG.stationFloatProbe) {
+        _DBG.lastStations = Float32Array.from(mesh.stations);
+        _DBG.lastPieces = Float32Array.from(mesh.pieces);
     }
     // 🔴 A PROBE'S LEVER, AND THE ANSWER IT GAVE. Lane 6 of a station row is
     // `kAvg`, the one float in the row that is geometry rather than topology,
@@ -8343,7 +8339,7 @@ function updateStations(mesh) {
     // that reads it; tests/outline_sync.py sets the flag and compares. Kept
     // because the question comes back whenever a lane moves between the row and
     // the piece texture, and it costs one property read a frame while off.
-    if (window.__freshKAvg && residentStations.rows && mesh.pieces) {
+    if (_DBG.freshKAvg && residentStations.rows && mesh.pieces) {
         const rw = residentStations.rows;
         const pcs = mesh.pieces;
         let moved = 0;
@@ -8357,7 +8353,6 @@ function updateStations(mesh) {
             gl.bindBuffer(gl.ARRAY_BUFFER, residentStations.buf);
             gl.bufferData(gl.ARRAY_BUFFER, rw, gl.DYNAMIC_DRAW);
         }
-        window.__freshKAvgMoved = (window.__freshKAvgMoved || 0) + moved;
     }
     // 🔴 AND THE MESH'S BOUNDS MOVE WITH IT. `resident` still holds frame 0's
     // centroids and depth range, and both are read every draw: shadeRange maps
@@ -8403,7 +8398,7 @@ function updateStations(mesh) {
     } else {
         residentStations.stations = new Float32Array(mesh.stations);
     }
-    if (window.__edgeTopology) window.__edgeTopologyResult = edgeTopology(mesh);
+    if (_DBG.edgeTopology) _DBG.edgeTopologyResult = edgeTopology(mesh);
     residentStations.stale = false;
     return true;
 }
@@ -8898,7 +8893,7 @@ function shadowUniforms(g) {
  * The VALUES come from uniformShadow, never from gl.getUniform (see there). A
  * uniform this file never wrote on `src` - the AO trio while occlusion is off -
  * still holds what linking gave it, which is zero, so zero is what is copied.
- * window.__mirrorReadback = true puts the readback back, for comparing the two
+ * _DBG.mirrorReadback = true puts the readback back, for comparing the two
  * within one page load.
  */
 const UNIFORM_ZERO = {
@@ -8909,7 +8904,7 @@ const UNIFORM_ZERO = {
 function mirrorUniforms(src, dst) {
     if (dst && dst._uc) dst._uc.fill(NaN);
     const n = gl.getProgramParameter(src, gl.ACTIVE_UNIFORMS);
-    const shadow = (typeof window !== 'undefined' && window.__mirrorReadback)
+    const shadow = (typeof window !== 'undefined' && _DBG.mirrorReadback)
         ? null : uniformShadow.get(src);
     gl.useProgram(dst);
     for (let i = 0; i < n; i += 1) {
@@ -8974,8 +8969,8 @@ function drawResident(cv, prm, prmAO) {
     // over different buffers, and a frame that falls back to the fill program
     // draws the ribbon from rows the station path does not build.
     if (typeof window !== 'undefined') {
-        window.__drawProgram = useStations ? 'stations' : 'fill';
-        window.__drawStale = residentStations ? !!residentStations.stale : null;
+        _DBG.drawProgram = useStations ? 'stations' : 'fill';
+        _DBG.drawStale = residentStations ? !!residentStations.stale : null;
     }
     gl.useProgram(P);
     const dstFbo = layerTargetFbo || null;
@@ -9071,7 +9066,7 @@ function drawResident(cv, prm, prmAO) {
     setU1f(P, 39, ul.uDepthFloor, sp.depthFloor);
     setU1f(P, 40, ul.uCel, sp.cel);
     setU1f(P, 41, ul.uExact, sp.exact ? 1 : 0);
-    timerOn = (typeof window !== 'undefined' && window.__gpuTimers === true);
+    timerOn = (typeof window !== 'undefined' && _DBG.gpuTimers === true);
     if (!activeVao) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, quadIdx);
 
     if (wantAO) {
@@ -9127,7 +9122,7 @@ function drawResident(cv, prm, prmAO) {
         gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_BYTE, 0,
             resident.count - residentStations.count);
         if (restAt !== residentStations.count * FILL_BYTES) {
-            window.__tailSpanDiffered = (window.__tailSpanDiffered || 0) + 1;
+            _DBG.tailSpanDiffered = (_DBG.tailSpanDiffered || 0) + 1;
         }
         gl.bindVertexArray(null);
         gl.useProgram(P);
@@ -9326,7 +9321,7 @@ function fillParamsInto(r, out) {
     out.frame = 'welded';
     out.ink = inkOn;
     out.creaseDeg = 180;
-    out.flatCull = (typeof window !== 'undefined' && window.__flatCull === true);
+    out.flatCull = (typeof window !== 'undefined' && _DBG.flatCull === true);
     out.exact = false;
     out.cel = r.cartoonSmooth === true ? 0.0 : 1.0;
     out.shadeAmt = _numOr(r.cartoonShade, 1);
@@ -9766,7 +9761,7 @@ function captureFrom(renderer, w, h, colors) {
     // ribbon pipeline, assignment and all - and a second one would double it
     // without changing a pixel. tests/capture_once.py divides by frames.
     if (typeof window !== 'undefined') {
-        window.__captures2D = (window.__captures2D || 0) + 1;
+        _DBG.captures2D = (_DBG.captures2D || 0) + 1;
     }
     const keep = {
         noViewCull: renderer._noViewCull, frameProbe: renderer._frameProbe,
@@ -9788,9 +9783,8 @@ function captureFrom(renderer, w, h, colors) {
     // HOW MANY TIMES THE 2D PASS HAS BEEN RUN TO HARVEST GEOMETRY. This is the
     // expensive half of both a rebuild and a station frame, so "once per frame"
     // is a claim worth being able to check rather than assume.
-    const capT0 = (typeof window !== 'undefined') ? performance.now() : 0;
     if (typeof window !== 'undefined') {
-        window.__captures = (window.__captures || 0) + 1;
+        _DBG.captures = (_DBG.captures || 0) + 1;
     }
     renderer.clipNear = null;
     renderer.clipFar = null;
@@ -9895,7 +9889,7 @@ function captureFrom(renderer, w, h, colors) {
     // draw divides that zoom out again so turning and zooming stay redraws.
     // ...and never with the grain: it is composited over the finished frame,
     // and there is no finished frame here.
-    const useRibCap = !stationDraw && !window.__gpuDiag && !window.__stationFaceProbes && renderer._keepFoldCuts !== true;
+    const useRibCap = !stationDraw && !_DBG.gpuDiag && !_DBG.stationFaceProbes && renderer._keepFoldCuts !== true;
     if (useRibCap) {
         const segN = renderer.segmentIndices ? renderer.segmentIndices.length : 0;
         _gpuRibCap.reset(segN > 1024 ? Math.min(262144, segN * 4) : 0);
@@ -9922,9 +9916,6 @@ function captureFrom(renderer, w, h, colors) {
             pos: renderer._posProbe, trace: renderer._traceProbe };
     } finally {
         renderer._gpuRibCollector = null;
-        if (typeof window !== 'undefined') {
-            window.__captureMs = (window.__captureMs || 0) + (performance.now() - capT0);
-        }
         setCapturing(false);
         renderer._noFoldCuts = keep.noFoldCuts;
         renderer._noViewCull = keep.noViewCull;
@@ -10158,7 +10149,7 @@ function keepMesh(sig, protectedSig) {
         && activeCacheEntry.glPalTex === palTex) {
         spareMesh = activeCacheEntry;
         if (typeof window !== 'undefined') {
-            window.__spareMesh = activeCacheEntry._spareMeta
+            _DBG.spareMesh = activeCacheEntry._spareMeta
                 || (activeCacheEntry._spareMeta = { sig: activeCacheEntry.sig, bytes: activeCacheEntry.bytes });
         }
         return;
@@ -10177,7 +10168,7 @@ function keepMesh(sig, protectedSig) {
     meshCacheSet(sig, m);
     evictMeshCache(protectedSig);
     if (typeof window !== 'undefined') {
-        window.__spareMesh = spareMesh
+        _DBG.spareMesh = spareMesh
             ? (spareMesh._spareMeta || (spareMesh._spareMeta = { sig: spareMesh.sig, bytes: spareMesh.bytes }))
             : null;
     }
@@ -10324,7 +10315,7 @@ function invalidateOwner(renderer) {
     if (spareMesh && spareMesh.owner === renderer) {
         freeMeshGL(spareMesh);
         spareMesh = null;
-        if (typeof window !== 'undefined' && window.__spareMesh) window.__spareMesh = null;
+        if (typeof window !== 'undefined' && _DBG.spareMesh) _DBG.spareMesh = null;
     }
     for (const [k, e] of [...tubeCache.entries()]) {
         if (e && e.owner === renderer) {
@@ -11149,7 +11140,7 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
         // ...and the probe's escape hatch, so the gate can put the fault back
         // and watch itself fail. tests/outline_sync.py --stale-restore.
         const stationsOwe = restored && stationDraw && !!residentStations
-            && !window.__allowStaleRestore;
+            && !_DBG.allowStaleRestore;
         if (restored) {
             if (!stationsOwe) setAppState(sig, renderer);
             else {
@@ -11248,7 +11239,7 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
             for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
                 if (a[i] !== b[i]) at.push(`${i}: ${a[i]} -> ${b[i]}`);
             }
-            window.__topoMoved = at;
+            _DBG.topoMoved = at;
             stationDecline = 'the topological key moved at ' + at.join('; ');
         }
         // 🔴 AND THE TABLE MUST COVER THE WHOLE MESH, NOT A PREFIX OF IT.
@@ -11308,8 +11299,8 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
         // this frame's coordinates, and the counters for the two paths both
         // read zero - so the reason has to be recorded where the decision is
         // made. See tests/outline_sync.py --play, the first wrap after Play.
-        if (typeof window !== 'undefined' && window.__gateProbe) {
-            window.__gateWhy = {
+        if (typeof window !== 'undefined' && _DBG.gateProbe) {
+            _DBG.gateWhy = {
                 // the two strings themselves, because "they are equal" is not
                 // the same fact as "they should have been"
                 sigNow: String(sig), sigWas: String(appSig),
@@ -11404,7 +11395,7 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
                 // the branch that actually took the step: on the other one the
                 // frame is rebuilt below and fills these itself.
                 const np = modelPositions(mesh.pos);
-                if (np) { appPos = np; window.__gpuPosCount = mesh.pos.length; }
+                if (np) { appPos = np; _DBG.gpuPosCount = mesh.pos.length; }
                 setAppState(sig, renderer);
                 residentPluginKey = pluginNow;
                 appColors = colors;
@@ -11450,9 +11441,9 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
                 // ...and the capture goes with it: nothing below will rebuild,
                 // and the prims are the largest thing a frame holds.
                 heldCapture = null;
-                window.__stationFastPath = (window.__stationFastPath || 0) + 1;
+                _DBG.stationFastPath = (_DBG.stationFastPath || 0) + 1;
             } else {
-                window.__stationSlowPath = (window.__stationSlowPath || 0) + 1;
+                _DBG.stationSlowPath = (_DBG.stationSlowPath || 0) + 1;
                 if (!stationDecline) {
                     stationDecline = 'updateStations refused after the mapping'
                         + ' matched: ' + (lastStationUpdate || 'no reason'
@@ -11501,7 +11492,7 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
                 setStationDraw(false);
                 clearResidentStations();
                 if (typeof window !== 'undefined') {
-                    window.__stationGaveUp = (window.__stationGaveUp || 0) + 1;
+                    _DBG.stationGaveUp = (_DBG.stationGaveUp || 0) + 1;
                 }
             }
         }
@@ -11560,14 +11551,14 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
             // back with model coordinates that were both offset and oversized -
             // the structure drawn half again too big and off to one side. The
             // ratio is applied ONCE, at the draw, and nowhere else.
-            const RB = (window.__rebuild = { t0: performance.now() });
+            const RB = (_DBG.rebuild = { t0: performance.now() });
             // LIVE BYTES AT EACH STAGE, and nothing at all when nobody is
             // asking: this is the hot path, and a closure and an object per
             // build to hold numbers no one reads is exactly the kind of cost
             // a diagnostic must not have. `window.gc` needs
             // --js-flags=--expose-gc or the reading is garbage, not retention.
-            const hm = window.__heapProbe ? (() => {
-                const HS = (window.__heapStages = {});
+            const hm = _DBG.heapProbe ? (() => {
+                const HS = (_DBG.heapStages = {});
                 return (k, extra) => {
                     if (window.gc) { window.gc(); window.gc(); }
                     HS[k] = Math.round(
@@ -11584,9 +11575,6 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
             heldCapture = null;
             const { prims, ribCap, scale, pos, trace } = reuse || captureFrom(renderer,
                 displayWidth, displayHeight, colors);
-            if (typeof window !== 'undefined' && reuse) {
-                window.__capturesReused = (window.__capturesReused || 0) + 1;
-            }
             // WHERE THE RIBBON RAN, handed straight to the renderer: the
             // capture puts `_traceProbe` back the way it found it, so without
             // this the samples exist for a moment and are dropped. Stored in
@@ -11611,9 +11599,9 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
             stationCoverCount = (stationDraw && stationMeshThisFrame)
                 ? stationMeshThisFrame.faceCount : -1;
             stationCoverMesh = (stationCoverCount >= 0) ? stationMeshThisFrame : null;
-            if (window.__stationFloatProbe && stationCoverMesh) {
-                window.__lastStations = Float32Array.from(stationCoverMesh.stations);
-                window.__lastPieces = Float32Array.from(stationCoverMesh.pieces);
+            if (_DBG.stationFloatProbe && stationCoverMesh) {
+                _DBG.lastStations = Float32Array.from(stationCoverMesh.stations);
+                _DBG.lastPieces = Float32Array.from(stationCoverMesh.pieces);
             }
             const { faces, lines, paletteComplete } = facesOf(prims, prm, true);
             // 🔴 THE REBUILD COUNTER, AND THIS IS THE LINE THAT DEFINES ONE.
@@ -11623,7 +11611,7 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
             // this, and tests/station_* divide by it: __labelsHeld and friends
             // accumulate PER BUILD, so a probe dividing by frames instead
             // reports a multiple of the truth, which one of mine did.
-            window.__faceBuilds = (window.__faceBuilds || 0) + 1;
+            _DBG.faceBuilds = (_DBG.faceBuilds || 0) + 1;
             hm('afterFaces', faces.length);
             // DROPPED AS SOON AS THE FACES EXIST. The capture's primitive list
             // is the single largest thing this build allocates - 288,611 prims
@@ -11646,8 +11634,8 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
             // ...and the stage-1 measurement, when a probe asks. Here as well
             // as after a station update, because a structure that never moves
             // never takes that path and would report nothing.
-            if (window.__edgeTopology && stationCoverMesh) {
-                window.__edgeTopologyResult = edgeTopology(stationCoverMesh);
+            if (_DBG.edgeTopology && stationCoverMesh) {
+                _DBG.edgeTopologyResult = edgeTopology(stationCoverMesh);
             }
             RB.total = +(performance.now() - RB.t0).toFixed(1);
             // the mesh's scale already carries the zoom it was captured at, so
@@ -11667,7 +11655,7 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
             // is exactly what that tail does.
             // a diagnostic, and the one that matters: zero here means the
             // overlay has nothing to project and will silently go stale
-            window.__gpuPosCount = pos ? pos.length : 0;
+            _DBG.gpuPosCount = pos ? pos.length : 0;
             appPos = modelPositions(pos);
             setAppState(sig, renderer);
             residentPluginKey = pluginNow;
@@ -11736,27 +11724,11 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
             // upload or a rebuild, and one baked face out of a hundred
             // thousand is the difference. tests/gpu_recolour.py reads it.
             if (typeof window !== 'undefined') {
-                window.__palComplete = appPalComplete;
-                // ...and whether this frame's colours split a segment, which is
-                // in the signature because a colour boundary is a CUT in the
-                // ribbon (geom.js's midCut), not just a different texel.
-                window.__lastHalves = (colors && colors.halves)
-                    ? colors.halves.length : 0;
+                _DBG.palComplete = appPalComplete;
                 // ...and the signature itself, so a probe can say WHICH term
                 // moved rather than that something did. Same trick __topoMoved
                 // plays for the topology key.
-                window.__lastSig = sig;
-                // ...and a short log of them, because two rebuilds inside one
-                // animation frame are one sample to anything that polls. The
-                // question "why did this rebuild" is always about a PAIR of
-                // signatures, so keeping the last few is what makes it
-                // answerable at all. Capped: this is a diagnostic, not a record.
-                const L = window.__buildLog || (window.__buildLog = []);
-                // ...with the size it was built AT, because the signature
-                // holds w and h but reading them out of a 31-term string is
-                // how a question about size gets answered slowly.
-                L.push(sig + '   [' + displayWidth + 'x' + displayHeight + ']');
-                if (L.length > 24) L.shift();
+                _DBG.lastSig = sig;
             }
         } else {
             // Ensure current owner's palette source, residue map, params, and size are always active on same-sig or station hits.
@@ -11790,7 +11762,7 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
         }
         const fr = viewSpanOf(renderer, !stationDraw);
         const capC = resident.capCentre || currentModelCenter;
-        const ignoreCapCanvas = (typeof window !== 'undefined' && window.__ignoreCapCanvas);
+        const ignoreCapCanvas = (typeof window !== 'undefined' && _DBG.ignoreCapCanvas);
         const capCanvasW = ignoreCapCanvas ? displayWidth : (resident.capW || displayWidth);
         const capCanvasH = ignoreCapCanvas ? displayHeight : (resident.capH || displayHeight);
         _viewShiftScratch[0] = capC[0] - fr.centre[0];
@@ -11892,7 +11864,7 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
         // A FAILURE HERE FALLS BACK, it does not break the viewer. The 2D path
         // is still complete and still correct; the GPU is an accelerator.
         if (window.console) window.console.warn('cartoon GPU path unavailable:', err);
-        window.__gpuLastError = String((err && err.message) || err);
+        _DBG.gpuLastError = String((err && err.message) || err);
         const contextLost = !gl || (typeof gl.isContextLost === 'function' && gl.isContextLost());
         if (contextLost) {
             releaseViewportOverlay();
@@ -12147,7 +12119,7 @@ function keepTube(sig, protectedKey) {
         && activeTubeEntry === tubeLive && activeTubeEntry.glTubeBuf === bufTube) {
         spareTube = activeTubeEntry;
         if (typeof window !== 'undefined') {
-            window.__spareTube = activeTubeEntry._spareMeta
+            _DBG.spareTube = activeTubeEntry._spareMeta
                 || (activeTubeEntry._spareMeta = { sig: activeTubeEntry.sig, bytes: activeTubeEntry.bytes });
         }
         return;
@@ -12167,7 +12139,7 @@ function keepTube(sig, protectedKey) {
     tubeCacheSet(ck, m);
     evictTubeCache(protectedKey);
     if (typeof window !== 'undefined') {
-        window.__spareTube = spareTube
+        _DBG.spareTube = spareTube
             ? (spareTube._spareMeta || (spareTube._spareMeta = { sig: spareTube.sig, bytes: spareTube.bytes }))
             : null;
     }
@@ -12453,7 +12425,7 @@ function buildTube(renderer, S, plug) {
     // HOW MANY TIMES THE INSTANCE DATA HAS BEEN BUILT, for the probes: a
     // restore that quietly rebuilt would otherwise look identical.
     if (typeof window !== 'undefined') {
-        window.__tubeBuilds = (window.__tubeBuilds || 0) + 1;
+        _DBG.tubeBuilds = (_DBG.tubeBuilds || 0) + 1;
     }
     // ...and everything this build decided goes in as ONE value. `data` is the
     // scratch array and is written over by the next build, so the value takes
@@ -12482,7 +12454,7 @@ function buildTube(renderer, S, plug) {
  */
 function drawTube(cv, renderer, prm) {
     if (!gl || !tubeCount) return false;
-    timerOn = (typeof window !== 'undefined' && window.__gpuTimers === true);
+    timerOn = (typeof window !== 'undefined' && _DBG.gpuTimers === true);
     // DEVICE PIXELS PER DISPLAY PIXEL, measured against the display size THIS
     // frame is for. renderer.displayWidth is the screen's, and an export is a
     // different size entirely: read from it, a 300 dpi export scaled the tube
@@ -12982,7 +12954,7 @@ function renderTubeApp(renderer, ctx, displayWidth, displayHeight, S) {
         return true;
     } catch (err) {
         if (window.console) window.console.warn('tube GPU path unavailable:', err);
-        window.__gpuLastError = String((err && err.message) || err);
+        _DBG.gpuLastError = String((err && err.message) || err);
         const contextLost = !gl || (typeof gl.isContextLost === 'function' && gl.isContextLost());
         if (contextLost) {
             releaseViewportOverlay();

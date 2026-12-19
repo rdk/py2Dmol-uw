@@ -18,6 +18,8 @@
 (function () {
 'use strict';
 
+const _DBG = (typeof window !== 'undefined') ? (window.__py2dmolDebug || (window.__py2dmolDebug = {})) : {};
+
 const SURFACE_PRESETS = {
     coarse: { sigma: 2.3, iso: 0.9, spacing: 1.45, softProbe: false },
     standard: { sigma: 1.9, iso: 1.0, spacing: 1.1, softProbe: false },
@@ -692,7 +694,7 @@ function _cacheInputsEqual(a, b) {
 
 function _computeGaussianIdentity(extracted) {
     if (!extracted || !extracted.atomData) return null;
-    if (typeof window !== 'undefined') window.__surfaceStamps = (window.__surfaceStamps || 0) + 1;
+    if (typeof window !== 'undefined') _DBG.surfaceStamps = (_DBG.surfaceStamps || 0) + 1;
     const ad = extracted.atomData;
     const bo = extracted.options;
     const s = _newDigestState();
@@ -749,7 +751,7 @@ function _computeGaussianIdentity(extracted) {
 
 function _computeIsosurfaceIdentity(extracted) {
     if (!extracted) return null;
-    if (typeof window !== 'undefined') window.__surfaceStamps = (window.__surfaceStamps || 0) + 1;
+    if (typeof window !== 'undefined') _DBG.surfaceStamps = (_DBG.surfaceStamps || 0) + 1;
     const s = _newDigestState();
     _hashStr(s, 'isosurface');
     _hashStr(s, extracted.mode);

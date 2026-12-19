@@ -15,6 +15,8 @@
 (function () {
 'use strict';
 
+const _DBG = (typeof window !== 'undefined') ? (window.__py2dmolDebug || (window.__py2dmolDebug = {})) : {};
+
 // ============================================================================
 // INTERNAL STATE
 // ============================================================================
@@ -1318,7 +1320,6 @@ function buildObjectSection(renderer, name) {
 
     // HOW MANY ENTRIES THE PANEL HAS MATERIALISED, which is one object per
     // position per build - the number that made the double build visible.
-    const __t0 = (typeof performance !== 'undefined') ? performance.now() : 0;
     // Sort by chain, then by position index (maintains order within chain)
     entries.sort((a, b) => {
         if (a.chain < b.chain) return -1;
@@ -1326,9 +1327,7 @@ function buildObjectSection(renderer, name) {
         return a.positionIndex - b.positionIndex;
     });
     if (typeof window !== 'undefined') {
-        window.__seqSortMs = (window.__seqSortMs || 0)
-            + ((typeof performance !== 'undefined') ? performance.now() - __t0 : 0);
-        window.__seqEntries = (window.__seqEntries || 0) + entries.length;
+        _DBG.seqEntries = (_DBG.seqEntries || 0) + entries.length;
     }
 
     const boundaries = [];
@@ -1603,15 +1602,15 @@ function buildSequenceViewDeferred() {
 /**
  * WHAT THE WHOLE STRIP COSTS, asked from the outside so the answer includes
  * the parts that are not in this file's own counters - the layout pass, the
- * canvas, the colouring. `window.__seqMs` beside `window.__seqBuilds` and
- * `window.__seqRebuilds`: calls, of which some are rebuilds, in some
+ * canvas, the colouring. `_DBG.seqMs` beside `_DBG.seqBuilds` and
+ * `_DBG.seqRebuilds`: calls, of which some are rebuilds, in some
  * milliseconds. tests/panel_idle.py reads all three.
  */
 function buildSequenceView() {
     const __sqT0 = (typeof performance !== 'undefined') ? performance.now() : 0;
     try { return buildSequenceViewInner(); } finally {
         if (typeof window !== 'undefined') {
-            window.__seqMs = (window.__seqMs || 0)
+            _DBG.seqMs = (_DBG.seqMs || 0)
                 + ((typeof performance !== 'undefined') ? performance.now() - __sqT0 : 0);
         }
     }
@@ -1674,16 +1673,16 @@ function buildSequenceViewInner() {
     }
     // HOW MANY TIMES THE WHOLE VIEW HAS BEEN BUILT. One per load is the answer;
     // it was two, and on a capsid that is 4,163,040 entry objects instead of
-    // 2,081,520. window.__seqTrace = true also records where each build came
+    // 2,081,520. _DBG.seqTrace = true also records where each build came
     // from, which is how the second one was identified - off by default,
     // because taking a stack is not free and builds are rare.
     if (typeof window !== 'undefined') {
-        window.__seqBuilds = (window.__seqBuilds || 0) + 1;
-        if (window.__seqTrace) {
+        _DBG.seqBuilds = (_DBG.seqBuilds || 0) + 1;
+        if (_DBG.seqTrace) {
             try {
                 const st = String(new Error().stack || '').split('\n').slice(1, 5)
                     .map((l) => l.trim().split(' ')[1] || l.trim()).join(' <- ');
-                (window.__seqBuildFrom = window.__seqBuildFrom || []).push(st);
+                (_DBG.seqBuildFrom = _DBG.seqBuildFrom || []).push(st);
             } catch (e) { /* stacks are a nicety */ }
         }
     }
@@ -1791,7 +1790,7 @@ function buildSequenceViewInner() {
     // every cell. `__seqBuilds` counts the calls; this counts the ones that
     // did the work, which is the number a frame step must not raise.
     if (typeof window !== 'undefined') {
-        window.__seqRebuilds = (window.__seqRebuilds || 0) + 1;
+        _DBG.seqRebuilds = (_DBG.seqRebuilds || 0) + 1;
     }
     wipe();
     lastSequenceFrameIndex = currentFrameIndex;

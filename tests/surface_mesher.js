@@ -37,6 +37,7 @@ for (const rel of [
     'src/io/math.js',
     'src/cartoon/geom.js',
     'src/io/bcif.js',
+    'src/core/debug.js',
     'src/io/sidechains.js',
     'src/io/parse.js',
     'src/io/parse_bcif.js',

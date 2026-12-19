@@ -86,6 +86,7 @@ MODULES = [
     # - the renderer's align methods - only reaches for window.Align at click
     # time, so being early costs nothing and keeps one order for both pages.
     Mod('align',      'src/align/align.js',     ['web'], standalone=True),
+    Mod('debug',      'src/core/debug.js',      ['web']),
     Mod('math',       'src/io/math.js',                          ['web']),
     # ...the chemistry of a side chain, cut out of parse.js so the NOTEBOOK can
     # have it without the other 36 KB of parser. Must precede parse.js, which
@@ -199,7 +200,7 @@ BUNDLES = {
     # Worth removing even though it is small, because the notebook bundle is
     # INLINED INTO THE .ipynb, uncompressed, once per show() cell. Bytes here
     # are paid again for every viewer in the document.
-    'notebook': ['math', 'sidechains', 'bonds', 'svg', 'objstate', 'viewport', 'shadow', 'clip', 'focus',
+    'notebook': ['debug', 'math', 'sidechains', 'bonds', 'svg', 'objstate', 'viewport', 'shadow', 'clip', 'focus',
                  'mol-sidechains', 'capture', 'savepanel', 'multi', 'panel', 'selpanel',
                  'orient', 'camera', 'interaction', 'labels', 'slots', 'ui', 'plugins', 'mol', 'geom', 'paintgl-shaders', 'paintgl', 'paint2d', 'heatmap', 'plddt', 'scatter'],
     # ONE NOTEBOOK BUNDLE, WITH BOTH PAINTERS. There were three - GPU, 2D, and
@@ -223,7 +224,7 @@ BUNDLES = {
     # And a notebook that mixes the two stops paying twice: one gpu=True viewer
     # and one gpu=False used to carry 429 + 384 KB of two different libraries,
     # neither of which could serve the other.
-    'web': ['math', 'sidechains', 'bonds', 'bcif', 'parse', 'parse-bcif', 'surface-mesher', 'workerpool', 'gif', 'svg', 'objstate', 'viewport', 'shadow', 'clip', 'focus',
+    'web': ['debug', 'math', 'sidechains', 'bonds', 'bcif', 'parse', 'parse-bcif', 'surface-mesher', 'workerpool', 'gif', 'svg', 'objstate', 'viewport', 'shadow', 'clip', 'focus',
             'mol-sidechains', 'capture', 'savepanel', 'mol-align', 'multi', 'panel', 'selpanel', 'orient', 'camera', 'interaction', 'colormaps', 'surface', 'pointcloud', 'shapes', 'labels', 'slots', 'ui', 'plugins', 'mol',
             'geom', 'paint2d', 'paintgl-shaders', 'paintgl', 'paintgl-layers-aux', 'paintgl-layers-shaders', 'paintgl-shapes', 'paintgl-layers-surface', 'paintgl-layers-points', 'paintgl-layers', 'heatmap', 'plddt', 'scatter', 'seq', 'msa',
             'app', 'app-objects', 'app-fetch', 'app-scatter',
@@ -275,7 +276,7 @@ BUNDLES = {
     # a capability in the bundle no interface reaches.
     # 15 KB minified, 6 KB gzipped over the wire, and it registers a global and
     # does nothing at all until a host page provides #heatmapContainer.
-    'embed': ['math', 'sidechains', 'bonds', 'bcif', 'parse', 'parse-bcif', 'surface-mesher', 'workerpool', 'objstate', 'viewport', 'shadow', 'clip', 'focus',
+    'embed': ['debug', 'math', 'sidechains', 'bonds', 'bcif', 'parse', 'parse-bcif', 'surface-mesher', 'workerpool', 'objstate', 'viewport', 'shadow', 'clip', 'focus',
               'mol-sidechains', 'capture', 'savepanel', 'multi', 'panel', 'selpanel',
               'orient', 'camera', 'interaction', 'colormaps', 'surface', 'pointcloud', 'shapes', 'labels', 'slots', 'ui', 'embed', 'plugins', 'mol', 'geom', 'paintgl-shaders', 'paintgl', 'paintgl-layers-aux', 'paintgl-layers-shaders', 'paintgl-shapes', 'paintgl-layers-surface', 'paintgl-layers-points', 'paintgl-layers', 'heatmap', 'plddt'],
     # ...and the same embed drawn on the CPU. THE SECOND ARTEFACT THAT EARNS ITS
@@ -288,7 +289,7 @@ BUNDLES = {
     #
     # NOT A FALLBACK. Neither bundle has anything behind it; parts/embed.js asks
     # which painter is present and refuses a request for the other one.
-    'embed.cpu': ['math', 'sidechains', 'bonds', 'bcif', 'parse', 'parse-bcif', 'workerpool', 'objstate', 'svg', 'viewport', 'shadow',
+    'embed.cpu': ['debug', 'math', 'sidechains', 'bonds', 'bcif', 'parse', 'parse-bcif', 'workerpool', 'objstate', 'svg', 'viewport', 'shadow',
                   'clip', 'focus', 'mol-sidechains', 'capture', 'savepanel', 'multi',
                   'panel', 'selpanel', 'orient', 'camera', 'interaction', 'labels', 'slots', 'ui', 'embed', 'plugins', 'mol', 'geom', 'paint2d',
                   'heatmap', 'plddt'],
@@ -332,7 +333,7 @@ BUNDLES = {
     # method mol-align adds throws until that second script is loaded. This is
     # the one bundle whose page needs two <script> tags, and it is the same two
     # index.html has.
-    'full': ['math', 'sidechains', 'bonds', 'bcif', 'parse', 'parse-bcif', 'surface-mesher', 'workerpool', 'gif', 'svg', 'objstate', 'viewport', 'shadow', 'clip', 'focus',
+    'full': ['debug', 'math', 'sidechains', 'bonds', 'bcif', 'parse', 'parse-bcif', 'surface-mesher', 'workerpool', 'gif', 'svg', 'objstate', 'viewport', 'shadow', 'clip', 'focus',
              'mol-sidechains', 'capture', 'savepanel', 'mol-align', 'multi', 'panel', 'selpanel', 'orient', 'camera', 'interaction', 'colormaps', 'surface', 'pointcloud', 'shapes', 'labels', 'slots', 'ui', 'embed', 'plugins', 'mol',
              'geom', 'paint2d', 'paintgl-shaders', 'paintgl', 'paintgl-layers-aux', 'paintgl-layers-shaders', 'paintgl-shapes', 'paintgl-layers-surface', 'paintgl-layers-points', 'paintgl-layers', 'heatmap', 'plddt', 'scatter', 'seq', 'msa',
              'app', 'app-objects', 'app-fetch', 'app-scatter',

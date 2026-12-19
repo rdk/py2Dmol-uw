@@ -3034,13 +3034,9 @@ function _packWorkerResult(result, st) {
 function _cvStep5AttachSidechains(st, useTemplateCache = false) {
     const { sidechainEntries, covalentLinks, result, heavyOut } = st;
     const coordSrc = st.packed ? st.coordsFlat : st.coords;
-    const __scT0 = (typeof performance !== 'undefined') ? performance.now() : 0;
     const sidechains = sidechainsApi && sidechainsApi.buildSidechainTable
         ? sidechainsApi.buildSidechainTable(coordSrc, sidechainEntries, useTemplateCache)
         : null;
-    if (typeof window !== 'undefined' && typeof performance !== 'undefined') {
-        window.__sidechainMs = (window.__sidechainMs || 0) + (performance.now() - __scT0);
-    }
     if (sidechains) {
         result.sidechains = sidechains;
     }
@@ -3412,11 +3408,7 @@ return {
 async function convertParsedToFrameDataAsync(...args) {
     const it = convertParsedToFrameDataSteps(...args);
     for (;;) {
-        const __cvT0 = (typeof performance !== 'undefined') ? performance.now() : 0;
         const r = it.next();
-        if (typeof window !== 'undefined' && typeof performance !== 'undefined') {
-            window.__convertMs = (window.__convertMs || 0) + (performance.now() - __cvT0);
-        }
         if (r.done) return r.value;
         await yieldIfBusy();
     }
@@ -4742,8 +4734,6 @@ function extractBiounitOperations(text, isCIF, cachedLoops = null, assemblyId = 
 
 function applyBiounitOperationsToAtoms(atoms, operations) {
     if (!operations || operations.length === 0) return atoms;
-    const __buT0 = (typeof performance !== 'undefined') ? performance.now() : 0;
-    try {
         if (operations.length === 1) {
             const op0 = operations[0];
             const R0 = op0.R, t0v = op0.t;
@@ -4815,11 +4805,6 @@ function applyBiounitOperationsToAtoms(atoms, operations) {
         }
 
         return out.length > 0 ? out : atoms;
-    } finally {
-        if (typeof window !== 'undefined' && typeof performance !== 'undefined') {
-            window.__biounitMs = (window.__biounitMs || 0) + (performance.now() - __buT0);
-        }
-    }
 }
 // ============================================================================
 // RESIDUE MAPPING UTILITIES
