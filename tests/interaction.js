@@ -29,6 +29,9 @@ const L=require('./lift.js');
 // concatenation and reads everything else from disk.
 const readNamed = (f) => (f === 'the web app' ? L.app
     : require('fs').readFileSync(f, 'utf8'));
+const readPaintGL = () => ['src/cartoon/paintgl_pack.js', 'src/cartoon/paintgl_mesh.js',
+    'src/cartoon/paintgl_direct.js', 'src/cartoon/paintgl.js']
+    .map((f) => fs.readFileSync(f, 'utf8')).join('\n');
 
 const src=L.src;
 // _materialiseSidechains rebuilds atoms through the cartoon plugin's own
@@ -2371,7 +2374,7 @@ t('the ghost is stippled, not blended, and the shader ramps as the renderer does
     }
     const mol = L.src;
     if (!/1 \+ d \/ w/.test(mol)) throw new Error('the renderer ramp changed shape');
-    const gpuMain = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
+    const gpuMain = readPaintGL();
     if (!/setU1f\(prog,\s*2,\s*cl\.uClipFade,\s*clipFade\)/.test(gpuMain)) {
         throw new Error('the fade never reaches the shader');
     }
@@ -2683,7 +2686,7 @@ t('the nucleic trace is smoothed, and everything nucleic reads the same trace', 
     if (!/renderer\.naSmooth !== false/.test(cart)) {
         throw new Error('there is no way to turn the smoothing off');
     }
-    const gpu = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
+    const gpu = readPaintGL();
     if (!/naSmooth === false \? 'naraw' : 'nasmooth'/.test(gpu)) {
         throw new Error('the GPU mesh signature ignores the smoothing, so'
             + ' switching it would repaint a mesh built the other way');
@@ -3224,7 +3227,7 @@ t('the tube follows the view centre, so Orient goes where it says', () => {
     }
     // ...and the draw fills it from the live framing against the centre the
     // instances were built about
-    const gpuMain = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
+    const gpuMain = readPaintGL();
     if (!/gl\.uniform3f\(ulT\.uShift,\s*sx,\s*sy,\s*sz\)/.test(gpuMain)) {
         throw new Error('nothing sets the tube shift at draw time');
     }
@@ -3270,7 +3273,7 @@ t('one segment owns the ball at a joint, and both paint it', () => {
             + ') - that is what exposed the cap rim and failed end-on');
     }
     // ...and the colour is carried per instance, one per end
-    const gpuMain = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
+    const gpuMain = readPaintGL();
     if (!/in vec2 aJCol/.test(gpu) || !/bind\('aJCol', 2, 52\)/.test(gpuMain)) {
         throw new Error('the ball colour is not on the instance any more');
     }
@@ -3313,7 +3316,16 @@ t('a lone atom reaches the GPU, as a disc', () => {
         fs.readFileSync('src/cartoon/paintgl_shaders.js', 'utf8'),
         sandbox, { filename: 'gpu_shaders' });
     require('vm').runInContext(
-        fs.readFileSync('src/cartoon/paintgl.js', 'utf8'),
+        fs.readFileSync('src/cartoon/paintgl_pack.js', 'utf8'),
+        sandbox, { filename: 'gpu_pack' });
+    require('vm').runInContext(
+        fs.readFileSync('src/cartoon/paintgl_mesh.js', 'utf8'),
+        sandbox, { filename: 'gpu_mesh' });
+    require('vm').runInContext(
+        fs.readFileSync('src/cartoon/paintgl_direct.js', 'utf8'),
+        sandbox, { filename: 'gpu_direct' });
+    require('vm').runInContext(
+        readPaintGL(),
         sandbox, { filename: 'gpu' });
     const G = sandbox.window.py2dmolCartoonGPU;
     if (!G || !G.facesOf) throw new Error('the GPU module did not load');
@@ -3433,7 +3445,7 @@ t('hiding a base rebuilds the GPU mesh, because a plate is geometry', () => {
     // mesh was reused and the GPU went on drawing the plate: measured on 1BNA,
     // 64,454 drawn pixels with the bases hidden and 64,454 with them shown,
     // against the 2D pass's 50,030.
-    const gpu = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
+    const gpu = readPaintGL();
     const at = gpu.indexOf('function signatureOf(');
     const sig = gpu.slice(at, gpu.indexOf('\n}', at));
     // ...named through mergedObjectSet, because several objects can be on
@@ -3523,7 +3535,7 @@ t('the backbone hides per selection, and the side chains keep their CA', () => {
     // every draw path asks it, on BOTH endpoints - so the cut lands at the
     // edge of the selection rather than a residue short of it
     const mol = L.src;
-    const gpu = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
+    const gpu = readPaintGL();
     const cart = L.cartoon;
     if (!/bbHidden\.has\(segInfo\.idx1\) && bbHidden\.has\(segInfo\.idx2\)/.test(mol)) {
         throw new Error('the 2D tube path draws the backbone regardless');
@@ -3734,7 +3746,7 @@ t('the clip is per object, and the capture ignores it', () => {
     // primitive, only drop it, so a mesh harvested under a slab is missing
     // every piece that straddles a plane - measured 40,617 ink pixels against
     // 41,520 for the same slab over a complete mesh.
-    const gpu = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
+    const gpu = readPaintGL();
     const cap = gpu.slice(gpu.indexOf('const keep = {'), gpu.indexOf('const keep = {') + 2500);
     if (!/renderer\.clipNear = null/.test(cap)) {
         throw new Error('captureFrom harvests the mesh through the clip');
@@ -3748,7 +3760,7 @@ t('every draw path asks the same clip test', () => {
     // Four paths draw: 2D tube, 2D cartoon, and both GPU programs. The two
     // canvas paths cull whole primitives by depth (a canvas cannot cut one);
     // the GPU cuts per fragment. They must at least be reading the same slab.
-    const gpu = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
+    const gpu = readPaintGL();
     const gpuShaders = fs.readFileSync('src/cartoon/paintgl_shaders.js', 'utf8');
     const cart = L.cartoon;
     // 🔴 THE FADE RIDES THROUGH THE SAME CALL, so the second argument is
@@ -3825,7 +3837,7 @@ t('a load yields on time, not on steps', () => {
 // against 6,988, and a drawing with almost no lines on it. A twentieth of an
 // Angstrom makes each piece a closed solid and the rule works by construction.
 t('the ribbon keeps its outline at zero thickness', () => {
-    const gpu = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
+    const gpu = readPaintGL();
     const m = gpu.match(/const GPU_RIBBON_THICK = ([0-9.]+);/);
     if (!m) throw new Error('GPU_RIBBON_THICK is gone');
     const v = parseFloat(m[1]);
@@ -3856,7 +3868,7 @@ t('the ribbon keeps its outline at zero thickness', () => {
 t('a hidden or clipped selection is still marked', () => {
     const mol = L.src;
     const cart = L.cartoon;
-    const gpu = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
+    const gpu = readPaintGL();
     // picking projection
     if (!/const wanted = \(i\) => !mask \|\| mask\.has\(i\) \|\| \(marked && marked\.has\(i\)\)/.test(mol)) {
         throw new Error('_projectForPicking drops hidden positions, band and all');
@@ -3920,7 +3932,7 @@ t('Capture draws on the GPU too, at the size it is exporting', () => {
         else window.py2dmolCartoon = had.c;
     }
 
-    const gpu = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
+    const gpu = readPaintGL();
     const mol = L.src;
     if (/ctx\.canvas !== renderer\.canvas/.test(gpu)
         || /ctx\.canvas !== this\.canvas/.test(mol)) {
@@ -3996,7 +4008,7 @@ t('a zero-thickness ribbon picks its side per PIECE, as the reference does', () 
     // out as a clean edge, and the GPU used the per-station normal instead -
     // which flips sides part-way through a piece and puts the pale inner face
     // through the outer one as a wedge (6MRR).
-    const gpu = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
+    const gpu = readPaintGL();
     const gpuShaders = fs.readFileSync('src/cartoon/paintgl_shaders.js', 'utf8');
     const at = gpuShaders.indexOf('if (aSheet > 0.5) {');
     if (at < 0) throw new Error('the zero-thickness side test is gone');
@@ -4019,7 +4031,7 @@ t('a zero-thickness ribbon picks its side per PIECE, as the reference does', () 
 });
 
 t('the occlusion pass is shared, and stays off the low texture units', () => {
-    const gpu = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
+    const gpu = readPaintGL();
     const at = gpu.indexOf('function runOcclusion(cv, o) {');
     if (at < 0) throw new Error('runOcclusion is gone - the tube and the cartoon '
         + 'have two copies of the occlusion again');
@@ -6942,13 +6954,13 @@ t('half-colours cannot be served beside the wrong segments', () => {
     const grab = (n) => {
         return L.method(n);
     };
-    const st = src2.match(/\n        static get ELEMENT_COLORS\(\)[\s\S]*?\n        \}/);
+    const st = L.staticGet('ELEMENT_COLORS');
     if (!st) throw new Error('ELEMENT_COLORS is gone');
     const C = new Function('DEFAULT_CONTACT_COLOR', 'return class {'
         + grab('_calculateSegmentColors') + grab('_segmentElementHalves')
         + grab('_segmentElementColor') + grab('_colorSegmentPosition')
         + grab('elementAt') + grab('_elementOwnerOf') + grab('sourceGroups')
-        + grab('mergedObjectSet') + st[0]
+        + grab('mergedObjectSet') + st
         + ' _getEffectiveColorMode(){return "chain";}'
         + ' getAtomColor(){ return {r:9,g:9,b:9}; }'
         + '}')({ r: 255, g: 255, b: 0 });
@@ -8890,7 +8902,7 @@ t('the per-object fields are declared once and walked, not listed per operation'
     // caller's: passing 'all' where the field says 'none' inverts it
     const callers = (mol + app
         + L.cartoon
-        + fs.readFileSync('src/cartoon/paintgl.js', 'utf8'))
+        + readPaintGL())
         .match(/mergedObjectSet\('[a-zA-Z]+', *'(all|none)'\)/g) || [];
     if (callers.length) {
         throw new Error('callers are still deciding what an absent set means: '
@@ -9175,7 +9187,7 @@ t('what the coordinate array is, said once', () => {
     r.objectsData.B.framePolicy = null;
     // ...and every cache built on the coordinates asks for it rather than
     // writing its own list
-    const gpu = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
+    const gpu = readPaintGL();
     const cart = L.cartoon;
     if (!/r\._coordsKey \? r\._coordsKey\(\)/.test(gpu)) {
         throw new Error('the mesh keys do not ask what the coordinates are');
@@ -10136,7 +10148,7 @@ t('a PAE box lands on the object whose matrix it was drawn on', () => {
 // current object alone, editing a contact in the other one changed nothing on
 // screen.
 t('the GPU cache keys cover every drawn object', () => {
-    const gpu = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
+    const gpu = readPaintGL();
     const at = gpu.indexOf('function contactKeyOf(');
     if (at < 0) throw new Error('the contact key is gone');
     const body = gpu.slice(at, gpu.indexOf('\n}', at));

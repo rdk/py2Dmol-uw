@@ -63,13 +63,13 @@ if (!cartoon || !cartoon.render) throw new Error('the cartoon plugin did not loa
 // on it: adding a 6,600-line file to a shared search would change what a dozen
 // existing lifts resolve to, for one caller's benefit. Brace matching over the
 // one file is the smaller change.
-const paintglSrc = fs.readFileSync(path.join(ROOT, 'src/cartoon/paintgl.js'), 'utf8');
+const paintglSrc = fs.readFileSync(path.join(ROOT, 'src/cartoon/paintgl_pack.js'), 'utf8');
 const topFn = (name) => {
-    const at = paintglSrc.indexOf(`\nfunction ${name}(`);
-    if (at < 0) throw new Error(`paintgl.js has no top-level function ${name}`);
+    const at = paintglSrc.indexOf(`function ${name}(`);
+    if (at < 0) throw new Error(`paintgl_pack.js has no function ${name}`);
     let depth = 0;
     let i = paintglSrc.indexOf('{', at);
-    const start = at + 1;
+    const start = at;
     for (; i < paintglSrc.length; i++) {
         const c = paintglSrc[i];
         if (c === '{') depth += 1;
@@ -87,12 +87,11 @@ const facesOf = new Function('len3', `
     // residueOf reads paintgl's module-level residue map; the default it is
     // initialised with is what a structure with no materialised side chains
     // has, which is every fixture here.
-    let resMap = { nBase: 0, sidechainMap: null };
+    const host = { getPaper: () => [252, 252, 250], getResMap: () => ({ nBase: 0, sidechainMap: null }), getDefaultParams: () => { throw new Error('facesOf was called without params'); } };
     let _DBG = {};
     let _foThinAt = new Uint8Array(64);
     ${foMeanSrc}
     ${residueOfSrc}
-    const defaultParams = () => { throw new Error('facesOf was called without params'); };
     return ${facesOfSrc};
 `)((x, y, z) => Math.sqrt(x * x + y * y + z * z));
 const PARAMS = { rich: false, ink: true };

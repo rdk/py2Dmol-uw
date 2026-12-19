@@ -156,6 +156,9 @@ MODULES = [
     Mod('geom',       'src/cartoon/geom.js',    ['web']),
     Mod('paint2d',    'src/cartoon/paint2d.js', ['web']),
     Mod('paintgl-shaders',    'src/cartoon/paintgl_shaders.js',    ['web']),
+    Mod('paintgl-pack',       'src/cartoon/paintgl_pack.js',       ['web']),
+    Mod('paintgl-mesh',       'src/cartoon/paintgl_mesh.js',       ['web']),
+    Mod('paintgl-direct',     'src/cartoon/paintgl_direct.js',     ['web']),
     Mod('paintgl',            'src/cartoon/paintgl.js',            ['web']),
     Mod('paintgl-layers-aux',     'src/cartoon/paintgl_layers_aux.js',     ['web']),
     Mod('paintgl-layers-shaders', 'src/cartoon/paintgl_layers_shaders.js', ['web']),
@@ -207,7 +210,7 @@ BUNDLES = {
     # are paid again for every viewer in the document.
     'notebook': ['debug', 'math', 'sidechains', 'bonds', 'svg', 'objstate', 'viewport', 'shadow', 'clip', 'focus',
                  'mol-sidechains', 'capture', 'savepanel', 'multi', 'panel', 'selpanel',
-                 'orient', 'camera', 'interaction', 'labels', 'slots', 'recording', 'edit', 'object-api', 'colors', 'halo', 'ui', 'plugins', 'mol', 'geom', 'paintgl-shaders', 'paintgl', 'paint2d', 'heatmap', 'plddt', 'scatter'],
+                 'orient', 'camera', 'interaction', 'labels', 'slots', 'recording', 'edit', 'object-api', 'colors', 'halo', 'ui', 'plugins', 'mol', 'geom', 'paintgl-shaders', 'paintgl-pack', 'paintgl-mesh', 'paintgl-direct', 'paintgl', 'paint2d', 'heatmap', 'plddt', 'scatter'],
     # ONE NOTEBOOK BUNDLE, WITH BOTH PAINTERS. There were three - GPU, 2D, and
     # a tube-only one without the cartoon geometry - and they existed for one
     # reason: this file is inlined into the .ipynb, uncompressed, ONCE PER
@@ -231,7 +234,7 @@ BUNDLES = {
     # neither of which could serve the other.
     'web': ['debug', 'math', 'sidechains', 'bonds', 'bcif', 'parse', 'parse-bcif', 'surface-mesher', 'workerpool', 'gif', 'svg', 'objstate', 'viewport', 'shadow', 'clip', 'focus',
             'mol-sidechains', 'capture', 'savepanel', 'mol-align', 'multi', 'panel', 'selpanel', 'orient', 'camera', 'interaction', 'colormaps', 'surface', 'pointcloud', 'shapes', 'labels', 'slots', 'recording', 'edit', 'object-api', 'colors', 'halo', 'ui', 'plugins', 'mol',
-            'geom', 'paint2d', 'paintgl-shaders', 'paintgl', 'paintgl-layers-aux', 'paintgl-layers-shaders', 'paintgl-shapes', 'paintgl-layers-surface', 'paintgl-layers-points', 'paintgl-layers', 'heatmap', 'plddt', 'scatter', 'seq', 'msa',
+            'geom', 'paint2d', 'paintgl-shaders', 'paintgl-pack', 'paintgl-mesh', 'paintgl-direct', 'paintgl', 'paintgl-layers-aux', 'paintgl-layers-shaders', 'paintgl-shapes', 'paintgl-layers-surface', 'paintgl-layers-points', 'paintgl-layers', 'heatmap', 'plddt', 'scatter', 'seq', 'msa',
             'app', 'app-objects', 'app-fetch', 'app-scatter',
             'app-session'],
     # ONE PAINTER PER BUNDLE, AND OUTSIDE THE WEBSITE IT IS THE GPU.
@@ -283,7 +286,7 @@ BUNDLES = {
     # does nothing at all until a host page provides #heatmapContainer.
     'embed': ['debug', 'math', 'sidechains', 'bonds', 'bcif', 'parse', 'parse-bcif', 'surface-mesher', 'workerpool', 'objstate', 'viewport', 'shadow', 'clip', 'focus',
               'mol-sidechains', 'capture', 'savepanel', 'multi', 'panel', 'selpanel',
-              'orient', 'camera', 'interaction', 'colormaps', 'surface', 'pointcloud', 'shapes', 'labels', 'slots', 'recording', 'edit', 'object-api', 'colors', 'halo', 'ui', 'embed', 'plugins', 'mol', 'geom', 'paintgl-shaders', 'paintgl', 'paintgl-layers-aux', 'paintgl-layers-shaders', 'paintgl-shapes', 'paintgl-layers-surface', 'paintgl-layers-points', 'paintgl-layers', 'heatmap', 'plddt'],
+              'orient', 'camera', 'interaction', 'colormaps', 'surface', 'pointcloud', 'shapes', 'labels', 'slots', 'recording', 'edit', 'object-api', 'colors', 'halo', 'ui', 'embed', 'plugins', 'mol', 'geom', 'paintgl-shaders', 'paintgl-pack', 'paintgl-mesh', 'paintgl-direct', 'paintgl', 'paintgl-layers-aux', 'paintgl-layers-shaders', 'paintgl-shapes', 'paintgl-layers-surface', 'paintgl-layers-points', 'paintgl-layers', 'heatmap', 'plddt'],
     # ...and the same embed drawn on the CPU. THE SECOND ARTEFACT THAT EARNS ITS
     # KEEP, where embed-tube did not: it draws the same picture from the same
     # geometry - one geometry, two painters - so nothing is given up but speed on
@@ -340,7 +343,7 @@ BUNDLES = {
     # index.html has.
     'full': ['debug', 'math', 'sidechains', 'bonds', 'bcif', 'parse', 'parse-bcif', 'surface-mesher', 'workerpool', 'gif', 'svg', 'objstate', 'viewport', 'shadow', 'clip', 'focus',
              'mol-sidechains', 'capture', 'savepanel', 'mol-align', 'multi', 'panel', 'selpanel', 'orient', 'camera', 'interaction', 'colormaps', 'surface', 'pointcloud', 'shapes', 'labels', 'slots', 'recording', 'edit', 'object-api', 'colors', 'halo', 'ui', 'embed', 'plugins', 'mol',
-             'geom', 'paint2d', 'paintgl-shaders', 'paintgl', 'paintgl-layers-aux', 'paintgl-layers-shaders', 'paintgl-shapes', 'paintgl-layers-surface', 'paintgl-layers-points', 'paintgl-layers', 'heatmap', 'plddt', 'scatter', 'seq', 'msa',
+             'geom', 'paint2d', 'paintgl-shaders', 'paintgl-pack', 'paintgl-mesh', 'paintgl-direct', 'paintgl', 'paintgl-layers-aux', 'paintgl-layers-shaders', 'paintgl-shapes', 'paintgl-layers-surface', 'paintgl-layers-points', 'paintgl-layers', 'heatmap', 'plddt', 'scatter', 'seq', 'msa',
              'app', 'app-objects', 'app-fetch', 'app-scatter',
              'app-session'],
 }
