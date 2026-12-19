@@ -73,6 +73,11 @@ const SOURCES = [
     // was not here and L.method('setSidechainColor') came back "not found in"
     // a list that did not contain it.
     'src/parts/sidechains.js',
+    'src/parts/recording.js',
+    'src/parts/edit.js',
+    'src/parts/object_api.js',
+    'src/parts/colors.js',
+    'src/parts/halo.js',
     'src/core/mol.js',
 ];
 

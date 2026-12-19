@@ -47,7 +47,7 @@ function checkFrameBuilders(){
   const builders=[
     ['the web app', 'const frameObj = {'],
     ['the web app', 'const resolvedFrame = {'],
-    ['src/core/mol.js', 'const extractedFrame = {'],
+    ['src/parts/edit.js', 'const extractedFrame = {'],
   ];
   let bad=0;
   for(const [file,marker] of builders){

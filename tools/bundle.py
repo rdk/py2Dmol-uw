@@ -136,6 +136,11 @@ MODULES = [
     Mod('shapes',     'src/parts/shapes.js',    ['web']),
     Mod('labels',     'src/parts/labels.js',    ['web']),
     Mod('slots',      'src/parts/slots.js',     ['web']),
+    Mod('recording',  'src/parts/recording.js', ['web']),
+    Mod('edit',       'src/parts/edit.js',      ['web']),
+    Mod('object-api', 'src/parts/object_api.js',['web']),
+    Mod('colors',     'src/parts/colors.js',    ['web']),
+    Mod('halo',       'src/parts/halo.js',      ['web']),
     Mod('ui',         'src/parts/ui.js',        ['web']),
     # ...the other wirer. Not on the website, which has the panel; core/mol.js
     # picks between the two on config.embed.
@@ -202,7 +207,7 @@ BUNDLES = {
     # are paid again for every viewer in the document.
     'notebook': ['debug', 'math', 'sidechains', 'bonds', 'svg', 'objstate', 'viewport', 'shadow', 'clip', 'focus',
                  'mol-sidechains', 'capture', 'savepanel', 'multi', 'panel', 'selpanel',
-                 'orient', 'camera', 'interaction', 'labels', 'slots', 'ui', 'plugins', 'mol', 'geom', 'paintgl-shaders', 'paintgl', 'paint2d', 'heatmap', 'plddt', 'scatter'],
+                 'orient', 'camera', 'interaction', 'labels', 'slots', 'recording', 'edit', 'object-api', 'colors', 'halo', 'ui', 'plugins', 'mol', 'geom', 'paintgl-shaders', 'paintgl', 'paint2d', 'heatmap', 'plddt', 'scatter'],
     # ONE NOTEBOOK BUNDLE, WITH BOTH PAINTERS. There were three - GPU, 2D, and
     # a tube-only one without the cartoon geometry - and they existed for one
     # reason: this file is inlined into the .ipynb, uncompressed, ONCE PER
@@ -225,7 +230,7 @@ BUNDLES = {
     # and one gpu=False used to carry 429 + 384 KB of two different libraries,
     # neither of which could serve the other.
     'web': ['debug', 'math', 'sidechains', 'bonds', 'bcif', 'parse', 'parse-bcif', 'surface-mesher', 'workerpool', 'gif', 'svg', 'objstate', 'viewport', 'shadow', 'clip', 'focus',
-            'mol-sidechains', 'capture', 'savepanel', 'mol-align', 'multi', 'panel', 'selpanel', 'orient', 'camera', 'interaction', 'colormaps', 'surface', 'pointcloud', 'shapes', 'labels', 'slots', 'ui', 'plugins', 'mol',
+            'mol-sidechains', 'capture', 'savepanel', 'mol-align', 'multi', 'panel', 'selpanel', 'orient', 'camera', 'interaction', 'colormaps', 'surface', 'pointcloud', 'shapes', 'labels', 'slots', 'recording', 'edit', 'object-api', 'colors', 'halo', 'ui', 'plugins', 'mol',
             'geom', 'paint2d', 'paintgl-shaders', 'paintgl', 'paintgl-layers-aux', 'paintgl-layers-shaders', 'paintgl-shapes', 'paintgl-layers-surface', 'paintgl-layers-points', 'paintgl-layers', 'heatmap', 'plddt', 'scatter', 'seq', 'msa',
             'app', 'app-objects', 'app-fetch', 'app-scatter',
             'app-session'],
@@ -278,7 +283,7 @@ BUNDLES = {
     # does nothing at all until a host page provides #heatmapContainer.
     'embed': ['debug', 'math', 'sidechains', 'bonds', 'bcif', 'parse', 'parse-bcif', 'surface-mesher', 'workerpool', 'objstate', 'viewport', 'shadow', 'clip', 'focus',
               'mol-sidechains', 'capture', 'savepanel', 'multi', 'panel', 'selpanel',
-              'orient', 'camera', 'interaction', 'colormaps', 'surface', 'pointcloud', 'shapes', 'labels', 'slots', 'ui', 'embed', 'plugins', 'mol', 'geom', 'paintgl-shaders', 'paintgl', 'paintgl-layers-aux', 'paintgl-layers-shaders', 'paintgl-shapes', 'paintgl-layers-surface', 'paintgl-layers-points', 'paintgl-layers', 'heatmap', 'plddt'],
+              'orient', 'camera', 'interaction', 'colormaps', 'surface', 'pointcloud', 'shapes', 'labels', 'slots', 'recording', 'edit', 'object-api', 'colors', 'halo', 'ui', 'embed', 'plugins', 'mol', 'geom', 'paintgl-shaders', 'paintgl', 'paintgl-layers-aux', 'paintgl-layers-shaders', 'paintgl-shapes', 'paintgl-layers-surface', 'paintgl-layers-points', 'paintgl-layers', 'heatmap', 'plddt'],
     # ...and the same embed drawn on the CPU. THE SECOND ARTEFACT THAT EARNS ITS
     # KEEP, where embed-tube did not: it draws the same picture from the same
     # geometry - one geometry, two painters - so nothing is given up but speed on
@@ -291,7 +296,7 @@ BUNDLES = {
     # which painter is present and refuses a request for the other one.
     'embed.cpu': ['debug', 'math', 'sidechains', 'bonds', 'bcif', 'parse', 'parse-bcif', 'workerpool', 'objstate', 'svg', 'viewport', 'shadow',
                   'clip', 'focus', 'mol-sidechains', 'capture', 'savepanel', 'multi',
-                  'panel', 'selpanel', 'orient', 'camera', 'interaction', 'labels', 'slots', 'ui', 'embed', 'plugins', 'mol', 'geom', 'paint2d',
+                  'panel', 'selpanel', 'orient', 'camera', 'interaction', 'labels', 'slots', 'recording', 'edit', 'object-api', 'colors', 'halo', 'ui', 'embed', 'plugins', 'mol', 'geom', 'paint2d',
                   'heatmap', 'plddt'],
     # THE WEBSITE, PLUS THE EMBED API. Set-for-set this is exactly `web` plus
     # ONE module - parts/embed.js - so a page gets the whole app (the panels,
@@ -334,7 +339,7 @@ BUNDLES = {
     # the one bundle whose page needs two <script> tags, and it is the same two
     # index.html has.
     'full': ['debug', 'math', 'sidechains', 'bonds', 'bcif', 'parse', 'parse-bcif', 'surface-mesher', 'workerpool', 'gif', 'svg', 'objstate', 'viewport', 'shadow', 'clip', 'focus',
-             'mol-sidechains', 'capture', 'savepanel', 'mol-align', 'multi', 'panel', 'selpanel', 'orient', 'camera', 'interaction', 'colormaps', 'surface', 'pointcloud', 'shapes', 'labels', 'slots', 'ui', 'embed', 'plugins', 'mol',
+             'mol-sidechains', 'capture', 'savepanel', 'mol-align', 'multi', 'panel', 'selpanel', 'orient', 'camera', 'interaction', 'colormaps', 'surface', 'pointcloud', 'shapes', 'labels', 'slots', 'recording', 'edit', 'object-api', 'colors', 'halo', 'ui', 'embed', 'plugins', 'mol',
              'geom', 'paint2d', 'paintgl-shaders', 'paintgl', 'paintgl-layers-aux', 'paintgl-layers-shaders', 'paintgl-shapes', 'paintgl-layers-surface', 'paintgl-layers-points', 'paintgl-layers', 'heatmap', 'plddt', 'scatter', 'seq', 'msa',
              'app', 'app-objects', 'app-fetch', 'app-scatter',
              'app-session'],
