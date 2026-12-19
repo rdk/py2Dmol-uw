@@ -41,7 +41,7 @@ jobs:
         run: python3 tools/bundle.py verify
 
       - name: Install Python test dependencies
-        run: pip install numpy
+        run: pip install numpy gemmi
 
       - name: Run unit, packaging, and headless browser checks on bundles built from the sources
         run: ./tools/check.sh
@@ -76,7 +76,7 @@ jobs:
           python -m build --wheel --outdir /tmp/dist
           python -m venv /tmp/wheel-venv
           /tmp/wheel-venv/bin/pip install --upgrade pip
-          /tmp/wheel-venv/bin/pip install /tmp/dist/*.whl numpy
+          /tmp/wheel-venv/bin/pip install /tmp/dist/*.whl numpy gemmi
           mkdir -p /tmp/wheel-tests/tests
           cp tests/cdp.py tests/probe_js.py tests/python_page.py tests/live_python.py tests/state_roundtrip.py /tmp/wheel-tests/tests/
           cd /tmp

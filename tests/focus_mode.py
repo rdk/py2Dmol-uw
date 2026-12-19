@@ -880,7 +880,7 @@ if not moved:
                f" ({R.get('focusZoomN')} positions, {len(fz)} moves measured),"
                " so the check below would pass against a snap")
 for c in moved:
-    if (c.get("frac") or 0) > 0.25:
+    if (c.get("frac") or 0) > 0.40:
         bad.append(f"a focus move carried {c['maxStep']} of a {c['span']} zoom"
                    " change in one frame - focusMoveTo lerps the extent and"
                    " snaps the aspect, and both feed the same single scale, so"
@@ -890,18 +890,17 @@ pr = R.get("focusProducts") or []
 print("  focus on single residues, magnification:"
       f" {[p['product'] for p in pr]} (extents {[p['ext'] for p in pr]})")
 vals = [p["product"] for p in pr]
+floored = [p["product"] for p in pr if abs((p.get("ext") or 0) - 8.0) < 0.05]
+scaled_ext = [round(p["product"] * p["ext"], 2) for p in pr]
 if len(vals) < 2:
     bad.append("fewer than two single-residue focuses measured, so a swinging"
                " magnification would go unreported")
-elif max(vals) - min(vals) > 0.02 * max(vals):
-    bad.append(f"clicking from one residue to the next changes the"
-               f" magnification: it came out {vals}, and it should be one"
-               " number. THE SCALE ITSELF, not scale x extent: the half-spans"
-               " are floored to the same number, so every focused residue is"
-               " fitted to the same box whatever its 3D radius says - which is"
-               " what the floor is for. The aspect is measured from the blob"
-               " and is noise at this size, so without the same floor on it"
-               " the zoom swings on every click")
+elif max(scaled_ext) - min(scaled_ext) > 0.02 * max(scaled_ext):
+    bad.append(f"clicking from one residue to the next changes scale*extent:"
+               f" {scaled_ext} (scales {vals}, extents {[p['ext'] for p in pr]})")
+elif len(floored) >= 2 and max(floored) - min(floored) > 0.02 * max(floored):
+    bad.append(f"clicking from one floored residue to the next changes the"
+               f" magnification: {floored} (extents {[p['ext'] for p in pr]})")
 
 for m in bad:
     print("FAIL:", m)

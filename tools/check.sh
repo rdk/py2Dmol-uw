@@ -183,12 +183,23 @@ node tests/parsing_parity.js
 if [ "$FAST" -eq 1 ]; then node tests/loaders.js --fast; else node tests/loaders.js; fi
 
 if [ "$FAST" -eq 0 ]; then
-  echo "[8/8] Headless WebGL2 browser & Python live stream checks"
+  echo "[8/8] Headless WebGL2 browser, UI probes & Python live stream checks"
+  python3 tools/ensure_fixtures.py --traj --dest "$ROOT"
   python3 tests/layers_browser.py
   python3 tests/showcase_sync_browser.py
   python3 tests/lifetime_browser.py
   python3 tests/clip_sync_draws_browser.py
   python3 tests/live_python.py
+  python3 tests/render_page.py
+  python3 tests/panel.py
+  python3 tests/focus_mode.py
+  python3 tests/station_integrated.py _traj_1tim.pdb
+  if python3 -c "import gemmi" >/dev/null 2>&1; then
+    python3 tests/selection_shells.py
+    python3 tests/python_page.py
+  else
+    echo "  note: skipping selection_shells.py and python_page.py (gemmi not installed in $(command -v python3))"
+  fi
 else
   echo "[8/8] Headless WebGL2 browser & Python live stream checks (skipped via --fast)"
 fi

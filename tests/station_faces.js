@@ -79,6 +79,7 @@ const topFn = (name) => {
 };
 const facesOfSrc = topFn('facesOf');
 const residueOfSrc = topFn('residueOf');
+const foMeanSrc = topFn('_foMean');
 // ...AND defaultParams IS NEVER CALLED, because every call below passes its
 // own params. It is stubbed rather than lifted: it reads the live GL state,
 // which is the thing this harness exists to avoid needing.
@@ -87,6 +88,8 @@ const facesOf = new Function('len3', `
     // initialised with is what a structure with no materialised side chains
     // has, which is every fixture here.
     let resMap = { nBase: 0, sidechainMap: null };
+    let _foThinAt = new Uint8Array(64);
+    ${foMeanSrc}
     ${residueOfSrc}
     const defaultParams = () => { throw new Error('facesOf was called without params'); };
     return ${facesOfSrc};

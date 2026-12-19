@@ -53,9 +53,10 @@ const mixed = frameOf([...chain('B', res, 0), ...chain('a', res, 20), ...chain('
 if (runs(mixed) !== 'BaA') fail(`B, a, A was drawn ${runs(mixed)}`);
 else pass('B, a, A is drawn B, a, A');
 
-// within a chain the residues are still in number order
+// PARSE-6 (037bc76): restarted PDB numbering preserves file/segment order so
+// restarted residues are never merged or scrambled across segments.
 const back = frameOf([...chain('A', res.slice(3), 0, 4), ...chain('A', res.slice(0, 3), 20, 1)].join('\n'));
-if (back.residue_numbers.join(',') !== '1,2,3,4,5,6') fail(`a chain's residues came back ${back.residue_numbers.join(',')}`);
-else pass('within a chain residues are in number order');
+if (back.residue_numbers.join(',') !== '4,5,6,1,2,3') fail(`a chain with restarted numbering came back ${back.residue_numbers.join(',')}`);
+else pass('within a chain restarted numbering preserves file/segment order (PARSE-6)');
 
 process.exit(bad ? 1 : 0);

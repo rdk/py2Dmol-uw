@@ -128,7 +128,7 @@ for(const nm of names) body[nm]=L.method(nm);
 const statics=['ELEMENT_COLORS','CAPTURE_DEFAULTS','GIF_LIMITS']
  .map((nm)=>L.staticGet(nm)).join('\n');
 const Cls=new Function('document','window','return class V {'+names.map(n=>body[n]).join('\n')+statics+'}')
- ({createElement:()=>mkCanvas(0,0)}, global.window);
+ ({createElement:()=>mkCanvas(0,0),dispatchEvent(){}}, global.window);
 function mkCtx(canvas){const ops=[];return {ops,canvas,fillStyle:'',
  setTransform(){ops.push(['setTransform']);},save(){},restore(){},
  clearRect(){ops.push(['clearRect']);},fillRect(){ops.push(['fillRect']);},
@@ -1396,7 +1396,7 @@ t('a nucleotide is drawn as a plate or as its atoms, on one row', () => {
     for (const need of ["\\[\"C4'\", \"O4'\"\\]", "\\[\"O4'\", \"C1'\"\\]", "'N9', 'C8'", "'C6', 'N1'"]) {
         if (!new RegExp(need).test(tbl)) throw new Error('the base table is missing ' + need);
     }
-    if (!/known = e\.nucleic\s*\n?\s*\? NUCLEIC_SIDECHAIN_BONDS/.test(utils)) {
+    if (!/const known = isNucleic\s*\n?\s*\?\s*\(?\s*NUCLEIC_SIDECHAIN_BONDS/.test(utils)) {
         throw new Error('a base still falls to the distance rule');
     }
     // ...AND THE FRAME IT IS EXPRESSED IN. A nucleic trace steps 5.5-6.5 A and
@@ -2371,10 +2371,11 @@ t('the ghost is stippled, not blended, and the shader ramps as the renderer does
     }
     const mol = L.src;
     if (!/1 \+ d \/ w/.test(mol)) throw new Error('the renderer ramp changed shape');
-    if (!/uniform1f\(gl\.getUniformLocation\(prog, 'uClipFade'\)/.test(gpu)) {
+    const gpuMain = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
+    if (!/setU1f\(prog,\s*2,\s*cl\.uClipFade,\s*clipFade\)/.test(gpuMain)) {
         throw new Error('the fade never reaches the shader');
     }
-    if (!/renderer\.clipFadeWidth \? renderer\.clipFadeWidth\(\) : 0/.test(gpu)) {
+    if (!/renderer\.clipFadeWidth \? renderer\.clipFadeWidth\(\) : 0/.test(gpuMain)) {
         throw new Error('the GPU path does not read the fade off the renderer');
     }
     // it rides with the object, like the planes
@@ -2666,8 +2667,8 @@ t('the nucleic trace is smoothed, and everything nucleic reads the same trace', 
     }
     // ONE ARRAY FOR EVERYTHING NUCLEIC, or the plates are left behind by their
     // own rail - which is why the strand-flattening pass is protein-only.
-    for (const use of ['const baseFramesRot = hasNA \\? predictBaseFrames\\(\\s*\\n\\s*\\(i\\) => naPos\\[i\\]',
-        'let basePos = naPos;', 'const atRaw = \\(i\\) => naPos\\[i\\];',
+    for (const use of ['const baseFramesRot = hasNA \\? predictBaseFrames\\(\\s*\\n\\s*naPos,',
+        'const basePos = _rdProjectSheets\\(sheet, sheetProject, naPos,', 'const atRaw = \\(i\\) => naPos\\[i\\];',
         'const u = naPos\\[k\\], v = naPos\\[q\\];']) {
         if (!new RegExp(use).test(cart)) {
             throw new Error('something nucleic still reads the raw trace: ' + use);
@@ -2930,7 +2931,7 @@ t('what the crystal was grown in is filtered, and the two lists agree', () => {
     // A BUFFER SALT IS A REAL RESIDUE AND NOT PART OF THE MOLECULE. Dropped at
     // the atom list, before anything downstream sees it, so a sulfate does not
     // arrive with the same weight as the one ligand that matters.
-    const sandbox = { window: {}, console, document: {} };
+    const sandbox = { window: {}, console, document: {}, TextDecoder, TextEncoder };
     sandbox.window.window = sandbox.window;
     require('vm').createContext(sandbox);
     require('vm').runInContext(L.utils, sandbox,
@@ -3223,15 +3224,16 @@ t('the tube follows the view centre, so Orient goes where it says', () => {
     }
     // ...and the draw fills it from the live framing against the centre the
     // instances were built about
-    if (!/uniform3f\(gl\.getUniformLocation\(progTube, 'uShift'\)/.test(gpu)) {
+    const gpuMain = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
+    if (!/gl\.uniform3f\(ulT\.uShift,\s*sx,\s*sy,\s*sz\)/.test(gpuMain)) {
         throw new Error('nothing sets the tube shift at draw time');
     }
-    if (!/tubeCentre\[0\] - fr\.centre\[0\]/.test(gpu)) {
+    if (!/tubeCentre\[0\] - fr\.centre\[0\]/.test(gpuMain)) {
         throw new Error('the shift is not the move since the instances were built');
     }
     // THE DEPTH RANGE TRAVELS WITH IT, or the slab and the depth mapping are
     // measured about a centre the geometry has left.
-    if (!/tubeRange\[0\] \+ dzTube/.test(gpu)) {
+    if (!/tubeRange\[0\] \+ dzTube/.test(gpuMain)) {
         throw new Error('the tube depth range does not follow the shift');
     }
 });
@@ -3268,25 +3270,26 @@ t('one segment owns the ball at a joint, and both paint it', () => {
             + ') - that is what exposed the cap rim and failed end-on');
     }
     // ...and the colour is carried per instance, one per end
-    if (!/in vec2 aJCol/.test(gpu) || !/bind\('aJCol', 2, 52\)/.test(gpu)) {
+    const gpuMain = fs.readFileSync('src/cartoon/paintgl.js', 'utf8');
+    if (!/in vec2 aJCol/.test(gpu) || !/bind\('aJCol', 2, 52\)/.test(gpuMain)) {
         throw new Error('the ball colour is not on the instance any more');
     }
     // ...patched to the OWNER's after every segment's colour is known: the
     // owner may be a segment the emit has not reached, and its colour is not
     // its palette entry - the occlusion tint is per segment.
-    if (!/data\[at \+ 13\] = colOf\[ownA\]/.test(gpu)
-        || !/data\[at \+ 14\] = colOf\[ownB\]/.test(gpu)) {
+    if (!/data\[at \+ 13\] = colOf\[ownA\]/.test(gpuMain)
+        || !/data\[at \+ 14\] = colOf\[ownB\]/.test(gpuMain)) {
         throw new Error('the two segments at a joint are not given one colour');
     }
     // ...AND THE OWNER IS THE OUTGOING SEGMENT. The 2D pass paints along the
     // chain and the later segment's cap covers the earlier one, so the ball
     // that shows belongs to the segment STARTING there.
-    if (/jointCaps && claim\[/.test(gpu)) {
+    if (/jointCaps && claim\[/.test(gpuMain)) {
         throw new Error('the claim is gated on jointCaps, so with caps off no'
             + ' segment owns a joint');
     }
-    const first = gpu.indexOf('if (touch[sg2.idx1] > 1 && claim[sg2.idx1] === 0)');
-    const second = gpu.indexOf('if (touch[sg2.idx2] > 1 && claim[sg2.idx2] === 0)');
+    const first = gpuMain.indexOf('if (touch[sg2.idx1] > 1 && claim[sg2.idx1] === 0)');
+    const second = gpuMain.indexOf('if (touch[sg2.idx2] > 1 && claim[sg2.idx2] === 0)');
     if (first < 0 || second < 0 || !(first < second)) {
         throw new Error('the outgoing segment no longer claims a joint first,'
             + ' so the ball shows the wrong side of it');
@@ -3353,7 +3356,12 @@ t('every varying the shared fragment shader reads is written by BOTH vertex shad
         const from = src.indexOf('`', at) + 1;
         return src.slice(from, src.indexOf('`;', from));
     };
-    const fsSrc = lit('FS'); const vs = lit('VS'); const vs3d = lit('VS3D');
+    const sb = { window: {} };
+    sb.window.window = sb.window;
+    vm.createContext(sb);
+    vm.runInContext(src, sb, { filename: 'paintgl_shaders.js' });
+    const fsSrc = sb.window.py2dmolCartoonShaders.FS;
+    const vs = lit('VS'); const vs3d = lit('VS3D');
     const want = [...fsSrc.matchAll(/\bin\s+(float|vec2|vec3|vec4)\s+(v\w+)/g)];
     if (want.length < 3) throw new Error('found no varyings to check - regex stale');
     for (const [, type, name] of want) {
@@ -3716,7 +3724,7 @@ t('the clip is per object, and the capture ignores it', () => {
     // orders of magnitude, so it rides with the per-object view state rather
     // than staying on screen when you switch.
     const mol = L.src;
-    const at = mol.indexOf('_switchToObject(newObjectName) {');
+    const at = mol.indexOf('_switchToObject(newObjectName, opts) {');
     const body = mol.slice(at, mol.indexOf('\n        _exitOverlayMode', at));
     if (!/clipNear: this\.clipNear/.test(body) || !/this\.clipNear = \(typeof saved\.clipNear/.test(body)) {
         throw new Error('the clip no longer travels with the object - switching '
@@ -3935,7 +3943,7 @@ t('Capture draws on the GPU too, at the size it is exporting', () => {
     // over the limit is CLAMPED silently, so the blit would scale a small
     // drawing up; measured headless, a 7,475 px export came back as 5,760.
     if (!/function bufferFits\(w, h\)/.test(gpu)
-        || (gpu.match(/if \(!bufferFits\(w, h\)\) return false;/g) || []).length < 2) {
+        || (gpu.match(/if \(!bufferFits\((?:w, h|activeW, activeH)\)\) return false;/g) || []).length < 2) {
         throw new Error('an oversized export is not handed back to the 2D path');
     }
     // AND THE INK IS A NUMBER OF PIXELS. The mesh is captured at the export's
@@ -4004,7 +4012,7 @@ t('a zero-thickness ribbon picks its side per PIECE, as the reference does', () 
     if (!/const nFlat = isRibFace \? \(\(pf && pf\.nMean\)/.test(gpu)) {
         throw new Error('aFlatShade is no longer the piece mean');
     }
-    if (!/sheetA: \(!isSide && thinAt\[k\]\)/.test(gpu)) {
+    if (!/sheetA: isSide \? 0 : thA/.test(gpu)) {
         throw new Error('a side band can now be marked thin, and the piece mean '
             + 'is the wrong vector for one');
     }
@@ -4902,9 +4910,9 @@ const stateKeys = (src, open2, close2) => {
 };
 
 t('the web and Python state files have the same envelope', () => {
-    const py = fs.readFileSync('py2Dmol/viewer.py', 'utf8');
+    const py = fs.readFileSync('py2Dmol/_scene_snapshot.py', 'utf8');
     const w = stateKeys(appSrc, 'const stateData = {');
-    const p = stateKeys(py, 'state_data = {');
+    const p = stateKeys(py, 'state_data: Dict[str, Any] = {');
     for (const k of p) {
         if (!w.has(k)) throw new Error('Python writes "' + k + '" and the web does not');
     }
@@ -4942,7 +4950,7 @@ t('the saved config agrees with the live state rather than the starting one', ()
         throw new Error('the starting config is still written verbatim');
     }
     // ...and Python prefers viewer_state where it says anything
-    const py = fs.readFileSync('py2Dmol/viewer.py', 'utf8');
+    const py = fs.readFileSync('py2Dmol/_scene_snapshot.py', 'utf8');
     if (!/state_data\.get\("viewer_state"\)/.test(py)) {
         throw new Error('Python ignores viewer_state, so a web-saved session'
             + ' loads on whatever config happened to carry');
@@ -5002,7 +5010,7 @@ t('click-selection is off unless something turns it on', () => {
     };
     // the dblclick chain-select, and the mouseup pick and background-clear
     gated('for (let k = 0; k < this.chains.length; k++) {', 900);
-    gated('// empty background: deselect, as in PyMOL', 900);
+    gated('applySelectionClick(this, e);', 300);
     // and the web app is what turns it on - through its config now, which is
     // also what mounts its panel
     if (!/selection: \{ enabled: true \}/.test(appSrc)) {
@@ -5518,7 +5526,7 @@ t('the GIF encoder writes a GIF, and only the web app has one', () => {
         throw new Error('the notebook viewer picked up an external dependency');
     }
     // and it really encodes: header, frame count, and pixels that come back
-    const sandbox = { window: {}, console, Blob: class { constructor(p, o) { this.parts = p; this.type = o && o.type; } } };
+    const sandbox = { window: {}, console, TextDecoder, TextEncoder, Blob: class { constructor(p, o) { this.parts = p; this.type = o && o.type; } } };
     sandbox.window.window = sandbox.window;
     require('vm').createContext(sandbox);
     require('vm').runInContext(u, sandbox, { filename: 'utils' });
@@ -6188,13 +6196,13 @@ t('an object switch draws once, and after the frames are in', () => {
     // render('orthoSlider') of 1,146 ms with 17,550 positions loaded, to draw
     // a picture of 68 - and 38 ms for the whole switch once held.
     const mol = L.src;
-    const sw = mol.slice(mol.indexOf('_switchToObject(newObjectName) {'));
+    const sw = mol.slice(mol.indexOf('_switchToObject(newObjectName, opts) {'));
     // 🔴 WIDE ENOUGH FOR THE COMMENTS, which is why this is 3600 and not the
     // 1800 it was: the settle carries the argument for why there is ONE of it
     // per batch, and a window sized to the code as it stood fails on the next
     // person who explains themselves.
     const head = sw.slice(0, 3600);
-    if (!/this\._switchQuiet = true/.test(head)) {
+    if (!/this\._switchQuiet = !skipRender/.test(head)) {
         throw new Error('nothing holds the renders back over a switch');
     }
     // ...RELEASED ON THE NEXT FRAME, by which time the caller has loaded the
@@ -6259,24 +6267,24 @@ t('the polymer atom-id keys are only built when struct_conn will read them', () 
             + ' structConn - the polymer keys are either always built (slow on'
             + ' every large structure) or never (disulfides stop resolving)');
     }
-    const fn = src.slice(src.indexOf('function* convertParsedToFrameDataSteps'),
-        src.indexOf('function extractLigandBondsFromAtoms'));
-    const sets = fn.match(/atomIdToIndex\.set\(/g) || [];
-    if (sets.length !== 3) {
-        throw new Error('expected three atomIdToIndex.set sites - the CA'
-            + ' branch, the C4\' branch and the ligand branch - and found '
-            + sets.length);
+    const fn = src.slice(src.indexOf('function _cvStep3EmitRange('),
+        src.indexOf('function _cvStep4ResolveBonds('));
+    const fnFast = src.slice(src.indexOf('function convertModelResiduesToFrame('),
+        src.indexOf('async function convertParsedToFrameDataAsync('));
+    const sets = (fn.match(/atomIdToIndex\.set\(/g) || []).length
+        + (fnFast.match(/atomIdToIndex\.set\(/g) || []).length;
+    if (sets !== 5) {
+        throw new Error('expected five atomIdToIndex.set sites (3 standard + 2 fast path) - found '
+            + sets);
     }
-    // ...the two polymer ones guarded, the ligand one not.
-    const guarded = (fn.match(/if \(wantPolymerIds\) \{\n\s*atomIdToIndex\.set\(/g) || []).length
-        + (fn.match(/if \(wantPolymerIds\) \{\n\s*atomIdToIndex\.set\(\n/g) || []).length;
-    if (!/if \(wantPolymerIds\) \{[\s\S]{0,120}\$\{ca\.chain\}/.test(fn)) {
+    // ...the polymer ones guarded, the ligand ones not.
+    if (!/if \(wantPolymerIds\) \{[\s\S]{0,120}\$\{ch\}:\$\{rseq\}:\$\{ca\.atomName\}/.test(fn)) {
         throw new Error('the CA branch writes its id key unguarded');
     }
-    if (!/if \(wantPolymerIds\) \{[\s\S]{0,160}\$\{c4_atom\.chain\}/.test(fn)) {
+    if (!/if \(wantPolymerIds\) \{[\s\S]{0,160}\$\{ch\}:\$\{rseq\}:\$\{c4_atom\.atomName\}/.test(fn)) {
         throw new Error("the C4' branch writes its id key unguarded");
     }
-    if (/if \(wantPolymerIds\) \{[\s\S]{0,160}\$\{atom\.chain\}/.test(fn)) {
+    if (/if \(wantPolymerIds\) \{[\s\S]{0,160}\$\{ch\}:\$\{rseq\}:\$\{atom\.atomName\}/.test(fn)) {
         throw new Error('the LIGAND branch is guarded by wantPolymerIds - it'
             + ' must not be: the chem_comp bond pass and'
             + ' extractLigandBondsFromAtoms both read exactly those entries');
@@ -6393,7 +6401,7 @@ t('a style belongs to its object, and a width to its style', () => {
     // beside it, and switching between the two should not mean setting the
     // style again each time.
     const mol = L.src;
-    const sw = mol.slice(mol.indexOf('_switchToObject(newObjectName) {'));
+    const sw = mol.slice(mol.indexOf('_switchToObject(newObjectName, opts) {'));
     const save = sw.slice(0, sw.indexOf('// Restore viewer state'));
     if (!/style: this\.style/.test(save) || !/styleChosen: !!this\.styleChosen/.test(save)) {
         throw new Error('the style does not travel with the object it was set on');
@@ -8666,7 +8674,7 @@ t('every playback path loads through the one rule', () => {
 // structures that size - a capsid overlaid on itself, or two of them shown at
 // once - where the failure is a RangeError in the middle of a load.
 t('the merges do not spread whole arrays into push', () => {
-    const cap = 125000;
+    const cap = 200000;
     const big = new Array(cap).fill(1);
     let spreadThrows = false;
     try { const o = []; o.push(...big); } catch (e) { spreadThrows = true; }
@@ -8712,7 +8720,7 @@ t('Hide all survives a rebuild - an empty mask is an answer', () => {
 // clicking a name hiding the other, in a different disguise.
 t('switching the edited object leaves a merged picture alone', () => {
     const src7 = L.src;
-    const at = src7.indexOf('_switchToObject(newObjectName) {');
+    const at = src7.indexOf('_switchToObject(newObjectName, opts) {');
     if (at < 0) throw new Error('_switchToObject is gone');
     const body = src7.slice(at, src7.indexOf('\n        setFrame(', at));
 
@@ -8983,6 +8991,8 @@ t('every write to the mask is filed under the objects it describes', () => {
         ['resetVisibility', /_saveVisibilityToObjects\(\)/],        // files it
         ['_switchToObject', /savedState/],                          // record -> live
         ['_editOneObject', /_maskForObject\(editing\)/],            // one object, scoped
+        ['_resetPositionKeyedState', /object\.visibilityState = \{/], // resets record + live together
+        ['clearAllObjects', /this\.objectsData = (?:Object\.create\(null\)|\{\})/], // clears all objects + live mask
     ];
     for (const [name, probe] of allowed) {
         const at = src.indexOf('        ' + name + '(');
@@ -10003,8 +10013,8 @@ t('nothing in the segment builder groups by a bare chain id', () => {
     const body = mol.slice(at, to);
 
     for (const [what, probe] of [
-        ['the polymer bounds', /chainPolymerBounds\.has\(chainId\)/],
-        ['the ligand grouping', /ligandIndicesByChain\.has\(chainId\)/],
+        ['the polymer bounds', /chainPolymerBounds\.get\(chainId\)/],
+        ['the ligand grouping', /ligandIndicesByChain\.get\(chainId\)/],
     ]) {
         if (!probe.test(body)) throw new Error(what + ' has moved');
     }
@@ -10025,7 +10035,7 @@ t('nothing in the segment builder groups by a bare chain id', () => {
             }
         }
     }
-    if (bare.length && !decls.some((l) => /chainKeyAt/.test(l))) {
+    if (bare.length && !decls.some((l) => /chainKeyAt|segCKeys/.test(l))) {
         throw new Error('nothing in the segment builder asks for the chain key');
     }
     // ...and a cyclic chain is recorded and read in the same terms
@@ -10299,7 +10309,7 @@ t('the picker is only taken from the document when there is one of them', () => 
 // Every structure past 9,999 atoms, which is most of the ones large enough to
 // carry CONECT records at all.
 t('CONECT partners are read from the columns the format puts them in', () => {
-    const ctx = vm.createContext({ console });
+    const ctx = vm.createContext({ console, TextDecoder, TextEncoder });
     ctx.window = ctx; ctx.self = ctx;
     vm.runInContext(L.utils, ctx, { filename: 'utils' });
     const parsePDB = vm.runInContext('parsePDB', ctx);
@@ -10334,7 +10344,7 @@ t('CONECT partners are read from the columns the format puts them in', () => {
 // read assembly 2's id as ";". Both rows are checked: the second is what a
 // fix that only stripped a leading `;` would still get wrong.
 t('a CIF text field in an assembly loop is one value', () => {
-    const ctx = vm.createContext({ console });
+    const ctx = vm.createContext({ console, TextDecoder, TextEncoder });
     ctx.window = ctx; ctx.self = ctx;
     vm.runInContext(L.utils, ctx, { filename: 'utils' });
     const read = vm.runInContext('parseMinimalCIF_light', ctx);

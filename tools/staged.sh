@@ -45,6 +45,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 python3 "$ROOT/tools/bundle.py" stage "$STAGE"
+python3 "$STAGE/tools/ensure_fixtures.py" --dest "$STAGE"
 cd "$STAGE"
 status=0
 PY2DMOL_STAGE_OF="$ROOT" "$@" || status=$?

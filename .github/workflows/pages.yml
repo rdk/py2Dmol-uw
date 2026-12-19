@@ -36,7 +36,7 @@ jobs:
         run: npm ci
 
       - name: Install Python test dependencies
-        run: pip install numpy
+        run: pip install numpy gemmi
 
       - name: Run full verification gate
         run: ./tools/check.sh

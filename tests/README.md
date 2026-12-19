@@ -123,7 +123,7 @@ scripts and the by-hand demonstrations; on anything else it is a question.
 | `copy_selection.js` | node | What a COPY of part of a structure carries with it: |
 | `covalent_links.js` | node | A COVALENT BOND WHOSE PROTEIN END IS A SIDE-CHAIN ATOM. |
 | `cut_ligands.py` | ui | What an edit leaves behind: the object's LIGAND GROUPS. |
-| `cyclic_bench.js` | node | Score the renderer's secondary structure on CYCLIC peptides. |
+| `cyclic_bench.js` | tool | Score the renderer's secondary structure on CYCLIC peptides. |
 | `cyclic_bench.py` | tool | Build the cyclic-peptide secondary-structure benchmark. |
 | `cyclic_partner.js` | node | A CYCLIC PEPTIDE BOUND TO SOMETHING ELSE MUST NOT LOSE ITS STRANDS. |
 | `default_object.py` | gpu | Which object a viewer opens on when several arrive together. |
@@ -189,7 +189,7 @@ scripts and the by-hand demonstrations; on anything else it is a question.
 | `na_axis.js` | tool | Score the BASE-PAIR AXIS the renderer builds its plates on. |
 | `na_bench.js` | tool | Score the base-frame prediction the renderer actually ships. |
 | `na_bench.py` | tool | Benchmark: does the nucleic backbone's ribbon face point at the BASE? |
-| `na_frame.js` | node | Score the NUCLEIC RAIL FRAME the renderer ends up with. |
+| `na_frame.js` | tool | Score the NUCLEIC RAIL FRAME the renderer ends up with. |
 | `na_table.py` | tool | Fit the base-frame table the cartoon predicts nucleotide bases with. |
 | `named_object.py` | gpu | A request that NAMES an object must reach that object, drawn or not. |
 | `notebook_narrow.py` | ui | The notebook shell in a cell too narrow for canvas-plus-panel. |
@@ -202,7 +202,7 @@ scripts and the by-hand demonstrations; on anything else it is a question.
 | `packaging.py` | node | Every resource viewer.py opens must be in the wheel. |
 | `paint_order_audit.js` | tool | Paint-order audit, written once and plainly. |
 | `paint_order_bench.js` | tool | Comprehensive benchmark and regression tester for ribbon and side-chain paint ordering. |
-| `paint_trace.js` | node | WHAT THE PAINTER ACTUALLY DREW, as a hash you can diff. |
+| `paint_trace.js` | tool | WHAT THE PAINTER ACTUALLY DREW, as a hash you can diff. |
 | `pair_append.py` | ui | A DUPLEX STREAMED IN FRAME BY FRAME PAIRS LIKE THE SAME DUPLEX LOADED WHOLE. |
 | `panel.py` | ui | The built Style panel renders at a usable size, on the page's own skin. |
 | `panel_drag.py` | gpu | DRAGGING A STYLE CONTROL COSTS ONE BUILD, NOT ONE PER STEP. |

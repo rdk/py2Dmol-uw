@@ -364,9 +364,12 @@ try:
             rp.replace(rp._coords + 1.0, name='crn')
         finally:
             sys.stdout = old
-    ok(n_add >= 1 and len(cells) == n_add + 1
-       and len(cells[n_add].html) == 1 and len(cells[n_add - 1].html) == 2,
-       'live: replace() rewrites the add() cell, NOT the plugin update sent after it (%s)'
+    # PY-9 (07ade81): with persistence=True, replace() emits its own cell so
+    # notebook replay preserves add -> plugin -> replace order without mutating
+    # the plugin cell in between.
+    ok(n_add >= 1 and len(cells) == n_add + 2
+       and all(len(c.html) == 1 for c in cells),
+       'live: replace() appends a cell and does NOT rewrite the plugin update sent before it (%s)'
        % [len(c.html) for c in cells])
 finally:
     V.display = _keep_display

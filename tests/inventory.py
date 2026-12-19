@@ -22,16 +22,8 @@ TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 
 HELPERS = frozenset({"cdp", "probe_js", "draw_diff", "build", "inventory", "run"})
 
-# Legacy failing / missing-fixture Node tests documented honestly (G8 / V8).
-LEGACY_NODE_NOTES = {
-    "cartoon_station": "legacy fail (8a76624): requires untracked 1UBQ.cif and 1TIM.cif in repo root",
-    "station_faces": "legacy fail (8a76624): requires untracked 1UBQ.cif, 1TIM.cif and 3CHY.cif in repo root",
-    "na_frame": "legacy fail (8a76624): requires generated tests/out/na_truth.json (python3 tests/na_table.py --build)",
-    "paint_trace": "legacy fail (8a76624): requires saved baseline tests/paint_trace.json (node tests/paint_trace.js --save)",
-    "cyclic_bench": "legacy fail (8a76624): requires generated tests/out/cyclic_truth.json (python3 tests/cyclic_bench.py --build)",
-    "sidechain_chain": "legacy fail (8a76624): requires untracked 1UBQ.cif/1TIM.cif/4HHB.cif and TextDecoder in vm sandbox (post-V8)",
-    "interaction": "legacy fail (8a76624): 13 lifted-source checks fail (TextDecoder in vm sandbox and stale source patterns)",
-}
+# All legacy Node tests have been fixed or moved to TOOL_SPECS with BUILD_HINTS.
+LEGACY_NODE_NOTES = {}
 
 BUILD_HINTS = {
     "na_frame": "python3 tests/na_table.py --build && node tests/na_frame.js",
@@ -297,7 +289,8 @@ GATE_ALL = frozenset({
     "bundles", "surface_mesher", "worker_pool", "camera_state", "host_interface", "viewer_state",
     "gpu_state", "smoke", "bcif", "parsing_parity", "loaders", "packaging", "python_core",
     "layers_browser", "showcase_sync_browser", "lifetime_browser", "clip_sync_draws_browser",
-    "live_python",
+    "live_python", "render_page", "panel", "focus_mode", "selection_shells", "python_page",
+    "station_integrated",
 })
 GATE_FAST = frozenset({
     "bundles", "surface_mesher", "worker_pool", "camera_state", "host_interface", "smoke", "bcif",
@@ -307,9 +300,9 @@ GATE_FAST = frozenset({
 NODE_JS_IDS = (
     "interaction", "smoke", "sequence", "copy_selection", "sidechain_chain",
     "covalent_links", "short_peptide", "chain_order", "unknown_nucleotides",
-    "na_frame", "align", "paint_trace", "cartoon_station", "station_faces",
+    "align", "cartoon_station", "station_faces",
     "math", "config", "msa_paired", "heatmap_resolve", "cyclic_partner",
-    "cyclic_bench", "plugin_seam", "surface_mesher", "camera_state", "host_interface", "bcif",
+    "plugin_seam", "surface_mesher", "camera_state", "host_interface", "bcif",
     "worker_pool", "bundles", "loaders", "gpu_state", "parsing_parity", "viewer_state",
 )
 
@@ -359,6 +352,7 @@ TOOL_SPECS = (
     ("anim_profile", "anim_profile.py", "python", ["python3", "tests/anim_profile.py"]),
     ("bench", "bench.js", "node", ["node", "tests/bench.js"]),
     ("bleed", "bleed.py", "python", ["python3", "tests/bleed.py"]),
+    ("cyclic_bench", "cyclic_bench.js", "node", ["node", "tests/cyclic_bench.js"]),
     ("cyclic_bench_py", "cyclic_bench.py", "python", ["python3", "tests/cyclic_bench.py"]),
     ("edge_phases", "edge_phases.py", "python", ["python3", "tests/edge_phases.py"]),
     ("focus_cost", "focus_cost.py", "python", ["python3", "tests/focus_cost.py"]),
@@ -374,10 +368,12 @@ TOOL_SPECS = (
     ("na_axis", "na_axis.js", "node", ["node", "tests/na_axis.js"]),
     ("na_bench", "na_bench.js", "node", ["node", "tests/na_bench.js"]),
     ("na_bench_py", "na_bench.py", "python", ["python3", "tests/na_bench.py"]),
+    ("na_frame", "na_frame.js", "node", ["node", "tests/na_frame.js"]),
     ("na_table", "na_table.py", "python", ["python3", "tests/na_table.py"]),
     ("p2rank_showcase_bench", "p2rank_showcase_bench.py", "browser-gpu", ["python3", "tests/p2rank_showcase_bench.py"]),
     ("paint_order_audit", "paint_order_audit.js", "node", ["node", "tests/paint_order_audit.js"]),
     ("paint_order_bench", "paint_order_bench.js", "node", ["node", "tests/paint_order_bench.js"]),
+    ("paint_trace", "paint_trace.js", "node", ["node", "tests/paint_trace.js"]),
     ("plddt_override", "plddt_override.py", "browser-ui", ["python3", "tests/plddt_override.py"]),
     ("ribbon_bypass", "ribbon_bypass.py", "python", ["python3", "tests/ribbon_bypass.py"]),
     ("scale_indep", "scale_indep.py", "python", ["python3", "tests/scale_indep.py"]),

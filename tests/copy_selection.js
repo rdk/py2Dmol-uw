@@ -292,6 +292,8 @@ test('every per-object key is in the field list or excluded on purpose', () => {
         // gets the question asked again, against whatever links survived the
         // renumbering. See _seedCovalentSidechains.
         '_covalentSeeded',
+        // Transient GPU station fast-path eligibility marker set during frame updates.
+        '_stationEligible',
     ]);
     const registered = new Set(OBJECT_STATE.map((f) => f.key));
     const missed = [...written].filter((k) => !NOT_DISPLAY.has(k) && !registered.has(k));
