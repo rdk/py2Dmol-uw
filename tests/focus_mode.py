@@ -439,17 +439,36 @@ window.addEventListener('load', () => {
         for (const set of windows) {
           const usable = set.filter((i) => i < r.coords.length);
           if (usable.length < 2) continue;
-          const seen = [];
-          let sampling = true;
-          const tick = () => {
-            if (!sampling) return;
-            seen.push(r._viewScale || 0);
-            requestAnimationFrame(tick);
+          const origRaf = window.requestAnimationFrame;
+          const origCancel = window.cancelAnimationFrame;
+          const pending = new Map();
+          let nextId = 1;
+          const seen = [r._viewScale || 0];
+          window.requestAnimationFrame = (fn) => {
+            const id = nextId++;
+            pending.set(id, fn);
+            return id;
           };
-          requestAnimationFrame(tick);
-          r.focusOn(new Set(usable));
-          await new Promise((done) => setTimeout(done, 900));
-          sampling = false;
+          window.cancelAnimationFrame = (id) => {
+            pending.delete(id);
+          };
+          try {
+            r.focusOn(new Set(usable));
+            const baseNow = performance.now();
+            for (let tick = 0; tick < 40; tick++) {
+              const batch = Array.from(pending.values());
+              pending.clear();
+              const tNow = baseNow + tick * 16;
+              for (const fn of batch) fn(tNow);
+              seen.push(r._viewScale || 0);
+              if (!r._focusAnim) break;
+            }
+          } finally {
+            window.requestAnimationFrame = origRaf;
+            window.cancelAnimationFrame = origCancel;
+            for (const fn of pending.values()) origRaf.call(window, fn);
+          }
+          await settle(2);
           let end = seen.length - 1;
           while (end > 1 && seen[end] === seen[end - 1]) end--;
           const f = seen.slice(0, end + 1);
@@ -458,7 +477,6 @@ window.addEventListener('load', () => {
           const span = Math.abs(f[f.length - 1] - f[0]);
           worst.push({n: usable.length, frames: f.length, span: +span.toFixed(3),
             maxStep: +mx.toFixed(3), frac: span > 0.05 ? +(mx / span).toFixed(2) : null});
-          await new Promise((done) => setTimeout(done, 300));
         }
         R.focusZoom = worst;
         // 🔴 AND THE MAGNIFICATION MUST NOT SWING ON THE SHAPE OF THE BLOB.
@@ -880,7 +898,7 @@ if not moved:
                f" ({R.get('focusZoomN')} positions, {len(fz)} moves measured),"
                " so the check below would pass against a snap")
 for c in moved:
-    if (c.get("frac") or 0) > 0.40:
+    if (c.get("frac") or 0) > 0.25:
         bad.append(f"a focus move carried {c['maxStep']} of a {c['span']} zoom"
                    " change in one frame - focusMoveTo lerps the extent and"
                    " snaps the aspect, and both feed the same single scale, so"
