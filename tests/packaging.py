@@ -37,7 +37,6 @@ the whole of it. The missing file would have vanished in an isolated wheel build
 So the STATIC check is the one that means something, and --wheel warns when the
 environment is lying to it.
 """
-import ast
 import glob
 import os
 import re
@@ -45,6 +44,11 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+
+try:
+    import tomllib
+except ModuleNotFoundError:
+    import tomli as tomllib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -72,27 +76,27 @@ def opened_by_viewer():
 RAW_PACKAGE_DATA = []
 
 
+def load_pyproject():
+    with open(os.path.join(ROOT, "pyproject.toml"), "rb") as f:
+        return tomllib.load(f)
+
+
 def shipped_by_setup():
-    """The package_data entries for the py2Dmol package, as bare filenames."""
-    tree = ast.parse(open(os.path.join(ROOT, "setup.py")).read())
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.keyword) or node.arg != "package_data":
-            continue
-        for key, val in zip(node.value.keys, node.value.values):
-            if getattr(key, "value", None) != "py2Dmol":
-                continue
-            # ...GLOBS EXPANDED, and as the path under resources/, which is how
-            # viewer.py names them. setup.py lists directories rather than
-            # eighteen literal paths, so comparing the strings would say the
-            # wheel ships nothing.
-            out = set()
-            for e in val.elts:
-                RAW_PACKAGE_DATA.append(e.value)
-                for hit in glob.glob(os.path.join(ROOT, "py2Dmol", e.value)):
-                    out.add(os.path.relpath(hit, os.path.join(ROOT, "py2Dmol",
-                                                              "resources")))
-            return out
-    return set()
+    """The package_data entries for the py2Dmol package from pyproject.toml."""
+    data = load_pyproject()
+    entries = (
+        data.get("tool", {})
+        .get("setuptools", {})
+        .get("package-data", {})
+        .get("py2Dmol", [])
+    )
+    out = set()
+    for entry in entries:
+        RAW_PACKAGE_DATA.append(entry)
+        for hit in glob.glob(os.path.join(ROOT, "py2Dmol", entry)):
+            out.add(os.path.relpath(hit, os.path.join(ROOT, "py2Dmol",
+                                                      "resources")))
+    return out
 
 
 # --- A WHEEL IS COMPARED AS PATHS UNDER py2Dmol/resources/ -------------------
@@ -156,14 +160,15 @@ def wheel_fixtures(opened):
 
 opened = opened_by_viewer()
 shipped = shipped_by_setup()
-print(f"viewer.py opens {len(opened)} resources; setup.py ships {len(shipped)}")
+pyproject = load_pyproject()
+print(f"viewer.py opens {len(opened)} resources; pyproject.toml ships {len(shipped)}")
 
 bad = []
 for name, line in sorted(opened.items()):
     mark = "ok " if name in shipped else "NOT SHIPPED"
     print(f"  {mark:11s} {name}  (viewer.py:{line})")
     if name not in shipped:
-        bad.append(f"viewer.py:{line} opens {name}, which setup.py does not ship"
+        bad.append(f"viewer.py:{line} opens {name}, which pyproject.toml does not ship"
                    " - a wheel raises FileNotFoundError on the first show()")
 
 # ...and the other direction, which is only untidy rather than broken: a file
@@ -175,39 +180,45 @@ if not opened:
     bad.append("no _resource_text(...) calls found at all - this"
                " check has stopped reading viewer.py and would pass forever")
 if not shipped:
-    bad.append("no package_data for 'py2Dmol' found in setup.py - this check has"
+    bad.append("no package-data for 'py2Dmol' found in pyproject.toml - this check has"
                " stopped reading it and would pass forever")
 
 # --- AND EVERY FILE IT NAMES HAS TO EXIST -----------------------------------
-# setuptools does not report a package_data entry that matches nothing; it
-# ships nothing for it and says so nowhere. Two entries outlived the bundles
-# they named when the three notebook builds became one, and the omission would
-# only have surfaced in a release environment - here the setuptools-scm plugin
-# sweeps every tracked file in and covers for it.
+# setuptools does not report a package-data entry that matches nothing; it
+# ships nothing for it and says so nowhere.
 for entry in RAW_PACKAGE_DATA:
     if not glob.glob(os.path.join(ROOT, "py2Dmol", entry)):
-        bad.append(f"setup.py's package_data names '{entry}', which matches no"
+        bad.append(f"pyproject.toml's package-data names '{entry}', which matches no"
                    " file. setuptools reports nothing for that - it ships"
                    " nothing and says so nowhere - and here the setuptools-scm"
                    " plugin sweeps every tracked file in and hides it, so the"
                    " omission would first appear in a release wheel")
 if not RAW_PACKAGE_DATA:
-    bad.append("no package_data entries were read at all - the parse has"
-               " stopped matching setup.py and this check proves nothing")
+    bad.append("no package-data entries were read at all - the parse has"
+               " stopped matching pyproject.toml and this check proves nothing")
 
-# --- ONE VERSION, and setup.py reads it rather than repeating it ------------
-# It used to carry its own literal, which is a second number that has to agree
-# with the package's and can only be found not to in a built wheel. setup.py
-# greps py2Dmol/__init__.py for it now - so what this guards is that the grep
-# still finds something, and that nothing has quietly put a literal back.
-_init_src = open("py2Dmol/__init__.py").read()
-_setup_src = open("setup.py").read()
+# --- ONE VERSION, read dynamically from py2Dmol.__version__ -----------------
+_init_src = open(os.path.join(ROOT, "py2Dmol", "__init__.py"), encoding="utf-8").read()
+_setup_src = open(os.path.join(ROOT, "setup.py"), encoding="utf-8").read()
 _m = re.search(r'^__version__ = "([^"]+)"', _init_src, re.M)
 if not _m:
-    bad.append("py2Dmol/__init__.py has no __version__ line - setup.py reads it"
+    bad.append("py2Dmol/__init__.py has no __version__ line - pyproject.toml reads it"
                " from there and will fail to build at all")
 else:
     print(f"version {_m.group(1)}, from py2Dmol/__init__.py")
+    proj = pyproject.get("project", {})
+    dyn_ver = (
+        pyproject.get("tool", {})
+        .get("setuptools", {})
+        .get("dynamic", {})
+        .get("version", {})
+    )
+    if "version" in proj:
+        bad.append("pyproject.toml has a literal project.version - keep version dynamic")
+    if "version" not in proj.get("dynamic", []):
+        bad.append("pyproject.toml project.dynamic must include 'version'")
+    if dyn_ver.get("attr") != "py2Dmol.__version__":
+        bad.append("pyproject.toml tool.setuptools.dynamic.version.attr must be 'py2Dmol.__version__'")
     if re.search(r"version\s*=\s*['\"][0-9]", _setup_src):
         bad.append("setup.py has a literal version= again - two numbers that"
                    " must agree are two that can disagree, and the wheel is"
@@ -246,7 +257,7 @@ if "--wheel" in sys.argv:
     members, name = wheel_contents()
     print(f"built {name}")
     for res in not_in_wheel(opened, members):
-        bad.append(f"{res} is declared in setup.py but did not reach the wheel at"
+        bad.append(f"{res} is declared in pyproject.toml but did not reach the wheel at"
                    f" {RESOURCES_PREFIX}{res}")
     member_set = set(members)
     for py_path in sorted(glob.glob(os.path.join(ROOT, "py2Dmol", "*.py"))):

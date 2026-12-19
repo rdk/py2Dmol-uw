@@ -1199,6 +1199,15 @@ function mkTestMesh(vertCount) {
         HLay.G.releaseOwner(vPlan);
         HLay.Layers.releaseOwner(vPlan);
     }
+
+    // GL-5: point fragment shader discards fragments outside uZRange before writing gl_FragDepth
+    for (const cons of [true, false]) {
+        const fs = HLay.win.py2dmolLayerShaders.buildPointFS('', { conservativeDepth: cons });
+        const discardIdx = fs.indexOf('if (zFrag < uZRange.x || zFrag > uZRange.y) discard;');
+        const depthIdx = fs.indexOf('gl_FragDepth =');
+        assert(discardIdx >= 0, `GL-5: expected uZRange discard guard for conservativeDepth=${cons}`);
+        assert(depthIdx > discardIdx, `GL-5: uZRange discard must precede gl_FragDepth for conservativeDepth=${cons}`);
+    }
 }
 
 console.log('gpu_state: ALL PASSED');

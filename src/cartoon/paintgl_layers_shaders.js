@@ -509,6 +509,7 @@ void main() {
   }
 
   if (clipped(zFrag, 1.0)) discard;
+  if (zFrag < uZRange.x || zFrag > uZRange.y) discard;
 ${depthBlock}
   vec3 col = uSolidCol;
   float a = uOpacity * alphaMul;

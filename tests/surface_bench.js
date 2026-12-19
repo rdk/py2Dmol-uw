@@ -38,7 +38,7 @@ function _nodeMajor(ver) {
 }
 
 function parseArgs(argv) {
-    const out = { saveRef: null, saveSummary: null, checkRef: null, json: false, iters: 5, maxRegressionPct: null, strictHost: false };
+    const out = { saveRef: null, saveSummary: null, checkRef: null, json: false, iters: 5, maxRegressionPct: null, strictHost: false, allowSummary: false };
     for (let i = 2; i < argv.length; i++) {
         const a = argv[i];
         if (a === '--save-ref' && i + 1 < argv.length) out.saveRef = argv[++i];
@@ -46,6 +46,7 @@ function parseArgs(argv) {
         else if (a === '--check-ref' && i + 1 < argv.length) out.checkRef = argv[++i];
         else if (a === '--max-regression-pct' && i + 1 < argv.length) out.maxRegressionPct = parseFloat(argv[++i]);
         else if (a === '--strict-host') out.strictHost = true;
+        else if (a === '--allow-summary') out.allowSummary = true;
         else if (a === '--json') out.json = true;
         else if (a === '--iters' && i + 1 < argv.length) out.iters = Math.max(1, parseInt(argv[++i], 10) || 5);
     }
@@ -235,6 +236,19 @@ function summarizeMesh(mesh) {
         ]);
     }
 
+    // Compact deterministic binary samples for committed summary baselines (< 120 KB total)
+    const cStep = Math.max(1, Math.ceil(vc / 512));
+    const cCount = Math.ceil(vc / cStep);
+    const cPos = new Float32Array(cCount * 3);
+    const cRes = new Int32Array(cCount);
+    for (let i = 0, j = 0; i < vc; i += cStep, j++) {
+        const p3 = i * 3, c3 = j * 3;
+        cPos[c3] = pos[p3];
+        cPos[c3 + 1] = pos[p3 + 1];
+        cPos[c3 + 2] = pos[p3 + 2];
+        cRes[j] = rid[i];
+    }
+
     return {
         vertexCount: vc,
         triCount: tc,
@@ -248,50 +262,61 @@ function summarizeMesh(mesh) {
         signedVolume: +(vol6 / 6).toFixed(1),
         ccwPct: +((100 * ccwOk) / tc).toFixed(3),
         samplePosB64: Buffer.from(pos.buffer, pos.byteOffset, pos.byteLength).toString('base64'),
+        compactPosB64: Buffer.from(cPos.buffer, cPos.byteOffset, cPos.byteLength).toString('base64'),
+        compactResB64: Buffer.from(cRes.buffer, cRes.byteOffset, cRes.byteLength).toString('base64'),
         samples,
     };
 }
 
 function measureMeshSurfaceDistance(curMesh, refMeshSum) {
-    // Compare bidirectional sample-to-reference-vertex distance using simple cell hash over ref positions
+    // Query reference sample vertices against a cell hash over all current mesh vertices
     const refBuf = Buffer.from(refMeshSum.samplePosB64, 'base64');
     const refPos = new Float32Array(refBuf.buffer, refBuf.byteOffset, refBuf.byteLength / 4);
     const refN = (refPos.length / 3) | 0;
+    let refRes = null;
+    if (refMeshSum.sampleResB64) {
+        const resBuf = Buffer.from(refMeshSum.sampleResB64, 'base64');
+        refRes = new Int32Array(resBuf.length / 4);
+        new Uint8Array(refRes.buffer).set(resBuf);
+    }
     const cell = 2.0;
     const inv = 1 / cell;
     const grid = new Map();
-    const rcx = refMeshSum.centre[0], rcy = refMeshSum.centre[1], rcz = refMeshSum.centre[2];
+    const curPos = curMesh.positions;
+    const curRes = curMesh.resIds;
+    const vc = curMesh.vertexCount;
+    const ccx = curMesh.centre[0], ccy = curMesh.centre[1], ccz = curMesh.centre[2];
     const kOf = (ix, iy, iz) => ((ix + 4096) * 8192 + (iy + 4096)) * 8192 + (iz + 4096);
-    for (let i = 0; i < refN; i++) {
+    for (let i = 0; i < vc; i++) {
         const o = i * 3;
-        const x = refPos[o] + rcx, y = refPos[o + 1] + rcy, z = refPos[o + 2] + rcz;
+        const x = curPos[o] + ccx, y = curPos[o + 1] + ccy, z = curPos[o + 2] + ccz;
         const k = kOf(Math.floor(x * inv), Math.floor(y * inv), Math.floor(z * inv));
         let a = grid.get(k);
         if (!a) { a = []; grid.set(k, a); }
         a.push(i);
     }
-    const curPos = curMesh.positions;
-    const vc = curMesh.vertexCount;
-    const ccx = curMesh.centre[0], ccy = curMesh.centre[1], ccz = curMesh.centre[2];
-    const step = Math.max(1, Math.floor(vc / 1500));
-    let sumD = 0, maxD = 0, cnt = 0;
-    for (let i = 0; i < vc; i += step) {
+    const rcx = refMeshSum.centre[0], rcy = refMeshSum.centre[1], rcz = refMeshSum.centre[2];
+    const step = Math.max(1, Math.floor(refN / 1500));
+    let sumD = 0, maxD = 0, cnt = 0, resMismatches = 0;
+    for (let i = 0; i < refN; i += step) {
         const o = i * 3;
-        const x = curPos[o] + ccx, y = curPos[o + 1] + ccy, z = curPos[o + 2] + ccz;
+        const x = refPos[o] + rcx, y = refPos[o + 1] + rcy, z = refPos[o + 2] + rcz;
         const ci = Math.floor(x * inv), cj = Math.floor(y * inv), ck = Math.floor(z * inv);
         let best2 = Infinity;
+        let bestIdx = -1;
         for (let dz = -1; dz <= 1; dz++) {
             for (let dy = -1; dy <= 1; dy++) {
                 for (let dx = -1; dx <= 1; dx++) {
                     const arr = grid.get(kOf(ci + dx, cj + dy, ck + dz));
                     if (!arr) continue;
                     for (let m = 0; m < arr.length; m++) {
-                        const r3 = arr[m] * 3;
-                        const px = refPos[r3] + rcx - x;
-                        const py = refPos[r3 + 1] + rcy - y;
-                        const pz = refPos[r3 + 2] + rcz - z;
+                        const vi = arr[m];
+                        const r3 = vi * 3;
+                        const px = curPos[r3] + ccx - x;
+                        const py = curPos[r3 + 1] + ccy - y;
+                        const pz = curPos[r3 + 2] + ccz - z;
                         const d2 = px * px + py * py + pz * pz;
-                        if (d2 < best2) best2 = d2;
+                        if (d2 < best2) { best2 = d2; bestIdx = vi; }
                     }
                 }
             }
@@ -299,9 +324,12 @@ function measureMeshSurfaceDistance(curMesh, refMeshSum) {
         const d = Math.sqrt(best2);
         sumD += d;
         if (d > maxD) maxD = d;
+        if (refRes && curRes && (bestIdx < 0 || curRes[bestIdx] !== refRes[i])) resMismatches++;
         cnt++;
     }
-    return { meanDistA: cnt ? sumD / cnt : 0, maxDistA: maxD };
+    const out = { meanDistA: cnt ? sumD / cnt : 0, maxDistA: maxD };
+    if (refRes && curRes) out.resIdMismatchPct = cnt ? (100 * resMismatches) / cnt : 0;
+    return out;
 }
 
 function summarizeIdw(values) {
@@ -322,6 +350,10 @@ function summarizeIdw(values) {
     const mean = finite ? sum / finite : 0;
     const variance = finite ? Math.max(0, sum2 / finite - mean * mean) : 0;
     const std = Math.sqrt(variance);
+    const sampleStep = Math.max(1, Math.ceil(values.length / 512));
+    const sampleCount = Math.ceil(values.length / sampleStep);
+    const sampleVals = new Float32Array(sampleCount);
+    for (let i = 0, j = 0; i < values.length; i += sampleStep, j++) sampleVals[j] = values[i];
     return {
         length: values.length,
         finiteCount: finite,
@@ -330,12 +362,23 @@ function summarizeIdw(values) {
         std: +std.toFixed(7),
         min: finite ? +min.toFixed(7) : 0,
         max: finite ? +max.toFixed(7) : 0,
+        sampleStep,
+        sampleValuesB64: Buffer.from(sampleVals.buffer, sampleVals.byteOffset, sampleVals.byteLength).toString('base64'),
         valuesB64: Buffer.from(values.buffer, values.byteOffset, values.byteLength).toString('base64'),
     };
 }
 
-function compareIdw(curValues, refSum) {
-    if (!refSum.valuesB64) {
+function compareIdw(curValues, refSum, allowSummary) {
+    if (!refSum.valuesB64 && !refSum.sampleValuesB64) {
+        if (!allowSummary) {
+            return {
+                lenDiff: Math.abs(curValues.length - (refSum.length || 0)),
+                nanMismatch: 0,
+                maxDiff: Infinity,
+                meanDiff: Infinity,
+                missingSamples: true,
+            };
+        }
         const curSum = summarizeIdw(curValues);
         const meanDiff = Math.abs(curSum.mean - (refSum.mean || 0));
         const maxDiff = Math.max(
@@ -351,12 +394,20 @@ function compareIdw(curValues, refSum) {
             meanDiff,
         };
     }
-    const buf = Buffer.from(refSum.valuesB64, 'base64');
-    const refVals = new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
-    const n = Math.min(curValues.length, refVals.length);
+    const useFull = !!refSum.valuesB64;
+    const buf = Buffer.from(useFull ? refSum.valuesB64 : refSum.sampleValuesB64, 'base64');
+    const refVals = new Float32Array(buf.length / 4);
+    new Uint8Array(refVals.buffer).set(buf);
+    const step = useFull ? 1 : Math.max(1, refSum.sampleStep | 0);
+    const lenDiff = Math.abs(curValues.length - (useFull ? refVals.length : (refSum.length || 0)));
     let maxDiff = 0, sumDiff = 0, compared = 0, mismatches = 0;
-    for (let i = 0; i < n; i++) {
-        const a = curValues[i], b = refVals[i];
+    for (let j = 0; j < refVals.length; j++) {
+        const idx = j * step;
+        if (idx >= curValues.length) {
+            mismatches++;
+            continue;
+        }
+        const a = curValues[idx], b = refVals[j];
         const af = Number.isFinite(a), bf = Number.isFinite(b);
         if (af !== bf) {
             mismatches++;
@@ -369,7 +420,7 @@ function compareIdw(curValues, refSum) {
         compared++;
     }
     return {
-        lenDiff: Math.abs(curValues.length - refVals.length),
+        lenDiff,
         nanMismatch: mismatches,
         maxDiff,
         meanDiff: compared ? sumDiff / compared : 0,
@@ -442,7 +493,8 @@ function main() {
         };
         if (refData && refData.cases && refData.cases[name]) {
             const ref = refData.cases[name];
-            const dist = ref.samplePosB64 ? measureMeshSurfaceDistance(mesh, ref) : { meanDistA: 0, maxDistA: 0 };
+            const missingSamples = !ref.samplePosB64;
+            const dist = !missingSamples ? measureMeshSurfaceDistance(mesh, ref) : { meanDistA: 0, maxDistA: 0 };
             const vDriftPct = (100 * Math.abs(summary.vertexCount - ref.vertexCount)) / Math.max(1, ref.vertexCount);
             const tDriftPct = (100 * Math.abs(summary.triCount - ref.triCount)) / Math.max(1, ref.triCount);
             const ctrDrift = Math.hypot(
@@ -468,6 +520,8 @@ function main() {
                 meanSurfDistA: +dist.meanDistA.toFixed(5),
                 maxSurfDistA: +dist.maxDistA.toFixed(5),
             };
+            if (dist.resIdMismatchPct !== undefined) entry.parity.resIdMismatchPct = +dist.resIdMismatchPct.toFixed(3);
+            if (missingSamples && !args.allowSummary) entry.parity.missingSamples = true;
         }
         cases[name] = entry;
         if (args.saveRef || args.saveSummary) {
@@ -475,14 +529,17 @@ function main() {
         }
     }
 
-    // IDW Cold & Warm benchmarks on fixed reference stdMesh (when checking parity) or freshly built stdMesh
+    // IDW Cold & Warm benchmarks on fixed full-mesh reference stdMesh (when checking --save-ref) or freshly built stdMesh
     let idwPos = stdMesh.positions;
     let idwCentre = stdMesh.centre;
     if (refData && refData.cases && refData.cases['1fbl_standard'] && refData.cases['1fbl_standard'].samplePosB64) {
-        const refBuf = Buffer.from(refData.cases['1fbl_standard'].samplePosB64, 'base64');
-        idwPos = new Float32Array(refBuf.length / 4);
-        new Uint8Array(idwPos.buffer).set(refBuf);
-        idwCentre = refData.cases['1fbl_standard'].centre;
+        const stdRef = refData.cases['1fbl_standard'];
+        const refBuf = Buffer.from(stdRef.samplePosB64, 'base64');
+        if (refBuf.length === stdRef.vertexCount * 12) {
+            idwPos = new Float32Array(refBuf.length / 4);
+            new Uint8Array(idwPos.buffer).set(refBuf);
+            idwCentre = stdRef.centre;
+        }
     }
     let coldProj = null;
     const bCold = benchCase(() => {
@@ -523,14 +580,14 @@ function main() {
 
     if (refData && refData.idw) {
         if (refData.idw.cold) {
-            const cmp = compareIdw(coldProj.values, refData.idw.cold);
+            const cmp = compareIdw(coldProj.values, refData.idw.cold, args.allowSummary);
             idwColdEntry.parity = Object.assign({
                 refMedianMs: refData.idw.cold.medianMs,
                 speedupX: +(refData.idw.cold.medianMs / Math.max(0.01, bCold.medianMs)).toFixed(2),
             }, cmp);
         }
         if (refData.idw.warm) {
-            const cmp = compareIdw(warmProj.values, refData.idw.warm);
+            const cmp = compareIdw(warmProj.values, refData.idw.warm, args.allowSummary);
             idwWarmEntry.parity = Object.assign({
                 refMedianMs: refData.idw.warm.medianMs,
                 speedupX: +(refData.idw.warm.medianMs / Math.max(0.01, bWarm.medianMs)).toFixed(2),
@@ -541,15 +598,37 @@ function main() {
     cases.idw_warm_1fbl = idwWarmEntry;
 
     if (args.saveRef) {
-        refOut.idw.cold = Object.assign({ medianMs: bCold.medianMs }, coldSum);
-        refOut.idw.warm = Object.assign({ medianMs: bWarm.medianMs }, warmSum);
+        const stripCompactMesh = (m) => {
+            const copy = Object.assign({}, m);
+            delete copy.compactPosB64;
+            delete copy.compactResB64;
+            return copy;
+        };
+        const stripCompactIdw = (x) => {
+            const copy = Object.assign({}, x);
+            delete copy.sampleStep;
+            delete copy.sampleValuesB64;
+            return copy;
+        };
+        const fullRef = {
+            version: 1,
+            host: curHost,
+            cases: Object.fromEntries(Object.entries(refOut.cases).map(([k, v]) => [k, stripCompactMesh(v)])),
+            idw: {
+                cold: stripCompactIdw(Object.assign({ medianMs: bCold.medianMs }, coldSum)),
+                warm: stripCompactIdw(Object.assign({ medianMs: bWarm.medianMs }, warmSum)),
+            },
+        };
         fs.mkdirSync(path.dirname(args.saveRef), { recursive: true });
-        fs.writeFileSync(args.saveRef, JSON.stringify(refOut));
+        fs.writeFileSync(args.saveRef, JSON.stringify(fullRef));
     }
     if (args.saveSummary) {
         const stripMesh = (m) => {
             const copy = Object.assign({}, m);
-            delete copy.samplePosB64;
+            copy.samplePosB64 = copy.compactPosB64;
+            copy.sampleResB64 = copy.compactResB64;
+            delete copy.compactPosB64;
+            delete copy.compactResB64;
             delete copy.samples;
             return copy;
         };
@@ -626,13 +705,24 @@ function main() {
             }
         }
         if (p.vDriftPct !== undefined) {
+            if (p.missingSamples) {
+                parityFailed = true;
+                failures.push(`${name}: baseline lacks samplePosB64 (pass --allow-summary to skip point-wise parity)`);
+            }
             if (p.vDriftPct > 0.5) { parityFailed = true; failures.push(`${name}: vDriftPct=${p.vDriftPct}% > 0.5%`); }
             if (p.centreDrift > 2e-3) { parityFailed = true; failures.push(`${name}: centreDrift=${p.centreDrift} > 2e-3`); }
             if (p.radiusDrift > 2e-3) { parityFailed = true; failures.push(`${name}: radiusDrift=${p.radiusDrift} > 2e-3`); }
             if (p.aoMeanMaxDrift > 1.0) { parityFailed = true; failures.push(`${name}: aoMeanMaxDrift=${p.aoMeanMaxDrift} > 1.0`); }
             if (p.meanSurfDistA > 2e-3) { parityFailed = true; failures.push(`${name}: meanSurfDistA=${p.meanSurfDistA} > 2e-3`); }
+            if (p.resIdMismatchPct !== undefined && p.resIdMismatchPct > 1.0) {
+                parityFailed = true;
+                failures.push(`${name}: resIdMismatchPct=${p.resIdMismatchPct}% > 1.0%`);
+            }
         } else {
-            if (p.lenDiff > 0 || p.nanMismatch > 0 || p.maxDiff > 1e-5 || p.meanDiff > 1e-6) {
+            if (p.missingSamples) {
+                parityFailed = true;
+                failures.push(`${name}: baseline lacks valuesB64/sampleValuesB64 (pass --allow-summary to skip element-wise parity)`);
+            } else if (p.lenDiff > 0 || p.nanMismatch > 0 || p.maxDiff > 1e-5 || p.meanDiff > 1e-6) {
                 parityFailed = true;
                 failures.push(`${name}: IDW diff failed (${JSON.stringify(p)})`);
             }

@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "py2Dmol-uw"
+dynamic = ["version"]
+description = "UniWeave fork of sokrypton/py2Dmol with WebGL2 Gaussian surfaces (molart-inspired), depth-peel translucency, point clouds, BinaryCIF, and shared-GL multi-viewer support."
+readme = "README.md"
+license = { text = "BEER-WARE" }
+requires-python = ">=3.9"
+authors = [
+    { name = "Sergey Ovchinnikov (upstream py2Dmol); rdk / UniWeave contributors (py2Dmol-uw)", email = "so3@mit.edu" },
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+]
+dependencies = [
+    "numpy",
+    "ipython",
+    "gemmi",
+]
+
+[project.urls]
+Homepage = "https://github.com/rdk/py2Dmol-uw"
+Source = "https://github.com/rdk/py2Dmol-uw"
+Showcase = "https://rdk.github.io/py2Dmol-uw/examples/p2rank-visualization-examples.html"
+Upstream = "https://github.com/sokrypton/py2Dmol"
+molart = "https://github.com/martin-steinegger/molart"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.dynamic]
+version = { attr = "py2Dmol.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["py2Dmol*"]
+
+[tool.setuptools.package-data]
+py2Dmol = [
+    "resources/viewer.html",
+    "resources/bundles/py2Dmol.notebook.min.js",
+]

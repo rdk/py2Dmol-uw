@@ -192,12 +192,13 @@ def test_py5_downloads():
 
 
 def test_py6_c_locale_and_setup_metadata():
-    setup_tree = ast.parse(Path(ROOT, "setup.py").read_text(encoding="utf-8"))
-    found_py_req = None
-    for node in ast.walk(setup_tree):
-        if isinstance(node, ast.keyword) and node.arg == "python_requires":
-            found_py_req = ast.literal_eval(node.value)
-    assert found_py_req == ">=3.9", f"expected setup.py python_requires='>=3.9', got {found_py_req!r}"
+    try:
+        import tomllib
+    except ModuleNotFoundError:
+        import tomli as tomllib
+    with open(Path(ROOT, "pyproject.toml"), "rb") as f:
+        found_py_req = tomllib.load(f).get("project", {}).get("requires-python")
+    assert found_py_req == ">=3.9", f"expected pyproject.toml requires-python='>=3.9', got {found_py_req!r}"
 
     child = f"""
 import pathlib, sys, types
@@ -249,7 +250,7 @@ print("locale-ok")
         raise AssertionError(
             f"PY-6 C-locale subprocess failed ({res.returncode}):\n{res.stdout}\n{res.stderr}"
         )
-    print("PASS PY-6 C-locale UTF-8 read and setup.py python_requires >= 3.9")
+    print("PASS PY-6 C-locale UTF-8 read and pyproject.toml requires-python >= 3.9")
 
 
 def test_py7_escaping():
