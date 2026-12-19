@@ -309,13 +309,13 @@ NODE_JS_IDS = (
     "na_frame", "align", "paint_trace", "cartoon_station", "station_faces",
     "math", "config", "msa_paired", "heatmap_resolve", "cyclic_partner",
     "cyclic_bench", "plugin_seam", "surface_mesher", "camera_state", "host_interface", "bcif",
-    "worker_pool", "bundles", "loaders",
+    "worker_pool", "bundles", "loaders", "gpu_state", "parsing_parity", "viewer_state",
 )
 
 NODE_PY_IDS = (
     "packaging", "heatmap_auto", "grid", "config_reads", "live_python",
     "parse_ligand", "contacts_forms", "plugin_state", "index", "paths",
-    "state_roundtrip",
+    "state_roundtrip", "python_core",
 )
 
 UI_IDS = (
@@ -349,6 +349,7 @@ GPU_IDS = (
     "frame_revisit", "export_html", "opacity", "default_object",
     "python_opacity", "named_object", "gpu_direct", "layers_browser",
     "showcase_sync_browser", "lifetime_browser", "clip_sync_draws_browser",
+    "station_integrated",
 )
 
 # Standalone tool scripts & libraries (not run as part of node/ui/gpu suites).
@@ -373,6 +374,7 @@ TOOL_SPECS = (
     ("na_bench", "na_bench.js", "node", ["node", "tests/na_bench.js"]),
     ("na_bench_py", "na_bench.py", "python", ["python3", "tests/na_bench.py"]),
     ("na_table", "na_table.py", "python", ["python3", "tests/na_table.py"]),
+    ("p2rank_showcase_bench", "p2rank_showcase_bench.py", "browser-gpu", ["python3", "tests/p2rank_showcase_bench.py"]),
     ("paint_order_audit", "paint_order_audit.js", "node", ["node", "tests/paint_order_audit.js"]),
     ("paint_order_bench", "paint_order_bench.js", "node", ["node", "tests/paint_order_bench.js"]),
     ("plddt_override", "plddt_override.py", "browser-ui", ["python3", "tests/plddt_override.py"]),
@@ -384,7 +386,6 @@ TOOL_SPECS = (
     ("ss_bench_py", "ss_bench.py", "python", ["python3", "tests/ss_bench.py"]),
     ("ss_legacy", "ss_legacy.js", "library", None),
     ("ss_tune", "ss_tune.js", "node", ["node", "tests/ss_tune.js"]),
-    ("station_integrated", "station_integrated.py", "python", ["python3", "tests/station_integrated.py"]),
     ("surface_bench", "surface_bench.js", "node", ["node", "tests/surface_bench.js", "--check-ref", "tests/baselines/surface_cpu_baseline.json"]),
     ("surface_gpu_bench", "surface_gpu_bench.py", "python", ["python3", "tests/surface_gpu_bench.py"]),
     ("test_absolute_focus", "test_absolute_focus.py", "browser-gpu", ["python3", "tests/test_absolute_focus.py"]),

@@ -151,6 +151,7 @@ scripts and the by-hand demonstrations; on anything else it is a question.
 | `gpu_mixed_style.py` | gpu | Two objects, two styles, one picture - and the depth buffer decides. |
 | `gpu_prototype.js` | tool | WebGL2 painter: accumulates every quad into one interleaved buffer and draws |
 | `gpu_recolour.py` | gpu | A colour change repaints the GPU mesh; it does not rebuild it. |
+| `gpu_state.js` | node | Node mock-WebGL2 tests for src/cartoon/paintgl.js and paintgl_layers*.js (TEST-5 + Wave 1 regressions). |
 | `gpu_stick_flat.py` | gpu | A preset that asks for FLAT gets flat SIDE CHAINS, without touching a knob. |
 | `gpu_tube_reuse.py` | gpu | An eye toggle in TUBE style comes back to the instance buffer it built. |
 | `grid.py` | node | A grid emits ONE output, and its viewers go live only once they are on it. |
@@ -197,6 +198,7 @@ scripts and the by-hand demonstrations; on anything else it is a question.
 | `opacity.py` | gpu | Ghosting a selection: it must change the picture and rebuild nothing. |
 | `opacity_2d.py` | ui | Ghosting a selection on the 2D PAINTER: a crossfade of two whole frames. |
 | `outline_sync.py` | gpu | DOES THE OUTLINE MOVE WITH THE SURFACE, FRAME BY FRAME THROUGH A PLAY? |
+| `p2rank_showcase_bench.py` | tool |  |
 | `packaging.py` | node | Every resource viewer.py opens must be in the wheel. |
 | `paint_order_audit.js` | tool | Paint-order audit, written once and plainly. |
 | `paint_order_bench.js` | tool | Comprehensive benchmark and regression tester for ribbon and side-chain paint ordering. |
@@ -206,6 +208,7 @@ scripts and the by-hand demonstrations; on anything else it is a question.
 | `panel_drag.py` | gpu | DRAGGING A STYLE CONTROL COSTS ONE BUILD, NOT ONE PER STEP. |
 | `panel_idle.py` | gpu | A PANEL WITH NOTHING NEW TO SHOW DOES NOTHING PER FRAME. |
 | `parse_ligand.py` | node | A RIBOSE IS NOT A NUCLEOTIDE ON ITS OWN. |
+| `parsing_parity.js` | node | PARSING PARITY SUITE (PARSE-1..12) |
 | `paths.py` | node | Every repo path named in a comment or a doc must exist. |
 | `pick_empty.py` | ui | Clicking the viewer with every object switched off must select nothing. |
 | `pick_index.py` | gpu | THE PICK INDEX MUST ANSWER WHAT THE SCAN ANSWERS, POINT BY POINT. |
@@ -215,6 +218,7 @@ scripts and the by-hand demonstrations; on anything else it is a question.
 | `plugin_browser.py` | gpu | A plugin's wireframe in a REAL browser: both painters, capture, rotation, the key. |
 | `plugin_seam.js` | node | THE PLUGIN SEAM on the 2D painter: registry, render(), paint2d - no browser. |
 | `plugin_state.py` | node | Plugin payloads through the Python side: add, save_state, load_state, the page. |
+| `python_core.py` | node | Regression checks for Python packaging, downloads, locale encoding, and HTML/JS escaping. |
 | `python_multi.py` | ui | WHAT PYTHON ASKS FOR, AND WHETHER THE PAGE DOES IT. |
 | `python_opacity.py` | gpu | set_opacity from Python: does it reach the picture, and survive a session? |
 | `python_page.py` | ui | The PYTHON api's own page, with two objects, checked in a real browser. |
@@ -259,7 +263,7 @@ scripts and the by-hand demonstrations; on anything else it is a question.
 | `station_faces.js` | node | EVERY RIBBON FACE IS (a piece, a station, a surface) - the other half of |
 | `station_foldcuts.py` | gpu | What dropping the orientation-fold cuts costs, and what it buys. |
 | `station_frames.py` | gpu | What a trajectory step costs when only the stations are uploaded. |
-| `station_integrated.py` | tool | THE STATION PATH END TO END - AN INSTRUMENT NOW, NOT A GATE. |
+| `station_integrated.py` | gpu | End-to-end station fast-path gate across protein and nucleic trajectories. |
 | `station_ligand.py` | gpu | A ligand does not cost the trajectory fast path. |
 | `station_overlay.py` | gpu | What is drawn ON TOP of the canvas follows the station fast path. |
 | `station_pixels.py` | gpu | The station path draws the same picture. |
@@ -280,6 +284,7 @@ scripts and the by-hand demonstrations; on anything else it is a question.
 | `test_absolute_focus.py` | tool | ABSOLUTE FOCUS TEST: Compares renders before entering focus mode directly against |
 | `topology_survey.py` | gpu | WHICH CONTROLS ACTUALLY CHANGE THE MESH'S TOPOLOGY, and which only move it. |
 | `unknown_nucleotides.js` | node | THE DICTIONARY'S UNKNOWN NUCLEOTIDES, DN AND N, ARE NUCLEIC. |
+| `viewer_state.js` | node | Comprehensive tests for Viewer state, Object API, updateFrameInPlace, session camera reset, |
 | `weld_open.py` | gpu | A WELD ACROSS A COLLAPSED STATION MUST NOT OUTLIVE THE COLLAPSE. |
 | `worker_pool.js` | node | Node test suite for src/io/worker_pool.js: |
 

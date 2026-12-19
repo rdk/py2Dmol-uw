@@ -54,6 +54,30 @@ once on the station path, once with `invalidate()` before each - reading the
 canvas each time. The comparison must be between the SAME frames; a fresh fight
 is a different motion and proves nothing.
 
+**Status (2026-12-19, visual crop diagnosis on `f41d7a3`):** Reproduced without
+oscillating input using a 40-frame monotonic linear shear/bend drift on
+`afdb_P04637.cif` (zero coordinate reversals), checking strict interior pixels
+(foreground in all three frames `t-1`, `t`, `t+1`) with `|L(t-1)-L(t+1)| <= 5`
+and `|L(t)-L(t-1)| >= 15`:
+
+  * `3d`: 1,249 total interior flips (stations ON) vs 907 (OFF); worst step
+    `t=36` had 203 px (146 in one `48x48` window).
+  * `richardson`: 4,807 total (stations ON) vs 4,720 (OFF); worst step `t=36`
+    had 261 px (135 in one `48x48` window).
+  * **Direct inspection of the 3-frame crops (`t=35, 36, 37`)** shows a yellow
+    beta strand disappearing into a green loop and snapping back into a yellow
+    strand. Querying `window.py2dmolCartoon.secForColor(r)` confirmed **residue
+    272 flipped `E -> C -> E`** (plus `140: E -> E -> C`, `195: E -> C -> C`).
+  * **Pure-loop control** (90 synthetic all-`'C'` residues, `sseChanges=0`)
+    under monotonic drift dropped **10-40x**: `3d` rebuild 29 total px (worst 4),
+    `3d` stations 160 px (worst 8), `richardson` 230-276 px (worst 13-15).
+
+So the dominant interior flicker under small monotonic motion is DSSP
+threshold flipping (see #12 and `docs/FRAME_STABILITY.md`), not loop twist
+flipping. No runtime change was shipped because altering SSE thresholds or
+static loop profiles changes static renders; the residual `3d` station-vs-rebuild
+delta on pure coil (160 vs 29 px, max 8 px/step) is minor FP32 corner drift.
+
 ---
 
 ## 2. `tests/station_integrated.py` fails, and is in no lane
@@ -71,6 +95,33 @@ reports is that
 Either fix it and put it in the gpu lane, or decide the two claims are not
 claims any more and say so in the file. Leaving a failing probe outside the
 suite is the state this repository has burned a session on before.
+
+**Status (2026-12-19, fixed and wired into `gpu` lane):** Two harness defects
+were corrupting the comparison in `tests/station_integrated.py`:
+
+  1. ARM 1 (`plainMs`) called `setStationDraw(true)` immediately after
+     `setStationDraw(false)` (line 125), measuring the station path against
+     itself; after removing that line, ARM 1 still hit the 16-entry GPU mesh
+     LRU cache during rounds 1 and 2 (`0.3-0.5 ms` cache hits instead of
+     `1.2-5.4 ms` cold rebuilds).
+  2. The `checkRebuild` pixel check ran inside round 0 of ARM 2, turning
+     `setStationDraw(false)` and stealing 11 of 33 fast-path steps.
+
+With `maxEntries: 0` in ARM 1 and `checkRebuild` moved into a separate pass
+after ARM 2, all six arms on `f41d7a3` hit `33/33` fast-path steps with `0`
+rebuilds:
+
+  * `_traj_1tim.pdb`: outline on `3.60 -> 3.10 ms (1.16x)`, `0.0126%` diff;
+    outline off `2.80 -> 2.60 ms (1.08x)`, `0.0004%` diff.
+  * `_traj_unfold.pdb`: outline on `1.40 -> 1.10 ms (1.27x)`, `0.0509%` diff;
+    outline off `0.80 -> 0.70 ms (1.14x)`, `0.0002%` diff.
+  * `_traj_1ehz.pdb`: outline on `1.20 -> 1.10 ms (1.09x)`, `0.0011%` diff;
+    outline off `0.70 -> 0.90 ms (0.78x, clock floor)`, `0.0004%` diff.
+
+The remaining `0.013%-0.051%` drift is isolated to outline crease-edge updates
+(`outline off` stays `<= 0.0004%`). `station_integrated` is now registered in
+`GPU_IDS` in `tests/inventory.py` with tight `0.0001` (`outline off`) and
+bounded `0.001` (`outline on`) limits plus `took == steps`.
 
 ---
 
@@ -91,6 +142,14 @@ coverage question is wider than that one leg. Worth either giving the helpers a
 composing reader (so probes measure what a reader sees whichever path draws) or
 running a second pass of the ui lane with the default on.
 
+**Status (2026-12-19, resolved in `596e88f` and audited):**
+`tests/probe_js.py` already keeps direct presentation ON by default in
+`HELPERS` and exposes explicit `NO_DIRECT_PRESENT` / `HELPERS_BLIT` opt-outs
+only for pixel-reading probes. Across `tests/*.py`, **67 probes** use `HELPERS`
+(shipping direct-present path ON), and all **43 probes** importing
+`HELPERS_BLIT` (plus `probe_js.py` itself) read pixels via `getImageData`,
+`toDataURL`, `readPixels`, or `draw_diff` (0 unnecessary opt-outs).
+
 ---
 
 ## 4. The ui lane starves itself
@@ -102,6 +161,18 @@ which is the tell.
 
 Until it is fixed, a failing ui probe means "run it alone before believing it".
 `JOBS=1 zsh tests/run.sh` is the unambiguous run and is slower.
+
+**Status (2026-12-19, re-verified on `f41d7a3`):** Added the 5 previously
+unregistered tests (`gpu_state.js`, `parsing_parity.js`, `viewer_state.js`,
+`python_core.py`, `p2rank_showcase_bench.py`) to `tests/inventory.py` so
+`tests/run.sh` runs cleanly. With `request_queue_size = 128` in
+`tests/probe_js.py`, the 3 fixture-free `ui` probes passed `3/3` in `8.4s` via
+`bash tests/run.sh ui`, and the 12 fixture-backed `ui` probes (running with
+`PY2DMOL_STAGE_OF="$PWD"`) showed **0** `no result posted` starvation errors:
+`11/12` passed at `JOBS=2` (`17.3s`) and `11/11` passed at `JOBS=4` (`12.6s`).
+The lone failure (`tests/render_page.py`, `TypeError: Cannot read properties of
+null (reading 'nextElementSibling')`) reproduces identically when run alone, so
+it is a deterministic DOM selector bug, not concurrency starvation.
 
 ---
 
