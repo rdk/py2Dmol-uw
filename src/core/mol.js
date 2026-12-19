@@ -6820,7 +6820,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             return null;
         }
 
-        // Check if current object has scatter data
+        // Check if an object has scatter data (or scatter is explicitly enabled for the active object)
         objectHasScatter(objectName = null) {
             const name = objectName || this.currentObjectName;
             if (!name || !this.objectsData[name]) {
@@ -6828,20 +6828,25 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             }
 
             const object = this.objectsData[name];
-            if (!object.frames || object.frames.length === 0) {
-                return false;
-            }
+            const frames = object.frames || [];
 
             // Check if any frame has valid scatter data (directly or via inheritance)
             let lastScatter = null;
-            for (let i = 0; i < object.frames.length; i++) {
-                const frame = object.frames[i];
+            for (let i = 0; i < frames.length; i++) {
+                const frame = frames[i];
                 const scatterPoint = frame.scatter !== undefined ? frame.scatter : lastScatter;
 
                 if (scatterPoint && Array.isArray(scatterPoint) && scatterPoint.length === 2) {
                     return true;
                 }
                 lastScatter = scatterPoint;
+            }
+
+            // If no scatter data but scatter is explicitly enabled in config (e.g., viewer.py with scatter=True),
+            // show empty scatter plot waiting for data on the active object
+            if ((!objectName || name === this.currentObjectName)
+                && this.config && this.config.scatter && this.config.scatter.enabled) {
+                return true;
             }
             return false;
         }
@@ -6917,33 +6922,6 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             }
 
             this.scatterRenderer.render();
-        }
-
-        // Check if scatter should be visible
-        objectHasScatter() {
-            if (!this.currentObjectName || !this.objectsData[this.currentObjectName]) {
-                return false;
-            }
-
-            const obj = this.objectsData[this.currentObjectName];
-            const frames = obj.frames || [];
-
-            // Check if there's actual scatter data in any frame
-            const hasScatterData = frames.some(frame => frame.scatter && frame.scatter.length === 2);
-
-            // If there's actual scatter data, show it
-            if (hasScatterData) {
-                return true;
-            }
-
-            // If no scatter data but scatter is explicitly enabled in config (e.g., viewer.py with scatter=True),
-            // show empty scatter plot waiting for data
-            if (this.config && this.config.scatter && this.config.scatter.enabled) {
-                return true;
-            }
-
-            // No scatter data and not explicitly enabled
-            return false;
         }
 
         // Update scatter container visibility based on current object's scatter data

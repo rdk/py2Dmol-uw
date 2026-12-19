@@ -294,9 +294,10 @@ OWNER_GROUPS = {
 }
 
 GATE_ALL = frozenset({
-    "bundles", "surface_mesher", "worker_pool", "camera_state", "host_interface", "smoke", "bcif",
-    "loaders", "packaging", "layers_browser", "showcase_sync_browser", "lifetime_browser",
-    "clip_sync_draws_browser",
+    "bundles", "surface_mesher", "worker_pool", "camera_state", "host_interface", "viewer_state",
+    "gpu_state", "smoke", "bcif", "parsing_parity", "loaders", "packaging", "python_core",
+    "layers_browser", "showcase_sync_browser", "lifetime_browser", "clip_sync_draws_browser",
+    "live_python",
 })
 GATE_FAST = frozenset({
     "bundles", "surface_mesher", "worker_pool", "camera_state", "host_interface", "smoke", "bcif",

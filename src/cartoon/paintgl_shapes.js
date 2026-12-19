@@ -104,7 +104,7 @@ function _ownerKey(renderer, id) {
 function _orthoBasis(ux, uy, uz) {
     const ax = Math.abs(ux) < 0.85 ? 1 : 0;
     const ay = Math.abs(ux) < 0.85 ? 0 : 1;
-    let vx = uy * 0 - uz * ay, vy = uz * ax - ux * 0, vz = ux * ay - uy * ax;
+    let vx = -uz * ay, vy = uz * ax, vz = ux * ay - uy * ax;
     const vl = Math.hypot(vx, vy, vz) || 1;
     vx /= vl; vy /= vl; vz /= vl;
     const wx = uy * vz - uz * vy, wy = uz * vx - ux * vz, wz = ux * vy - uy * vx;

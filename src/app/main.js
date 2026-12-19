@@ -1469,27 +1469,25 @@ async function addMetadataToExistingObject({ msaFiles, jsonFiles, contactFiles, 
     }
 
     // Process contact files
-    if (contactFiles.length > 0) {
-        for (const contactFile of contactFiles) {
-            try {
-                const text = await contactFile.readAsync("text");
-                const contacts = parseContactsFile(text);
+    for (const contactFile of contactFiles) {
+        try {
+            const text = await contactFile.readAsync("text");
+            const contacts = parseContactsFile(text);
 
-                if (contacts.length > 0) {
-                    // Clear any existing contacts and replace with new ones
-                    object.contacts = contacts;
-                    // Invalidate segment cache so contacts are regenerated
-                    renderer.cachedSegmentIndices = null;
-                    const currentFrame = renderer.currentFrame;
-                    renderer.setFrame(currentFrame);
-                    metadataAdded.push(`${contacts.length} contact(s) from ${contactFile.name}`);
-                } else {
-                    const errorMsg = `Warning: No valid contacts found in ${contactFile.name}. Expected format: "0 30 1.0" or "A 10 B 50 0.5" (weight required). Optional color: "0 30 1.0 red" or "A 10 B 50 0.5 yellow". Lines starting with # are comments.`;
-                    setStatus(errorMsg, true);
-                }
-            } catch (e) {
-                setStatus(`Error processing contacts file ${contactFile.name}: ${e.message}`, true);
+            if (contacts.length > 0) {
+                // Clear any existing contacts and replace with new ones
+                object.contacts = contacts;
+                // Invalidate segment cache so contacts are regenerated
+                renderer.cachedSegmentIndices = null;
+                const currentFrame = renderer.currentFrame;
+                renderer.setFrame(currentFrame);
+                metadataAdded.push(`${contacts.length} contact(s) from ${contactFile.name}`);
+            } else {
+                const errorMsg = `Warning: No valid contacts found in ${contactFile.name}. Expected format: "0 30 1.0" or "A 10 B 50 0.5" (weight required). Optional color: "0 30 1.0 red" or "A 10 B 50 0.5 yellow". Lines starting with # are comments.`;
+                setStatus(errorMsg, true);
             }
+        } catch (e) {
+            setStatus(`Error processing contacts file ${contactFile.name}: ${e.message}`, true);
         }
     }
 
@@ -1552,7 +1550,7 @@ async function buildPendingObject(text, name, paeData, targetObjectName, tempBat
             structConn = parseResult.structConn || null;
         }
 
-        if (!models || models.length === 0 || models.every(m => m.length === 0)) {
+        if (!models || models.every(m => m.length === 0)) {
             throw new Error(`Could not parse any models or atoms from ${name}.`);
         }
 
@@ -2623,16 +2621,6 @@ function clearAllObjects() {
 
     // Use viewer's comprehensive reset method
     if (viewerApi && viewerApi.renderer) {
-        try {
-            viewerApi.renderer.resetAll();
-            // Reset status message
-            setStatus(readyStatus());
-        } catch (e) {
-            console.error("Failed to reset viewer:", e);
-            setStatus("Error: Failed to reset viewer. See console.", true);
-        }
-    } else if (viewerApi && viewerApi.renderer) {
-        // Fallback: use renderer method directly
         try {
             viewerApi.renderer.resetAll();
             // Reset status message
@@ -4318,9 +4306,8 @@ async function processFiles(files, loadAsFrames, groupName = null) {
 
     // Now process all the extracted files in parallel
     const jsonContentsMap = new Map();
-    const jsonLoadPromises = jsonFileDataArray.map(({ file: jsonFile, text: jsonText, error }) => new Promise(async (resolve) => {
+    const jsonLoadPromises = jsonFileDataArray.map(async ({ file: jsonFile, text: jsonText, error }) => {
         if (error || !jsonText) {
-            resolve();
             return;
         }
 
@@ -4350,8 +4337,7 @@ async function processFiles(files, loadAsFrames, groupName = null) {
         } catch (e) {
             console.warn(`Failed to parse JSON file ${jsonFile.name}:`, e);
         }
-        resolve();
-    }));
+    });
 
     await Promise.all(jsonLoadPromises);
 
@@ -4531,39 +4517,37 @@ async function processFiles(files, loadAsFrames, groupName = null) {
     }
 
     // Process contact files and add to objects
-    if (contactFiles.length > 0) {
-        for (const contactFile of contactFiles) {
-            try {
-                const text = await contactFile.readAsync("text");
-                const contacts = parseContactsFile(text);
+    for (const contactFile of contactFiles) {
+        try {
+            const text = await contactFile.readAsync("text");
+            const contacts = parseContactsFile(text);
 
-                if (contacts.length > 0) {
-                    // Try to match contact file to structure by name
-                    const contactBaseName = contactFile.name.replace(/\.cst$/i, '').toLowerCase();
-                    const matchingObject = tempBatch.find(obj => {
-                        const objNameLower = obj.name.toLowerCase();
-                        return objNameLower.includes(contactBaseName) ||
-                            contactBaseName.includes(objNameLower) ||
-                            structureFiles.some(sf => {
-                                const sfBase = sf.name.replace(/\.(cif|pdb|ent)$/i, '').toLowerCase();
-                                return contactBaseName.includes(sfBase) || sfBase.includes(contactBaseName);
-                            });
-                    });
+            if (contacts.length > 0) {
+                // Try to match contact file to structure by name
+                const contactBaseName = contactFile.name.replace(/\.cst$/i, '').toLowerCase();
+                const matchingObject = tempBatch.find(obj => {
+                    const objNameLower = obj.name.toLowerCase();
+                    return objNameLower.includes(contactBaseName) ||
+                        contactBaseName.includes(objNameLower) ||
+                        structureFiles.some(sf => {
+                            const sfBase = sf.name.replace(/\.(cif|pdb|ent)$/i, '').toLowerCase();
+                            return contactBaseName.includes(sfBase) || sfBase.includes(contactBaseName);
+                        });
+                });
 
-                    if (matchingObject) {
-                        // Clear any existing contacts and replace with new ones
-                        matchingObject.contacts = contacts;
-                    } else if (tempBatch.length > 0) {
-                        // If no match, add to last object
-                        const lastObject = tempBatch[tempBatch.length - 1];
-                        lastObject.contacts = contacts;
-                    }
-
-                    // Note: Cache will be invalidated when applyPendingObjects() processes the object
+                if (matchingObject) {
+                    // Clear any existing contacts and replace with new ones
+                    matchingObject.contacts = contacts;
+                } else if (tempBatch.length > 0) {
+                    // If no match, add to last object
+                    const lastObject = tempBatch[tempBatch.length - 1];
+                    lastObject.contacts = contacts;
                 }
-            } catch (e) {
-                setStatus(`Error processing contacts file ${contactFile.name}: ${e.message}`, true);
+
+                // Note: Cache will be invalidated when applyPendingObjects() processes the object
             }
+        } catch (e) {
+            setStatus(`Error processing contacts file ${contactFile.name}: ${e.message}`, true);
         }
     }
 

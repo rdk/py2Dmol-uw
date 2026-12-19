@@ -185,6 +185,7 @@ SimpleCanvas2SVG.prototype.clearRect = function () {
 // NO LOOKBEHIND: Safari before 16.4 cannot PARSE one, and a regex literal is parsed with the whole bundle, so
 // `(?<!...)` here took the entire viewer down on those browsers. A valid pair is matched as its own
 // alternative and kept; alternation tries it first, so only an unpaired surrogate reaches the last one.
+// oxlint-disable-next-line no-control-regex
 const XML_BAD = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]|[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g;
 function xmlSafe(text) { return String(text).replace(XML_BAD, m => (m.length === 2 ? m : '')); }
 

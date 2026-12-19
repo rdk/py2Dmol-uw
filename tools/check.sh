@@ -36,47 +36,82 @@ fi
 # The checkout this copy was made from: the sibling checkouts are beside it.
 REAL_ROOT="$PY2DMOL_STAGE_OF"
 
-echo "[1/8] Typography & cursor hygiene"
-python3 - <<'PY'
-import pathlib, re, sys
+echo "[1/8] Typography, cursor & lint hygiene"
+python3 - "$REAL_ROOT" <<'PY'
+import pathlib, re, subprocess, sys
 
+real_root = sys.argv[1]
 root = pathlib.Path(".")
-em_targets = [
-    root / "AGENTS.md",
-    root / "docs/PERFORMANCE_ONBOARDING.md",
-    root / "docs/SURFACE_PERFORMANCE.md",
-    *sorted((root / ".agents").rglob("*")),
-    *sorted((root / "examples").glob("*.html")),
-    root / "src/parts/camera.js",
-    root / "src/parts/interaction.js",
-    root / "src/parts/embed.js",
-    root / "src/cartoon/paintgl_shaders.js",
-    root / "tools/bench.sh",
-    root / "tools/check.sh",
-    root / "tools/staged.sh",
-    root / "tests/camera_state.js",
-    root / "tests/gpu_state.js",
-    root / "tests/host_interface.js",
-    root / "tests/lib/mock_gl.js",
-    root / "tests/python_core.py",
-    root / "tests/parsing_parity.js",
-    root / "tests/showcase_sync_browser.py",
-]
+
+# Pre-existing legacy docs/notes/lab-HTML and vendored TM-align with historical U+2014 em-dashes.
+# New or cleaned files must stay plain ASCII without U+2014.
+HISTORICAL_EM_DASH_ALLOWLIST = {
+    "CHANGELOG.md",
+    "README.md",
+    "docs/DRAW_GRAPH.md",
+    "docs/FOCUS_EXIT_FACES.md",
+    "docs/FOCUS_REBUILD.md",
+    "docs/FRAME_STABILITY.md",
+    "docs/MULTI_OBJECT_PLAN.md",
+    "docs/OPEN_WORK.md",
+    "docs/PAINT_ORDER.md",
+    "docs/SELECTION_MARK.md",
+    "docs/STATION_MESH_PAIRING.md",
+    "docs/technical_readme.md",
+    "src/align/align.js",
+    "tests/GPU3D_HANDOFF.md",
+    "tests/GPU3D_NOTES.md",
+    "tests/PERF_NOTES.md",
+    "tests/README.md",
+    "tests/gpu3d_lab.html",
+    "tests/gpu3d_view.html",
+    "tests/paint_order_lab.html",
+}
+
+TEXT_EXTS = (".js", ".mjs", ".py", ".sh", ".html", ".css", ".md", ".yml", ".yaml", ".ts", ".toml")
+r = subprocess.run(["git", "-C", real_root, "ls-files"], capture_output=True, text=True)
+if r.returncode != 0 or not r.stdout.strip():
+    sys.exit(f"git ls-files failed for {real_root}: {r.stderr.strip()[:200]}")
+tracked = [f.strip() for f in r.stdout.splitlines() if f.strip()]
+tracked_set = set(tracked)
+
 bad = []
-for p in em_targets:
+for stale in sorted(HISTORICAL_EM_DASH_ALLOWLIST - tracked_set):
+    bad.append(f"HISTORICAL_EM_DASH_ALLOWLIST has missing file: {stale}")
+
+for rel in tracked:
+    if not rel.endswith(TEXT_EXTS) or rel.endswith(".min.js"):
+        continue
+    p = root / rel
     if not p.is_file():
         continue
     text = p.read_text(encoding="utf-8", errors="ignore")
-    for idx, line in enumerate(text.splitlines(), 1):
-        if "\u2014" in line:
-            bad.append(f"{p}:{idx}: contains U+2014 em-dash")
-        if p.parent.name == "examples" and re.search(r"cursor\s*:\s*help", line):
-            bad.append(f"{p}:{idx}: contains cursor: help")
+    if rel not in HISTORICAL_EM_DASH_ALLOWLIST and "\u2014" in text:
+        for idx, line in enumerate(text.splitlines(), 1):
+            if "\u2014" in line:
+                bad.append(f"{rel}:{idx}: contains U+2014 em-dash")
+                break
+    if rel.startswith("examples/") and rel.endswith((".html", ".css", ".js")):
+        for idx, line in enumerate(text.splitlines(), 1):
+            if re.search(r"cursor\s*:\s*help", line):
+                bad.append(f"{rel}:{idx}: contains cursor: help")
+
 if bad:
     print("\n".join(bad), file=sys.stderr)
     sys.exit(1)
-print("  hygiene: ok")
+print(f"  hygiene: ok ({len(tracked)} tracked files scanned)")
 PY
+
+OXLINT_BIN="$REAL_ROOT/node_modules/.bin/oxlint"
+if [ ! -x "$OXLINT_BIN" ] && [ -x "$ROOT/node_modules/.bin/oxlint" ]; then
+  OXLINT_BIN="$ROOT/node_modules/.bin/oxlint"
+fi
+if [ -x "$OXLINT_BIN" ]; then
+  "$OXLINT_BIN" -c .oxlintrc.json src/
+else
+  echo "  FAIL: oxlint binary not found (run npm ci)" >&2
+  exit 1
+fi
 
 echo "[2/8] Bundle manifest check"
 python3 tools/bundle.py check

@@ -26,6 +26,7 @@ implementation_plan.md
 # that are committed; `npx terser` took whatever the registry served that day.
 !/package.json
 !/package-lock.json
+!/.oxlintrc.json
 node_modules
 *.egg-info/
 

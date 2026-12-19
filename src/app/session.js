@@ -410,7 +410,7 @@ function buildViewerState() {
         // readers, rather than two sets that disagree.
         const savedConfig = window.viewerConfig
             ? JSON.parse(JSON.stringify(window.viewerConfig)) : {};
-        savedConfig.rendering = { ...(savedConfig.rendering || {}),
+        savedConfig.rendering = { ...savedConfig.rendering,
             style: viewerState.style,
             preset: viewerState.preset,
             thickness: viewerState.thickness,
@@ -427,7 +427,7 @@ function buildViewerState() {
             shadow: viewerState.shadow_enabled,
             ortho: viewerState.ortho_slider_value,
         };
-        savedConfig.color = { ...(savedConfig.color || {}),
+        savedConfig.color = { ...savedConfig.color,
             mode: viewerState.color_mode,
             colorblind: viewerState.colorblind_mode,
         };
@@ -1279,7 +1279,7 @@ async function loadViewerState(stateData, options = {}) {
 
                         // Rebuild sequence view and update UI first
                         window.SEQ?.buildView();
-                        // (no defaulting here — renderer already restored the object's saved selection)
+                        // (no defaulting here - renderer already restored the object's saved selection)
                         updateObjectNavigationButtons();
 
                         // Restore MSA state and load MSA data into viewer

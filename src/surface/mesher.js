@@ -240,7 +240,7 @@ function _py2dmolInitSurfaceMesher() {
                 }
                 if (Math.hypot(nx, ny, nz) < 1e-4) {
                     const sx = Math.abs(ux) < 0.8 ? 1 : 0, sy = Math.abs(ux) < 0.8 ? 0 : 1;
-                    nx = uy * 0 - uz * sy; ny = uz * sx - ux * 0; nz = ux * sy - uy * sx;
+                    nx = -uz * sy; ny = uz * sx; nz = ux * sy - uy * sx;
                 }
                 const nl = Math.hypot(nx, ny, nz) || 1;
                 nx /= nl; ny /= nl; nz /= nl;
@@ -268,7 +268,7 @@ function _py2dmolInitSurfaceMesher() {
                 const uy = (tmp[1] - tmpPrev[1]) / dPrev;
                 const uz = (tmp[2] - tmpPrev[2]) / dPrev;
                 const sx = Math.abs(ux) < 0.8 ? 1 : 0, sy = Math.abs(ux) < 0.8 ? 0 : 1;
-                let nx = uy * 0 - uz * sy, ny = uz * sx - ux * 0, nz = ux * sy - uy * sx;
+                let nx = -uz * sy, ny = uz * sx, nz = ux * sy - uy * sx;
                 const nl = Math.hypot(nx, ny, nz) || 1;
                 nx /= nl; ny /= nl; nz /= nl;
                 const bx = (ny * uz - nz * uy) * mirrorSign;

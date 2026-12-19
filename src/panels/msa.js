@@ -3741,7 +3741,7 @@
             totalWidth,
             contentPadding: resolvedPadding,
             ...(totalHeight !== undefined && { totalHeight }),
-            ...(additionalCanvasData || {})
+            ...additionalCanvasData
         };
         canvasData.ctx.scale(DPI_MULTIPLIER, DPI_MULTIPLIER);
 

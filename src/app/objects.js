@@ -539,7 +539,7 @@ function handleObjectChange() {
 
     // Rebuild sequence view for the new object
     window.SEQ?.buildView();
-    // (no defaulting here — renderer already restored the object's saved selection)
+    // (no defaulting here - renderer already restored the object's saved selection)
 
     // Update MSA chain selector and container visibility for index.html
     if (window.updateMSAChainSelectorIndex) {
