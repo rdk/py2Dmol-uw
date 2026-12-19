@@ -171,8 +171,10 @@ unregistered tests (`gpu_state.js`, `parsing_parity.js`, `viewer_state.js`,
 `PY2DMOL_STAGE_OF="$PWD"`) showed **0** `no result posted` starvation errors:
 `11/12` passed at `JOBS=2` (`17.3s`) and `11/11` passed at `JOBS=4` (`12.6s`).
 The lone failure (`tests/render_page.py`, `TypeError: Cannot read properties of
-null (reading 'nextElementSibling')`) reproduces identically when run alone, so
-it is a deterministic DOM selector bug, not concurrency starvation.
+null (reading 'nextElementSibling')`) reproduced identically when run alone
+because `render.html` and `tests/render_page.py` queried `#canvas` instead of
+`canvas[data-py2dmol-canvas]`; both selectors are now fixed (`12/12`
+fixture-backed `ui` probes green).
 
 ---
 

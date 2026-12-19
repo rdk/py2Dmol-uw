@@ -227,7 +227,7 @@ def main():
         # canvas's own corner is the measurement - the checker behind it is
         # only visible THROUGH a transparent canvas.
         corner = """(() => {
-            const cv = document.getElementById('viewer').querySelector('#canvas');
+            const cv = document.getElementById('viewer').querySelector('canvas[data-py2dmol-canvas], #canvas');
             // the GPU painter's layer under the canvas carries the paper by
             // default (cartoon/paintgl.js, direct presentation): read together
             const layer = cv.nextElementSibling && cv.nextElementSibling.tagName === 'CANVAS' ? cv.nextElementSibling : null;

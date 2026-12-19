@@ -1009,6 +1009,26 @@
   }
 
   const DEMO_CIF = makeShowcaseCIF();
+  let DEMO_FRAMES_LITE = null;
+  let DEMO_FRAMES_HEAVY = null;
+  function getDemoFrames(keepHeavy) {
+    if (keepHeavy) {
+      if (!DEMO_FRAMES_HEAVY) {
+        DEMO_FRAMES_HEAVY = py2Dmol.framesFromText(DEMO_CIF, { keepHeavyAtoms: true });
+      }
+      return DEMO_FRAMES_HEAVY;
+    }
+    if (!DEMO_FRAMES_LITE) {
+      DEMO_FRAMES_LITE = py2Dmol.framesFromText(DEMO_CIF, { keepHeavyAtoms: false });
+    }
+    return DEMO_FRAMES_LITE;
+  }
+  function isNearViewport(el, marginPx) {
+    if (!el || typeof el.getBoundingClientRect !== 'function') return false;
+    const r = el.getBoundingClientRect();
+    const m = marginPx == null ? 120 : marginPx;
+    return r.bottom >= -m && r.top <= (window.innerHeight || 900) + m;
+  }
   const allViewers = [];
   const recipeViewers = [];
   const RECIPE_MINI_W = 320;
@@ -1168,7 +1188,8 @@
           if (!entry || entry.viewer) return;
           const bg = isDarkTheme ? 'black' : 'white';
           const cif = cifProvider ? cifProvider() : DEMO_CIF;
-          const mv = py2Dmol.show(entry.host, cif, {
+          const frameInput = cif === DEMO_CIF ? getDemoFrames(!!r.keepHeavyAtoms) : cif;
+          const mv = py2Dmol.show(entry.host, frameInput, {
             width: RECIPE_MINI_W,
             height: RECIPE_MINI_H,
             bg,
@@ -1181,7 +1202,7 @@
           });
           entry.viewer = mv;
           const themeHook = () => { if (r.onTheme) r.onTheme(mv); };
-          recipeViewers.push({ viewer: mv, onTheme: themeHook });
+          recipeViewers.push({ viewer: mv, host: entry.host, onTheme: themeHook });
           await r.setup(mv);
           mv.render('recipe-init');
         });
@@ -1552,7 +1573,8 @@
       vSurf.dispose();
     }
     wrap.innerHTML = '';
-    vSurf = py2Dmol.show(wrap, text, showOpts(wrap, {
+    const surfInput = text === DEMO_CIF ? getDemoFrames(!!surfCfg.keepHeavyAtoms) : text;
+    vSurf = py2Dmol.show(wrap, surfInput, showOpts(wrap, {
       height: wrap.clientHeight || 430,
       keepHeavyAtoms: surfCfg.keepHeavyAtoms,
     }));
@@ -2094,7 +2116,7 @@
 
   async function mountCloudViewer() {
     const wrap = document.getElementById('v-cloud');
-    vCloud = py2Dmol.show(wrap, DEMO_CIF, showOpts(wrap, {
+    vCloud = py2Dmol.show(wrap, getDemoFrames(false), showOpts(wrap, {
       height: wrap.clientHeight || 430,
     }));
     allViewers.push(vCloud);
@@ -2367,8 +2389,9 @@
     });
     const wA = document.getElementById('v-cam-a');
     const wB = document.getElementById('v-cam-b');
-    vCamA = py2Dmol.show(wA, DEMO_CIF, dualOpts(wA));
-    vCamB = py2Dmol.show(wB, DEMO_CIF, dualOpts(wB));
+    const dualFrames = getDemoFrames(false);
+    vCamA = py2Dmol.show(wA, dualFrames, dualOpts(wA));
+    vCamB = py2Dmol.show(wB, dualFrames, dualOpts(wB));
     allViewers.push(vCamA, vCamB);
     applyCartoonStyleColor(vCamA, 'steel');
     applyCartoonStyleColor(vCamB, 'steel');
@@ -2507,7 +2530,7 @@
     const wantSc = document.getElementById('alignSidechains').checked;
     const wantSurf = document.getElementById('alignSurface').checked;
 
-    const frames = py2Dmol.framesFromText(DEMO_CIF, { keepHeavyAtoms: true });
+    const frames = getDemoFrames(true);
     const refFrame = frames[0];
     alignSpinPhase += 0.7;
     const a = alignSpinPhase;
@@ -2542,7 +2565,7 @@
     const rmsd = Math.sqrt(sumSq / Math.max(1, protIdx.length));
 
     if (!vAlign) {
-      vAlign = py2Dmol.show(wrap, DEMO_CIF, showOpts(wrap, {
+      vAlign = py2Dmol.show(wrap, frames, showOpts(wrap, {
         keepHeavyAtoms: true,
       }));
       allViewers.push(vAlign);
@@ -2696,43 +2719,121 @@
     updateAlignCodeSnippet();
   }
 
-  // Theme switch updates main and recipe mini-viewers cleanly
-  document.getElementById('btnThemeToggle').addEventListener('click', () => {
+  // Progressive theme switch: near-viewport viewers update immediately,
+  // off-screen main viewers and mounted recipe cards chunk across rAF (< 8 ms).
+  let themeToggleGen = 0;
+  document.getElementById('btnThemeToggle').addEventListener('click', async () => {
+    const myGen = ++themeToggleGen;
     isDarkTheme = !isDarkTheme;
-    document.body.classList.toggle('light', !isDarkTheme);
-    document.getElementById('btnThemeToggle').textContent = isDarkTheme ? 'Switch to Light Theme' : 'Switch to Dark Theme';
-    for (const v of allViewers) applyViewerTheme(v, isDarkTheme);
+    const darkNow = isDarkTheme;
+    document.body.classList.toggle('light', !darkNow);
+    document.getElementById('btnThemeToggle').textContent = darkNow ? 'Switch to Light Theme' : 'Switch to Dark Theme';
     const glassHex = glassSteelHex();
+
+    const jobs = [];
     if (vSurf) {
-      applyCartoonStyleColor(vSurf, surfCfg.cartoonColor);
-      if (surfCfg.colorMode === 'solid') {
-        vSurf.updateSurfaceStyle({
-          solidColor: getSurfSolidHex(surfCfg.style),
-          clipCapColor: isDarkTheme ? '#3b4a62' : '#d8e0ec',
-        });
-      }
-      if (surfCfg.clipPlane && vSurf.setClipPlane) {
-        vSurf.setClipPlane({ normal: [0, 0, -1], cap: 'planar', capColor: isDarkTheme ? '#3b4a62' : '#d8e0ec' });
-      }
+      jobs.push({
+        el: document.getElementById('v-surf'),
+        run: () => {
+          vSurf.batch(() => {
+            applyViewerTheme(vSurf, darkNow);
+            applyCartoonStyleColor(vSurf, surfCfg.cartoonColor);
+            if (surfCfg.colorMode === 'solid') {
+              vSurf.updateSurfaceStyle({
+                solidColor: getSurfSolidHex(surfCfg.style),
+                clipCapColor: darkNow ? '#3b4a62' : '#d8e0ec',
+              });
+            }
+            if (surfCfg.clipPlane && vSurf.setClipPlane) {
+              vSurf.setClipPlane({ normal: [0, 0, -1], cap: 'planar', capColor: darkNow ? '#3b4a62' : '#d8e0ec' });
+            }
+          });
+        },
+      });
     }
     if (vCloud) {
-      applyCartoonStyleColor(vCloud, 'steel');
-      if (!cloudCfg.projectSurf && cloudCfg.shape !== 'surfel') {
-        vCloud.updateSurfaceStyle({ solidColor: glassHex });
-      }
+      jobs.push({
+        el: document.getElementById('v-cloud'),
+        run: () => {
+          vCloud.batch(() => {
+            applyViewerTheme(vCloud, darkNow);
+            applyCartoonStyleColor(vCloud, 'steel');
+            if (!cloudCfg.projectSurf && cloudCfg.shape !== 'surfel') {
+              vCloud.updateSurfaceStyle({ solidColor: glassHex });
+            }
+          });
+        },
+      });
     }
     if (vCamA) {
-      applyCartoonStyleColor(vCamA, 'steel');
-      vCamA.updateSurfaceStyle({ solidColor: glassHex });
+      jobs.push({
+        el: document.getElementById('v-cam-a'),
+        run: () => {
+          vCamA.batch(() => {
+            applyViewerTheme(vCamA, darkNow);
+            applyCartoonStyleColor(vCamA, 'steel');
+            vCamA.updateSurfaceStyle({ solidColor: glassHex });
+          });
+        },
+      });
     }
-    if (vCamB) applyCartoonStyleColor(vCamB, 'steel');
+    if (vCamB) {
+      jobs.push({
+        el: document.getElementById('v-cam-b'),
+        run: () => {
+          vCamB.batch(() => {
+            applyViewerTheme(vCamB, darkNow);
+            applyCartoonStyleColor(vCamB, 'steel');
+          });
+        },
+      });
+    }
+    if (vAlign) {
+      jobs.push({
+        el: document.getElementById('v-align'),
+        run: () => {
+          vAlign.batch(() => {
+            applyViewerTheme(vAlign, darkNow);
+          });
+        },
+      });
+    }
     for (const rv of recipeViewers) {
-      applyViewerTheme(rv.viewer, isDarkTheme);
-      if (rv.onTheme) rv.onTheme(rv.viewer);
+      jobs.push({
+        el: rv.host || (rv.viewer && rv.viewer.canvas),
+        run: () => {
+          if (!rv.viewer || rv.viewer._disposed) return;
+          rv.viewer.batch(() => {
+            applyViewerTheme(rv.viewer, darkNow);
+            if (rv.onTheme) rv.onTheme(rv.viewer);
+          });
+        },
+      });
     }
+
+    const deferred = [];
+    for (const job of jobs) {
+      if (isNearViewport(job.el, 120)) job.run();
+      else deferred.push(job);
+    }
+
     updateSurfCodeSnippet();
     updateCloudCodeSnippet();
     initStaticCodeSnippets();
+
+    if (!deferred.length) return;
+    await new Promise((r) => window.requestAnimationFrame(r));
+    let idx = 0;
+    while (idx < deferred.length) {
+      if (myGen !== themeToggleGen) return;
+      const frameStart = performance.now();
+      do {
+        deferred[idx++].run();
+      } while (idx < deferred.length && (performance.now() - frameStart) < 8.0);
+      if (idx < deferred.length) {
+        await new Promise((r) => window.requestAnimationFrame(r));
+      }
+    }
   });
 
   window.addEventListener('load', async () => {

@@ -382,7 +382,7 @@
         $('viewer').classList.toggle('clear', clear);
         if (!viewer) return;
         viewer.setClearColor(clear);
-        const c = $('viewer').querySelector('#canvas');
+        const c = $('viewer').querySelector('canvas[data-py2dmol-canvas], #canvas');
         if (c) c.style.background = 'transparent';
         viewer.render('ground');
     }
