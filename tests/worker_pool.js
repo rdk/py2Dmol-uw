@@ -20,7 +20,7 @@ const ROOT = path.dirname(__dirname);
 // every fresh clone ran it. The input is committed now (tests/fixtures/bcif/,
 // provenance in SOURCES.txt), a missing or altered file fails by name, and a
 // count short of EXPECTED_CHECKS fails the run.
-const EXPECTED_CHECKS = 15;
+const EXPECTED_CHECKS = 16;
 const BCIF_FIXTURES = path.join(__dirname, 'fixtures', 'bcif');
 
 function readBcifFixture(name) {
@@ -1235,6 +1235,65 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
 
         envMisc.py2dmolWorkers.terminate();
         console.log('PASS WORKER-6/7/9 PDB skip, init-ping & onmessageerror recovery, prewarm(0) & empty CIF');
+        passed++;
+    }
+
+    // 16. WORKER-5: cold CSP async probe spawns 1 worker, default cold shard cap <= 4, explicit maxShards honored
+    {
+        const mkMulti = (chainCounts) => {
+            let total = 0;
+            for (const c of chainCounts) total += c;
+            const coords = new Float32Array(total * 3);
+            const owners = new Int32Array(total);
+            const chains = new Uint16Array(total);
+            const chainNames = chainCounts.map((_, ci) => String.fromCharCode(65 + ci));
+            let k = 0;
+            for (let ci = 0; ci < chainCounts.length; ci++) {
+                const ox = (ci % 4) * 35;
+                const oy = ((ci / 4) | 0) * 35;
+                for (let j = 0; j < chainCounts[ci]; j++) {
+                    coords[k * 3] = ox + (j % 10) * 1.4;
+                    coords[k * 3 + 1] = oy + (((j / 10) | 0) % 10) * 1.4;
+                    coords[k * 3 + 2] = ((j / 100) | 0) * 1.4;
+                    owners[k] = ci * 200 + ((j / 8) | 0);
+                    chains[k] = ci;
+                    k++;
+                }
+            }
+            return { coords, owners, chains, chainNames, caOnly: false };
+        };
+
+        const multi4k = mkMulti([1000, 1000, 1000, 1000]);
+        const ref4 = loadEnv('ok').py2dmolSurfaceMesher.buildGaussianSurface(multi4k, { spacing: 1.8 });
+        const envCspProbe = loadEnv('csp-async');
+        envCspProbe.navigator.hardwareConcurrency = 8;
+        const cspRes = await envCspProbe.py2dmolWorkers.buildSurfaceAsync(multi4k, { spacing: 1.8 });
+        const stCsp = envCspProbe.py2dmolWorkers.getStats();
+        assert.strictEqual(stCsp.workersCreated, 1, `WORKER-5: csp-async cold probe must spawn only 1 worker (got ${stCsp.workersCreated})`);
+        assert.strictEqual(stCsp.fallbackCount, 1, 'WORKER-5: csp-async cold probe falls back once');
+        assert.strictEqual(stCsp.activeWorkers, 0, 'WORKER-5: csp-async leaves zero active workers');
+        assert.strictEqual(Buffer.compare(Buffer.from(cspRes.positions.buffer), Buffer.from(ref4.positions.buffer)), 0);
+        assert.strictEqual(Buffer.compare(Buffer.from(cspRes.indices.buffer), Buffer.from(ref4.indices.buffer)), 0);
+        envCspProbe.py2dmolWorkers.terminate();
+
+        const multi8k = mkMulti([1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000]);
+        const envCap = loadEnv('ok');
+        envCap.navigator.hardwareConcurrency = 8;
+        const ref8 = envCap.py2dmolSurfaceMesher.buildGaussianSurface(multi8k, { spacing: 1.8 });
+        envCap.py2dmolWorkers.resetStats();
+        const capped = await envCap.py2dmolWorkers.buildSurfaceAsync(multi8k, { spacing: 1.8 });
+        const stCap = envCap.py2dmolWorkers.getStats();
+        assert.strictEqual(stCap.dispatched, 4, `WORKER-5: default cold sharding caps at 4 (got ${stCap.dispatched})`);
+        assert(stCap.workersCreated <= 4, `WORKER-5: default cold sharding creates <= 4 workers (got ${stCap.workersCreated})`);
+        assert.strictEqual(Buffer.compare(Buffer.from(capped.positions.buffer), Buffer.from(ref8.positions.buffer)), 0);
+        assert.strictEqual(Buffer.compare(Buffer.from(capped.indices.buffer), Buffer.from(ref8.indices.buffer)), 0);
+        envCap.py2dmolWorkers.resetStats();
+        const explicit6 = await envCap.py2dmolWorkers.buildSurfaceAsync(multi8k, { spacing: 1.8, maxShards: 6 });
+        assert.strictEqual(envCap.py2dmolWorkers.getStats().dispatched, 6, 'WORKER-5: explicit maxShards=6 honored');
+        assert.strictEqual(Buffer.compare(Buffer.from(explicit6.positions.buffer), Buffer.from(ref8.positions.buffer)), 0);
+        assert.strictEqual(Buffer.compare(Buffer.from(explicit6.indices.buffer), Buffer.from(ref8.indices.buffer)), 0);
+        envCap.py2dmolWorkers.terminate();
+        console.log('PASS WORKER-5 cold CSP 1-worker probe, default shard cap 4 & maxShards override');
         passed++;
     }
 

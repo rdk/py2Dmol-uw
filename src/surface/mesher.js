@@ -1288,26 +1288,34 @@ function _py2dmolInitSurfaceMesher() {
         if (totalAtoms < min) return null;
 
         const byChain = new Map();
+        const chainGroups = [];
         let validAtoms = 0;
+        let lastCid = 0;
+        let lastGroup = null;
         for (let a = 0; a < totalAtoms; a++) {
-            const x = rawCoords[a * 3], y = rawCoords[a * 3 + 1], z = rawCoords[a * 3 + 2];
+            const a3 = a * 3;
+            const x = rawCoords[a3], y = rawCoords[a3 + 1], z = rawCoords[a3 + 2];
             if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
             const cid = rawChains ? rawChains[a] : 0;
-            let list = byChain.get(cid);
-            if (!list) { list = []; byChain.set(cid, list); }
-            list.push(a);
+            let g = (lastGroup !== null && cid === lastCid) ? lastGroup : byChain.get(cid);
+            if (!g) {
+                g = { cid, count: 0, order: chainGroups.length, shard: 0, writeOff: 0 };
+                byChain.set(cid, g);
+                chainGroups.push(g);
+            }
+            lastCid = cid;
+            lastGroup = g;
+            g.count++;
             validAtoms++;
         }
-        if (byChain.size < 2 || validAtoms < min) return null;
+        if (chainGroups.length < 2 || validAtoms < min) return null;
 
         let significant = 0;
         let maxChainLen = 0;
-        const chainGroups = [];
-        let cOrder = 0;
-        for (const [cid, atoms] of byChain.entries()) {
-            chainGroups.push({ cid, atoms, order: cOrder++ });
-            if (atoms.length >= 250) significant++;
-            if (atoms.length > maxChainLen) maxChainLen = atoms.length;
+        for (let i = 0; i < chainGroups.length; i++) {
+            const len = chainGroups[i].count;
+            if (len >= 250) significant++;
+            if (len > maxChainLen) maxChainLen = len;
         }
         if (significant < 2 || maxChainLen > 0.85 * validAtoms) return null;
 
@@ -1315,60 +1323,76 @@ function _py2dmolInitSurfaceMesher() {
         const useU32Chains = (rawChains instanceof Uint32Array || rawChains instanceof Int32Array
             || (atomData.chainNames && atomData.chainNames.length > 65535));
         const nShards = Math.min(limit, chainGroups.length);
-        const buckets = new Array(nShards);
-        for (let i = 0; i < nShards; i++) buckets[i] = { count: 0, lists: [], orders: [] };
+        const bucketCounts = new Int32Array(nShards);
+        const bucketOrders = new Array(nShards);
+        for (let i = 0; i < nShards; i++) bucketOrders[i] = [];
 
         if (chainGroups.length <= limit) {
             for (let i = 0; i < chainGroups.length; i++) {
-                buckets[i].count = chainGroups[i].atoms.length;
-                buckets[i].lists.push(chainGroups[i].atoms);
-                buckets[i].orders.push([chainGroups[i].cid, chainGroups[i].order]);
+                const g = chainGroups[i];
+                g.shard = i;
+                g.writeOff = 0;
+                bucketCounts[i] = g.count;
+                bucketOrders[i].push([g.cid, g.order]);
             }
         } else {
-            const sorted = chainGroups.slice().sort((a, b) => b.atoms.length - a.atoms.length);
-            for (let g = 0; g < sorted.length; g++) {
+            const sorted = chainGroups.slice().sort((a, b) => b.count - a.count);
+            for (let i = 0; i < sorted.length; i++) {
+                const g = sorted[i];
                 let best = 0;
                 for (let b = 1; b < nShards; b++) {
-                    if (buckets[b].count < buckets[best].count) best = b;
+                    if (bucketCounts[b] < bucketCounts[best]) best = b;
                 }
-                buckets[best].lists.push(sorted[g].atoms);
-                buckets[best].orders.push([sorted[g].cid, sorted[g].order]);
-                buckets[best].count += sorted[g].atoms.length;
+                g.shard = best;
+                g.writeOff = bucketCounts[best];
+                bucketOrders[best].push([g.cid, g.order]);
+                bucketCounts[best] += g.count;
             }
         }
 
         const caOnly = !!atomData.caOnly;
         const chainNames = atomData.chainNames || [];
         const shards = new Array(nShards);
+        const shardCoords = new Array(nShards);
+        const shardOwners = new Array(nShards);
+        const shardChains = new Array(nShards);
         for (let s = 0; s < nShards; s++) {
-            const count = buckets[s].count;
-            const lists = buckets[s].lists;
+            const count = bucketCounts[s];
             const coords = new Float32Array(count * 3);
             const owners = new Int32Array(count);
             const chains = useU32Chains ? new Uint32Array(count) : new Uint16Array(count);
-            let k = 0;
-            for (let l = 0; l < lists.length; l++) {
-                const atoms = lists[l];
-                for (let j = 0; j < atoms.length; j++) {
-                    const a = atoms[j];
-                    const a3 = a * 3, k3 = k * 3;
-                    coords[k3] = rawCoords[a3];
-                    coords[k3 + 1] = rawCoords[a3 + 1];
-                    coords[k3 + 2] = rawCoords[a3 + 2];
-                    owners[k] = rawOwners ? rawOwners[a] : -1;
-                    chains[k] = rawChains ? rawChains[a] : 0;
-                    k++;
-                }
-            }
+            shardCoords[s] = coords;
+            shardOwners[s] = owners;
+            shardChains[s] = chains;
             shards[s] = {
                 coords,
                 owners,
                 chains,
                 chainNames,
-                chainOrders: buckets[s].orders,
+                chainOrders: bucketOrders[s],
                 caOnly,
                 nResidues: nRes,
             };
+        }
+
+        lastGroup = null;
+        for (let a = 0; a < totalAtoms; a++) {
+            const a3 = a * 3;
+            const x = rawCoords[a3], y = rawCoords[a3 + 1], z = rawCoords[a3 + 2];
+            if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
+            const cid = rawChains ? rawChains[a] : 0;
+            const g = (lastGroup !== null && cid === lastCid) ? lastGroup : byChain.get(cid);
+            lastCid = cid;
+            lastGroup = g;
+            const s = g.shard;
+            const k = g.writeOff++;
+            const k3 = k * 3;
+            const sc = shardCoords[s];
+            sc[k3] = x;
+            sc[k3 + 1] = y;
+            sc[k3 + 2] = z;
+            shardOwners[s][k] = rawOwners ? rawOwners[a] : -1;
+            shardChains[s][k] = cid;
         }
         return shards;
     }
@@ -1406,12 +1430,11 @@ function _py2dmolInitSurfaceMesher() {
         for (let k = 0; k < valid.length; k++) {
             const p = valid[k];
             const pos = p.positions;
-            const vc = p.vertexCount;
+            const vc3 = p.vertexCount * 3;
             const ox = p.rawWorld || !p.centre ? 0 : p.centre[0];
             const oy = p.rawWorld || !p.centre ? 0 : p.centre[1];
             const oz = p.rawWorld || !p.centre ? 0 : p.centre[2];
-            for (let i = 0; i < vc; i++) {
-                const o3 = i * 3;
+            for (let o3 = 0; o3 < vc3; o3 += 3) {
                 const x = pos[o3] + ox, y = pos[o3 + 1] + oy, z = pos[o3 + 2] + oz;
                 if (x < minX) minX = x; if (x > maxX) maxX = x;
                 if (y < minY) minY = y; if (y > maxY) maxY = y;
@@ -1435,14 +1458,12 @@ function _py2dmolInitSurfaceMesher() {
         for (let k = 0; k < valid.length; k++) {
             const p = valid[k];
             const vc = p.vertexCount;
+            const vc3 = vc * 3;
             const pos = p.positions;
             const ox = (p.rawWorld || !p.centre ? 0 : p.centre[0]) - cx;
             const oy = (p.rawWorld || !p.centre ? 0 : p.centre[1]) - cy;
             const oz = (p.rawWorld || !p.centre ? 0 : p.centre[2]) - cz;
-            const vOff3 = vOff * 3;
-            for (let i = 0; i < vc; i++) {
-                const o3 = i * 3;
-                const d3 = vOff3 + o3;
+            for (let o3 = 0, d3 = vOff * 3; o3 < vc3; o3 += 3, d3 += 3) {
                 const x = pos[o3] + ox;
                 const y = pos[o3 + 1] + oy;
                 const z = pos[o3 + 2] + oz;
@@ -1458,8 +1479,12 @@ function _py2dmolInitSurfaceMesher() {
 
             const idxSrc = p.indices;
             const ic = idxSrc.length;
-            for (let i = 0; i < ic; i++) {
-                indices[iOff + i] = idxSrc[i] + vOff;
+            if (vOff === 0) {
+                indices.set(idxSrc, iOff);
+            } else {
+                for (let i = 0, d = iOff; i < ic; i++, d++) {
+                    indices[d] = idxSrc[i] + vOff;
+                }
             }
             if (p.closed === false) allClosed = false;
             vOff += vc;

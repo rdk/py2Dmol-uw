@@ -962,6 +962,11 @@ function _createPy2dmolWorkerPool() {
     let blockedReason = '';
     let everCompleted = false;
     let everSpawnedReady = false;
+    let initProbePromise = null;
+    let initProbeResolve = null;
+    let initProbeTimer = null;
+    let shardedBuildPending = 0;
+    const cancelKeyGen = new Map();
     const workers = [];
     const taskQueue = [];
     let seq = 0;
@@ -1101,12 +1106,49 @@ function _createPy2dmolWorkerPool() {
         }
     }
 
+    function settleInitProbe(ok) {
+        if (initProbeTimer) {
+            clearTimeout(initProbeTimer);
+            initProbeTimer = null;
+        }
+        if (initProbeResolve) {
+            const res = initProbeResolve;
+            initProbeResolve = null;
+            initProbePromise = null;
+            res(!!ok);
+        } else {
+            initProbePromise = null;
+        }
+    }
+
+    function probePoolReady() {
+        if (!updateSupported()) return Promise.resolve(false);
+        if (everSpawnedReady || everCompleted) return Promise.resolve(true);
+        if (initProbePromise) return initProbePromise;
+        initProbePromise = new Promise((resolve) => {
+            initProbeResolve = resolve;
+        });
+        if (workers.length === 0 && !spawnWorkerSlot()) {
+            settleInitProbe(false);
+            return Promise.resolve(false);
+        }
+        initProbeTimer = setTimeout(() => {
+            initProbeTimer = null;
+            settleInitProbe(updateSupported());
+        }, 2000);
+        if (initProbeTimer && typeof initProbeTimer.unref === 'function') {
+            initProbeTimer.unref();
+        }
+        return initProbePromise;
+    }
+
     function markBlocked(reason, err) {
         workerBlocked = true;
         blockedReason = reason || (err && err.message) || 'csp-or-unavailable';
         stats.workerBlocked = true;
         stats.blockedReason = blockedReason;
         stats.supported = false;
+        settleInitProbe(false);
         while (workers.length) {
             const slot = workers.pop();
             _clearIdleTimer(slot);
@@ -1129,6 +1171,7 @@ function _createPy2dmolWorkerPool() {
                 if (id === '__init_ping__') {
                     slot.ready = true;
                     everSpawnedReady = true;
+                    settleInitProbe(true);
                     return;
                 }
                 if (id.endsWith(':probe')) {
@@ -1145,6 +1188,7 @@ function _createPy2dmolWorkerPool() {
                 stats.activeWorkers = Math.max(0, stats.activeWorkers - 1);
                 if (msg.ok) {
                     everCompleted = true;
+                    settleInitProbe(true);
                     stats.completed++;
                     if (msg.transferBytes) stats.transferredBytes += msg.transferBytes;
                     if (entry.onSlot) entry.onSlot(slot);
@@ -1257,6 +1301,7 @@ function _createPy2dmolWorkerPool() {
     function cancelByKey(cancelKey) {
         if (!cancelKey) return 0;
         const ck = String(cancelKey);
+        cancelKeyGen.set(ck, (cancelKeyGen.get(ck) || 0) + 1);
         let cancelled = 0;
         for (let i = taskQueue.length - 1; i >= 0; i--) {
             if (_cancelKeyMatches(taskQueue[i].cancelKey, ck)) {
@@ -1589,15 +1634,34 @@ function _createPy2dmolWorkerPool() {
         if (!(opts && opts.noWorker) && updateSupported()) {
             try {
                 if (cancelKey) cancelByKey(cancelKey);
-                const limit = maxPoolSize();
+                const myCancelGen = cancelKey ? (cancelKeyGen.get(cancelKey) || 0) : 0;
+                const poolMax = maxPoolSize();
+                const optShards = (opts && opts.maxShards > 0) ? (opts.maxShards | 0) : 4;
+                const shardLimit = Math.max(1, Math.min(poolMax, optShards));
                 const canShard = !(opts && opts._mode)
                     && !(opts && opts.noShard)
                     && stats.activeWorkers === 0
-                    && limit >= 2
+                    && shardedBuildPending === 0
+                    && shardLimit >= 2
                     && mesher
                     && typeof mesher.shardGaussianInput === 'function'
                     && typeof mesher.mergeGaussianMeshes === 'function';
-                const shards = canShard ? mesher.shardGaussianInput(atomData, limit, 4000) : null;
+                if (canShard && !everSpawnedReady && !everCompleted) {
+                    shardedBuildPending++;
+                    let readyOk = false;
+                    try {
+                        readyOk = await probePoolReady();
+                    } finally {
+                        shardedBuildPending--;
+                    }
+                    if (cancelKey && (cancelKeyGen.get(cancelKey) || 0) !== myCancelGen) return null;
+                    if (!readyOk || !updateSupported()) {
+                        stats.fallbackCount++;
+                        return mesher ? mesher.buildGaussianSurface(atomData, opts) : null;
+                    }
+                }
+                const shards = (canShard && stats.activeWorkers === 0 && shardedBuildPending === 0)
+                    ? mesher.shardGaussianInput(atomData, shardLimit, 4000) : null;
                 if (shards && shards.length >= 2) {
                     const shardOpts = Object.assign({}, opts || {}, { _rawWorld: true, _perChain: true });
                     const parts = await Promise.all(shards.map((sd, i) => _dispatchSingleSurface(
@@ -1759,6 +1823,8 @@ function _createPy2dmolWorkerPool() {
     }
 
     function terminate() {
+        settleInitProbe(false);
+        cancelKeyGen.clear();
         _rejectQueuedAll('worker-terminated', false);
         while (workers.length) {
             const slot = workers.pop();
