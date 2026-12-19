@@ -45,8 +45,7 @@ const sandbox = {
 };
 sandbox.window.window = sandbox.window;
 vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../src/cartoon/geom.js'), 'utf8'),
-    sandbox, { filename: 'geom.js' });
+for (const _gf of ['geom_ss.js', 'geom_sticks.js', 'geom.js']) vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../src/cartoon/' + _gf), 'utf8'), sandbox, { filename: _gf });
 const C = sandbox.window.py2dmolCartoon;
 if (!C || typeof C.assignSecondary !== 'function') {
     bad('cartoon/geom.js no longer exports assignSecondary');

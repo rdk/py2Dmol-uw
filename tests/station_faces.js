@@ -48,7 +48,7 @@ global.window = { addEventListener() {}, dispatchEvent() {}, devicePixelRatio: 1
 global.document = { createElement: () => ({ getContext: () => null, width: 0, height: 0 }) };
 global.Event = function Event() {};
 eval(L.utils);
-for (const rel of ['src/cartoon/geom.js', 'src/cartoon/paint2d.js']) {
+for (const rel of ['src/cartoon/geom_ss.js', 'src/cartoon/geom_sticks.js', 'src/cartoon/geom.js', 'src/cartoon/paint2d.js']) {
     eval(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
 }
 const cartoon = global.window.py2dmolCartoon;

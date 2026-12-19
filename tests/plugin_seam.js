@@ -40,7 +40,7 @@ global.Event = function Event() {};
 
 const load = (rel) => (0, eval)(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
 // the geometry and its painter, the way a page loads them
-for (const rel of ['src/cartoon/geom.js', 'src/cartoon/paint2d.js']) load(rel);
+for (const rel of ['src/cartoon/geom_ss.js', 'src/cartoon/geom_sticks.js', 'src/cartoon/geom.js', 'src/cartoon/paint2d.js']) load(rel);
 const cartoon = global.window.py2dmolCartoon;
 const PLUGINS_JS = 'src/parts/plugins.js';
 

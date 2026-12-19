@@ -432,6 +432,8 @@ module.exports = function loadMockGL(treeOrOpts, maybeOpts) {
     const run = (rel) => vm.runInContext(fs.readFileSync(path.join(tree, rel), 'utf8'), sandbox, { filename: rel });
     sandbox.halfSpanOf = vm.runInContext('(' + L.topFunction('halfSpanOf') + ')', sandbox);
     run('src/core/debug.js');
+    run('src/cartoon/geom_ss.js');
+    run('src/cartoon/geom_sticks.js');
     run('src/cartoon/geom.js');
     run('src/cartoon/paint2d.js');
     run('src/cartoon/paintgl_shaders.js');

@@ -70,7 +70,7 @@ const CASE_TIMEOUT_MS = 120000;
 const SOURCES = [
     'src/io/math.js', 'src/io/sidechains.js', 'src/io/bonds.js', 'src/io/bcif.js',
     'src/io/parse.js', 'src/io/parse_bcif.js', 'src/surface/mesher.js',
-    'src/core/objstate.js', 'src/cartoon/geom.js', 'src/io/worker_pool.js',
+    'src/core/objstate.js', 'src/cartoon/geom_ss.js', 'src/cartoon/geom_sticks.js', 'src/cartoon/geom.js', 'src/io/worker_pool.js',
     'src/parts/embed.js',
 ];
 

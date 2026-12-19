@@ -109,7 +109,7 @@ const UTILS = ['src/io/math.js', 'src/io/sidechains.js', 'src/io/bonds.js',
 // primitive list and cartoon/paint2d.js paints it. A scan for a drawing call
 // has to read both, and loading the pair in THIS order is what a page does -
 // the painter reads its shading vocabulary from the geometry file at load time.
-const CARTOON = ['src/cartoon/geom.js',
+const CARTOON = ['src/cartoon/geom_ss.js', 'src/cartoon/geom_sticks.js', 'src/cartoon/geom.js',
     'src/cartoon/paint2d.js'];
 // ...and the web app, split by what each part is for. A scan for a handler has
 // to read all of them; main.js first, because it declares the shared state.

@@ -23,6 +23,12 @@ const sb = { window: { addEventListener() {}, dispatchEvent() {} },
   document: { createElement: () => ({ getContext: () => null }) },
   console, performance: { now: () => Date.now() }, navigator: {}, Event: function () {} };
 sb.window.window = sb.window; sb.self = sb.window; vm.createContext(sb);
+if (path.basename(SRC) === 'geom.js') {
+    for (const _gf of ['geom_ss.js', 'geom_sticks.js']) {
+        const _gp = path.join(path.dirname(SRC), _gf);
+        if (fs.existsSync(_gp)) vm.runInContext(fs.readFileSync(_gp, 'utf8'), sb, { filename: _gp });
+    }
+}
 vm.runInContext(fs.readFileSync(SRC, 'utf8'), sb, { filename: 'c' });
 const cartoon = sb.window.py2dmolCartoon;
 

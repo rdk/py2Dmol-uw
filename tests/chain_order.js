@@ -18,7 +18,7 @@ const sb = {window: {addEventListener() {}, dispatchEvent() {}},
     console, performance: {now: () => Date.now()}, navigator: {}, Event: function () {},
     TextDecoder, TextEncoder};
 sb.window.window = sb.window; sb.self = sb.window; vm.createContext(sb);
-vm.runInContext(fs.readFileSync(ROOT + '/src/cartoon/geom.js', 'utf8'), sb, {filename: 'c'});
+for (const _gf of ['src/cartoon/geom_ss.js', 'src/cartoon/geom_sticks.js', 'src/cartoon/geom.js']) vm.runInContext(fs.readFileSync(ROOT + '/' + _gf, 'utf8'), sb, {filename: _gf});
 vm.runInContext(L.utils, sb, {filename: 'u'});
 
 /** CA-only PDB records for one chain along x, numbered from `from`. */

@@ -10418,7 +10418,7 @@ t('stationMeshOf orders rib prims before side-chain stickFace and joint prims', 
 });
 
 t('4-leg ligand junctions cache topology per _topologyKey and clamp collar setback t4', () => {
-    const geom = L.read('src/cartoon/geom.js');
+    const geom = L.read('src/cartoon/geom_sticks.js');
     if (!/renderer\._junctionTopo/.test(geom) || !/renderer\._junctionTopoKey/.test(geom)) {
         throw new Error('geom.js must cache 4-leg junction topology on renderer._junctionTopo');
     }

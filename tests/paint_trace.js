@@ -84,7 +84,7 @@ global.Event = function Event() {};
 // painter, which it reports rather than drawing nothing; the trace then sees
 // every fixture produce the same empty stream, which the duplicate-digest guard
 // below catches.
-for (const rel of ['src/cartoon/geom.js',
+for (const rel of ['src/cartoon/geom_ss.js', 'src/cartoon/geom_sticks.js', 'src/cartoon/geom.js',
     'src/cartoon/paint2d.js']) {
     eval(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
 }
