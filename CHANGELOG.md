@@ -1,5 +1,29 @@
 # Changelog
 
+## 3.3.5 (2026-12-19)
+
+Pre-heavy-development readiness release: closes `WORKER-5`, `GL-5`, and `TEST-4` (109/110 tracked audit items closed), migrates Python packaging to PEP 621/639 `pyproject.toml`, adds `oxlint@1.98.0` and tracked canonical fixtures, consolidates debug hooks under `window.__py2dmolDebug`, and splits the four largest JS/HTML files into focused modules.
+
+### Fixed & Improved
+
+- **Worker cold-probe, shard cap, and typed-array scatter (`src/io/worker_pool.js`, `src/surface/mesher.js`, `WORKER-5`).** Adds memoized `probePoolReady()` (spawns 1 worker before cold sharding so async CSP fallback spawns only 1 worker), `shardedBuildPending` + `cancelKeyGen` guards, default cold shard cap `<= 4` (overridable via `opts.maxShards`), zero-array two-pass typed-array `shardGaussianInput`, and tightened `mergeGaussianMeshes` loops (`tests/worker_pool.js` 16/16).
+- **Conservative-depth point clipping (`src/cartoon/paintgl_layers_shaders.js`, `GL-5`).** Discards fragments outside `[uZRange.x, uZRange.y]` before `gl_FragDepth` so spheres outside the depth range clip cleanly instead of pinning (`tests/gpu_state.js`, `tests/layers_browser.py`).
+- **Surface benchmark sample parity (`tests/surface_bench.js`, `tests/baselines/surface_cpu_baseline.json`, `TEST-4`).** Stores compact 512-sample `samplePosB64`/`sampleResB64`/`sampleValuesB64` arrays (`85 KB` committed baseline) and fails loudly in `--check-ref` when samples are missing (unless `--allow-summary` is passed).
+
+### Refactored
+
+- **Modularized oversized sources:**
+  - `src/core/mol.js` (`15,775 -> 11,779` LOC): extracted `src/parts/{recording,edit,object_api,colors,halo}.js`.
+  - `src/cartoon/paintgl.js` (`15,003 -> 10,445` LOC): extracted `src/cartoon/{paintgl_pack,paintgl_mesh,paintgl_direct}.js`.
+  - `src/cartoon/geom.js` (`11,086 -> 6,058` LOC): extracted `src/cartoon/{geom_ss,geom_sticks}.js`.
+  - `examples/p2rank-visualization-examples.html` (`10,639 -> 1,014` LOC): split into `examples/p2rank/{style.css,app.js,sections-core.js,sections-advanced.js}`.
+- **Debug hook consolidation (`src/core/debug.js`).** Centralizes `window.__*` hooks under `window.__py2dmolDebug` with a `LEGACY_DEBUG_KEYS` compatibility shim, prunes 19 dead write-only timers/counters, and forbids raw `window.__*` hooks elsewhere in `src/`.
+
+### Tooling, Packaging & Tests
+
+- **PEP 621/639 packaging (`pyproject.toml`, `setup.py`, `tests/packaging.py`, `tests/python_core.py`).** Moves metadata, dynamic versioning (`py2Dmol.__version__`), `package-data`, and `license = "Beerware"`/`license-files = ["LICENSE"]` to `pyproject.toml` with a minimal `setup.py`.
+- **Lint, fixtures, and promoted probes (`package.json`, `.oxlintrc.json`, `tools/ensure_fixtures.py`, `tools/check.sh`).** Adds `oxlint@1.98.0` and fixes flagged source bugs, widens Stage 1 hygiene to all tracked files, tracks 5 SHA-256 verified gzipped canonical CIF fixtures, adds `gemmi` to CI/Pages, clears `LEGACY_NODE_NOTES`, promotes 6 UI/GPU probes into Stage 8, and makes `tests/focus_mode.py` `focusZoom` step deterministically at `16 ms` rAF intervals.
+
 ## 3.3.4 (2026-12-19)
 
 Completes the TypeScript embed declaration contract for 3D layers, overlays, clip planes, and spatial orientation, and fixes three station-path correctness and caching bugs uncovered while re-evaluating static-structure station arming (`docs/OPEN_WORK.md` #6b).

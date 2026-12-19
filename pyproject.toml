@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,8 @@ name = "py2Dmol-uw"
 dynamic = ["version"]
 description = "UniWeave fork of sokrypton/py2Dmol with WebGL2 Gaussian surfaces (molart-inspired), depth-peel translucency, point clouds, BinaryCIF, and shared-GL multi-viewer support."
 readme = "README.md"
-license = { text = "BEER-WARE" }
+license = "Beerware"
+license-files = ["LICENSE"]
 requires-python = ">=3.9"
 authors = [
     { name = "Sergey Ovchinnikov (upstream py2Dmol); rdk / UniWeave contributors (py2Dmol-uw)", email = "so3@mit.edu" },
