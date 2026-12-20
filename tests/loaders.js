@@ -87,31 +87,86 @@ const FIXTURES = {
 // rows), which is what the fast gate can afford.
 const FAST = ['1FBL', '1BBH'];
 
-const OPTION_SETS = { default: {}, asym: { biounit: false } };
+const OPTION_SETS = { default: {}, asym: { biounit: false }, heavy: { keepHeavyAtoms: true } };
 
 // WHAT THE MAIN THREAD'S FRAME HOLDS, the reference the worker is compared
 // with (Q3: the main thread's ligand bonds, `A|2` copy names, no `metalc`).
 // `positions` must hold on BOTH threads; the rest are read off the main
 // thread's frame and the worker must then agree with it.
 //   copyNames   chain names the assembly's copies must carry
+//   chains      exact sorted unique chain set
 //   links       covalentLinks rows (a covalent bond to a non-polymer partner)
+//   linkSample  first covalentLink entry when links > 0
 //   drawn       bonds the renderer draws: the list plus what it fills in
 //   disulfides  declared disulfide pairs (0: no declaration, so distance)
+//   dsSample    sorted first disulfide pair when disulfides > 0
 const EXPECTED = {
     '1FBL': {
-        default: { positions: 800, copyNames: ['A|2'], links: 0, drawn: 54, disulfides: 2 },
-        asym: { positions: 400, copyNames: [], links: 0, drawn: 27, disulfides: 1 },
+        default: {
+            positions: 800, copyNames: ['A|2'],
+            chains: ['A', 'A|2', 'B', 'B|2', 'C', 'C|2', 'D', 'D|2', 'E', 'E|2', 'F', 'F|2', 'G', 'G|2', 'H', 'H|2'],
+            links: 0, drawn: 54, disulfides: 2, dsSample: [178, 366],
+        },
+        asym: {
+            positions: 400, copyNames: [],
+            chains: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'],
+            links: 0, drawn: 27, disulfides: 1, dsSample: [178, 366],
+        },
+        heavy: {
+            positions: 800, copyNames: ['A|2'],
+            chains: ['A', 'A|2', 'B', 'B|2', 'C', 'C|2', 'D', 'D|2', 'E', 'E|2', 'F', 'F|2', 'G', 'G|2', 'H', 'H|2'],
+            links: 0, drawn: 54, disulfides: 2, dsSample: [178, 366],
+        },
     },
-    '1BBH': { '*': { positions: 348, copyNames: [], links: 4, drawn: 100, disulfides: 0 } },
-    '4HHB': { '*': { positions: 748, copyNames: [], links: 0, drawn: 200, disulfides: 0 } },
+    '1BBH': {
+        '*': {
+            positions: 348, copyNames: [],
+            chains: ['A', 'B', 'C', 'D'],
+            links: 4, linkSample: [120, 284, 'SG', ''],
+            drawn: 100, disulfides: 0,
+        },
+    },
+    '4HHB': {
+        '*': {
+            positions: 748, copyNames: [],
+            chains: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'],
+            links: 0, drawn: 200, disulfides: 0,
+        },
+    },
     '4INS': {
         // The assembly keeps dimer A/B while omitting C/D, so the 3 valid A-B
         // disulfides are preserved and omitted C-D records are skipped.
-        default: { positions: 52, copyNames: [], links: 0, drawn: 0, disulfides: 3 },
-        asym: { positions: 104, copyNames: [], links: 0, drawn: 0, disulfides: 6 },
+        default: {
+            positions: 52, copyNames: [],
+            chains: ['A', 'B', 'E'],
+            links: 0, drawn: 0, disulfides: 3, dsSample: [5, 10],
+        },
+        asym: {
+            positions: 104, copyNames: [],
+            chains: ['A', 'B', 'C', 'D', 'E', 'F'],
+            links: 0, drawn: 0, disulfides: 6, dsSample: [5, 10],
+        },
+        heavy: {
+            positions: 52, copyNames: [],
+            chains: ['A', 'B', 'E'],
+            links: 0, drawn: 0, disulfides: 3, dsSample: [5, 10],
+        },
     },
-    '1A09': { '*': { positions: 290, copyNames: [], links: 2, drawn: 82, disulfides: 0 } },
-    '3PTB': { '*': { positions: 233, copyNames: [], links: 0, drawn: 9, disulfides: 6 } },
+    '1A09': {
+        '*': {
+            positions: 290, copyNames: [],
+            chains: ['A', 'B', 'C', 'D'],
+            links: 2, linkSample: [44, 120, 'SG', ''],
+            drawn: 82, disulfides: 0,
+        },
+    },
+    '3PTB': {
+        '*': {
+            positions: 233, copyNames: [],
+            chains: ['A', 'B', 'C'],
+            links: 0, drawn: 9, disulfides: 6, dsSample: [6, 136],
+        },
+    },
 };
 
 // Every fixture and option set must match with zero expected failures.
@@ -519,6 +574,12 @@ function compareCase(rule, expect, A, B, stats) {
         const names = new Set(Array.from(A[0].chains || []));
         const missing = expect.copyNames.filter((c) => !names.has(c));
         if (missing.length) notes.push('the main thread has no chain ' + missing.join(', '));
+        if (expect.chains) {
+            const gotChains = Array.from(names).sort();
+            if (JSON.stringify(gotChains) !== JSON.stringify(expect.chains)) {
+                notes.push('chain set ' + JSON.stringify(gotChains) + ', expected ' + JSON.stringify(expect.chains));
+            }
+        }
         add('chains', !notes.length, notes.join('; '));
     }
 
@@ -557,8 +618,12 @@ function compareCase(rule, expect, A, B, stats) {
                     + (onlyB.length ? '; only worker: ' + onlyB.slice(0, 3).join(' ') : ''));
             }
         }
-        const nLinks = Array.from(A[0].covalentLinks || []).length;
+        const rawLinks = Array.from(A[0].covalentLinks || []);
+        const nLinks = rawLinks.length;
         if (nLinks !== expect.links) notes.push('main thread has ' + nLinks + ', expected ' + expect.links);
+        if (expect.linkSample && JSON.stringify(rawLinks[0]) !== JSON.stringify(expect.linkSample)) {
+            notes.push('first link ' + JSON.stringify(rawLinks[0]) + ', expected ' + JSON.stringify(expect.linkSample));
+        }
         add('covalent links', !notes.length, notes.join('; '));
     }
 
@@ -588,9 +653,19 @@ function compareCase(rule, expect, A, B, stats) {
     {
         const declared = A[0].disulfideResidues;
         const nDecl = declared ? Array.from(declared).length : 0;
-        add('declared disulfides', nDecl === expect.disulfides,
-            'main thread declares ' + (declared ? nDecl + ' ' + show(declared) : 'none')
-            + ' on ' + nA[0] + ' positions, expected ' + expect.disulfides);
+        let dsOk = nDecl === expect.disulfides;
+        let dsDetail = 'main thread declares ' + (declared ? nDecl + ' ' + show(declared) : 'none')
+            + ' on ' + nA[0] + ' positions, expected ' + expect.disulfides;
+        if (expect.dsSample && declared) {
+            const sortedDs = Array.from(declared)
+                .map((p) => Array.from(p).sort((a, b) => a - b))
+                .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+            if (JSON.stringify(sortedDs[0]) !== JSON.stringify(expect.dsSample)) {
+                dsOk = false;
+                dsDetail += '; first pair ' + JSON.stringify(sortedDs[0]) + ', expected ' + JSON.stringify(expect.dsSample);
+            }
+        }
+        add('declared disulfides', dsOk, dsDetail);
         const notes = [];
         for (let fi = 0; fi < A.length; fi++) {
             const da = A[fi].disulfideResidues;
@@ -954,7 +1029,8 @@ async function main() {
     const subject = o.sources ? 'the loose sources'
         : (rel.startsWith('..') ? o.bundle : rel) + ' (sha256 ' + crypto.createHash('sha256')
             .update(fs.readFileSync(o.bundle)).digest('hex').slice(0, 12) + ')';
-    console.log('loaders.js: ' + subject + ', ' + jobs.length + ' files x 2 option sets, '
+    console.log('loaders.js: ' + subject + ', ' + jobs.length + ' files x '
+        + Object.keys(OPTION_SETS).length + ' option sets, '
         + o.workers + ' processes');
     const sources = new Set(results.filter((r) => r.ruleSource).map((r) => r.ruleSource));
     for (const s of sources) console.log('  ligand rule from ' + s);

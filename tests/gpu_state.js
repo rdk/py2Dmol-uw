@@ -1210,4 +1210,21 @@ function mkTestMesh(vertCount) {
     }
 }
 
+// N13 (GL-17): rejected oversized G.render must not grow appCv past its prior size
+{
+    const H = loadMockGL();
+    const segs = H.bbSegs(0, 9);
+    const v = H.mkRenderer(H.helix(10), segs);
+    const cols = segs.map(() => ({ r: 90, g: 150, b: 220 }));
+    assert.strictEqual(H.G.render(v, v.ctx, 512, 512, cols), true);
+    const before = H.G.occStats();
+    const bigCtx = Object.assign({}, v.ctx, { canvas: { width: 6000, height: 3375 } });
+    const okBig = H.G.render(v, bigCtx, 6000, 3375, cols);
+    const after = H.G.occStats();
+    assert.strictEqual(okBig, false, 'N13: 6000x3375 render exceeding maxGLBackingDim must return false');
+    assert.strictEqual(after.appW, before.appW, `N13: appCv width must not grow on rejected render (${before.appW} -> ${after.appW})`);
+    assert.strictEqual(after.appH, before.appH, `N13: appCv height must not grow on rejected render (${before.appH} -> ${after.appH})`);
+    H.G.releaseOwner(v);
+}
+
 console.log('gpu_state: ALL PASSED');

@@ -427,7 +427,7 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
     // 4. CSP SecurityError synchronous block fallback
     const envSyncCsp = loadEnv('csp-sync');
     let syncFbCalled = 0;
-    const syncFb = await envSyncCsp.py2dmolWorkers.parseTextAsync(cifText, { format: 'cif' }, () => {
+    const syncFb = await envSyncCsp.py2dmolWorkers.parseTextAsync(cifText, {}, () => {
         syncFbCalled++;
         return [{ fromFallback: 'csp-sync' }];
     });
@@ -441,7 +441,7 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
     // 5. CSP async worker.onerror fallback before any task completes
     const envAsyncCsp = loadEnv('csp-async');
     let asyncFbCalled = 0;
-    const asyncFb = await envAsyncCsp.py2dmolWorkers.parseTextAsync(cifText, { format: 'cif' }, () => {
+    const asyncFb = await envAsyncCsp.py2dmolWorkers.parseTextAsync(cifText, {}, () => {
         asyncFbCalled++;
         return [{ fromFallback: 'csp-async' }];
     });
@@ -621,7 +621,7 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
                 lines.push(`ATOM ${i + 1} C CA ALA C${i} 1 ${(i % 50).toFixed(1)} 0.0 0.0 1`);
             }
             const bigCif = lines.join('\n') + '\n';
-            const bigFrames = await envQ.py2dmolWorkers.parseTextAsync(bigCif, { format: 'cif', keepHeavyAtoms: true });
+            const bigFrames = await envQ.py2dmolWorkers.parseTextAsync(bigCif, { keepHeavyAtoms: true });
             assert.strictEqual(bigFrames.length, 1);
             assert(bigFrames[0].heavyAtoms && bigFrames[0].heavyAtoms.chains.constructor.name === 'Uint32Array',
                 'L5: worker _convertWorkerModels selects Uint32Array for >65535 chains');
@@ -706,7 +706,7 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
         };
         let ptFallbackCalled = 0;
         await assert.rejects(
-            () => envPtTimeout.py2dmolWorkers.parseTextAsync(cifText, { format: 'cif', workerTimeoutMs: 35 }, () => { ptFallbackCalled++; }),
+            () => envPtTimeout.py2dmolWorkers.parseTextAsync(cifText, { workerTimeoutMs: 35 }, () => { ptFallbackCalled++; }),
             /worker-timeout/
         );
         assert.strictEqual(ptFallbackCalled, 0, 'M5: parseTextAsync rethrows timeout instead of silently rerunning on main thread');
@@ -857,7 +857,7 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
         acPre.abort();
         let preFbCalled = 0;
         await assert.rejects(
-            () => envAbort.py2dmolWorkers.parseTextAsync(cifText, { format: 'cif', signal: acPre.signal }, () => { preFbCalled++; }),
+            () => envAbort.py2dmolWorkers.parseTextAsync(cifText, { signal: acPre.signal }, () => { preFbCalled++; }),
             (e) => e && e.name === 'AbortError'
         );
         assert.strictEqual(preFbCalled, 0, 'Pre-aborted signal must not invoke main-thread fallback');
@@ -868,7 +868,7 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
         const envBlockedPre = loadEnv('csp-sync');
         let blockedPreFb = 0;
         await assert.rejects(
-            () => envBlockedPre.py2dmolWorkers.parseTextAsync(cifText, { format: 'cif', signal: acPre.signal }, () => { blockedPreFb++; }),
+            () => envBlockedPre.py2dmolWorkers.parseTextAsync(cifText, { signal: acPre.signal }, () => { blockedPreFb++; }),
             (e) => e && e.name === 'AbortError'
         );
         assert.strictEqual(blockedPreFb, 0, 'Pre-aborted signal must reject before CSP main-thread fallback');
@@ -883,9 +883,9 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
         const sigQueued = trackedSignal(acQueued);
 
         let fbOnAbort = 0;
-        const pSlow1 = envAbort.py2dmolWorkers.parseTextAsync(slowCif, { format: 'cif', signal: sig1 }, () => { fbOnAbort++; });
-        const pSlow2 = envAbort.py2dmolWorkers.parseTextAsync(slowCif, { format: 'cif', signal: sig2 }, () => { fbOnAbort++; });
-        const pQueued = envAbort.py2dmolWorkers.parseTextAsync(cifText, { format: 'cif', signal: sigQueued }, () => { fbOnAbort++; });
+        const pSlow1 = envAbort.py2dmolWorkers.parseTextAsync(slowCif, { signal: sig1 }, () => { fbOnAbort++; });
+        const pSlow2 = envAbort.py2dmolWorkers.parseTextAsync(slowCif, { signal: sig2 }, () => { fbOnAbort++; });
+        const pQueued = envAbort.py2dmolWorkers.parseTextAsync(cifText, { signal: sigQueued }, () => { fbOnAbort++; });
 
         // Wait one tick so pSlow1 & pSlow2 are dispatched on the 2 workers and pQueued is in taskQueue
         await new Promise((r) => setTimeout(r, 10));
@@ -911,7 +911,7 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
         // Immediately run a fast parse while pSlow2 is still hanging on worker 2
         const acFast = new AbortController();
         const sigFast = trackedSignal(acFast);
-        const fastRes = await envAbort.py2dmolWorkers.parseTextAsync(cifText, { format: 'cif', signal: sigFast });
+        const fastRes = await envAbort.py2dmolWorkers.parseTextAsync(cifText, { signal: sigFast });
         const fastElapsedMs = Date.now() - tCancel0;
         assert.strictEqual(envAbort.py2dmolWorkers.getStats().workersCreated, workersBeforeAbort + 1, 'Expected exactly one replacement worker for aborted slot');
         assert(Array.isArray(fastRes) && fastRes.length === 1, 'Subsequent fast parse succeeds while sibling slow worker is still busy');
@@ -1077,7 +1077,7 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
         require('events').setMaxListeners(20, ac.signal);
         const tasks = [];
         for (let i = 0; i < 12; i++) {
-            tasks.push(envQ.py2dmolWorkers.parseTextAsync(cif, { format: 'cif', signal: ac.signal }));
+            tasks.push(envQ.py2dmolWorkers.parseTextAsync(cif, { signal: ac.signal }));
         }
         await new Promise((r) => setTimeout(r, 15));
         const workersBeforeAbort = spawned.length;
@@ -1210,26 +1210,26 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
         const wFirst = spawned[0];
         assert(wFirst, 'WORKER-7 setup: 1 prewarmed worker');
         wFirst._injectOnErrorOnce = true;
-        await assert.rejects(() => envMisc.py2dmolWorkers.parseTextAsync(cif, { format: 'cif' }));
+        await assert.rejects(() => envMisc.py2dmolWorkers.parseTextAsync(cif, {}));
         assert.strictEqual(envMisc.py2dmolWorkers.getStats().workerBlocked, false,
             'WORKER-7: onerror after __init_ping__ must NOT permanently block workers');
 
         // Subsequent task succeeds on fresh worker
-        const recovered = await envMisc.py2dmolWorkers.parseTextAsync(cif, { format: 'cif' });
+        const recovered = await envMisc.py2dmolWorkers.parseTextAsync(cif, {});
         assert(Array.isArray(recovered) && recovered.length === 1, 'WORKER-7: recovers cleanly after pre-completion crash');
 
         // WORKER-7: onmessageerror evicts worker slot cleanly and subsequent work still succeeds
         const wLive = spawned.find((w) => !w._dead);
         assert(wLive, 'WORKER-7 setup: live worker present');
         wLive._injectMsgErrOnce = true;
-        await assert.rejects(() => envMisc.py2dmolWorkers.parseTextAsync(cif, { format: 'cif' }));
+        await assert.rejects(() => envMisc.py2dmolWorkers.parseTextAsync(cif, {}));
         assert.strictEqual(wLive._dead, true, 'WORKER-7: onmessageerror evicts slot cleanly');
-        const postMsgErr = await envMisc.py2dmolWorkers.parseTextAsync(cif, { format: 'cif' });
+        const postMsgErr = await envMisc.py2dmolWorkers.parseTextAsync(cif, {});
         assert(Array.isArray(postMsgErr) && postMsgErr.length === 1, 'WORKER-7: pool recovers after onmessageerror');
 
         // WORKER-9: empty CIF aligns error message prefix with synchronous parseCIF
         await assert.rejects(
-            () => envMisc.py2dmolWorkers.parseTextAsync('data_empty\n', { format: 'cif' }),
+            () => envMisc.py2dmolWorkers.parseTextAsync('data_empty\n', {}),
             (e) => e && /py2Dmol:.*empty/i.test(String(e.message || e))
         );
 

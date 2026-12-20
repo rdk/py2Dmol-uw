@@ -558,6 +558,26 @@ function computeProjectionBasis(renderer, opts) {
  * Returns an unsubscribe / cleanup function (also exposed as `.dispose`).
  */
 let _syncPushSeq = 0;
+const _memberSyncGroups = new WeakMap();
+
+function _detachForRemount(oldR) {
+    const groups = oldR ? _memberSyncGroups.get(oldR) : null;
+    if (!groups || groups.size === 0) return null;
+    const detached = [];
+    for (const g of Array.from(groups)) {
+        const idx = g.detachForRemount(oldR);
+        if (idx >= 0) detached.push({ group: g, idx });
+    }
+    return detached.length > 0 ? detached : null;
+}
+
+function _reattachAfterRemount(detached, newR) {
+    if (!Array.isArray(detached) || detached.length === 0) return;
+    for (let i = 0; i < detached.length; i++) {
+        const entry = detached[i];
+        if (entry && entry.group) entry.group.reattachAfterRemount(newR, entry.idx);
+    }
+}
 
 function syncCameras(viewers, opts = {}) {
     const list = [];
@@ -695,7 +715,9 @@ function syncCameras(viewers, opts = {}) {
         flush(source, cam, reason, tok);
     };
 
-    const removeMember = (member) => {
+    let groupHandle = null;
+
+    const removeMember = (member, rmOpts) => {
         const fns = memberCleanups.get(member);
         if (fns) {
             memberCleanups.delete(member);
@@ -703,15 +725,35 @@ function syncCameras(viewers, opts = {}) {
                 try { fns[k](); } catch (_) {}
             }
         }
+        const groups = groupHandle ? _memberSyncGroups.get(member) : null;
+        if (groups) {
+            groups.delete(groupHandle);
+            if (groups.size === 0) _memberSyncGroups.delete(member);
+        }
         const idx = list.indexOf(member);
         if (idx >= 0) list.splice(idx, 1);
         if (pendingPush && pendingPush.source === member) pendingPush = null;
+        if (!disposed && !(rmOpts && rmOpts.suppressAutoDispose) && list.length < 2) {
+            dispose();
+        }
     };
 
-    for (let i = 0; i < list.length; i++) {
-        const src = list[i];
+    const attachMember = (src, insertIdx) => {
+        if (list.indexOf(src) < 0) {
+            if (typeof insertIdx === 'number' && insertIdx >= 0 && insertIdx <= list.length) {
+                list.splice(insertIdx, 0, src);
+            } else {
+                list.push(src);
+            }
+        }
         const fns = [];
         memberCleanups.set(src, fns);
+        let groups = _memberSyncGroups.get(src);
+        if (!groups) {
+            groups = new Set();
+            _memberSyncGroups.set(src, groups);
+        }
+        groups.add(groupHandle);
 
         const unsubCam = src.onCameraChange((cam, reason) => {
             const tok = src._activeSyncToken || null;
@@ -767,15 +809,7 @@ function syncCameras(viewers, opts = {}) {
             const unsubDispose = src._onDispose(() => removeMember(src));
             if (typeof unsubDispose === 'function') fns.push(unsubDispose);
         }
-    }
-
-    if (opts.initialSync) {
-        const leader = list[0];
-        if (leader && typeof leader.getCamera === 'function') {
-            const cam0 = leader.getCamera();
-            if (cam0) pushNow(leader, cam0, 'initial-sync', null);
-        }
-    }
+    };
 
     const dispose = () => {
         if (disposed) return;
@@ -795,11 +829,46 @@ function syncCameras(viewers, opts = {}) {
             removeMember(member);
         }
     };
+
+    groupHandle = {
+        detachForRemount(oldR) {
+            const idx = list.indexOf(oldR);
+            if (idx < 0) return -1;
+            removeMember(oldR, { suppressAutoDispose: true });
+            return idx;
+        },
+        reattachAfterRemount(newR, idx) {
+            if (disposed) return;
+            const validNew = newR && typeof newR === 'object'
+                && typeof newR.onCameraChange === 'function'
+                && typeof newR.setCamera === 'function'
+                && !newR._disposed;
+            if (validNew && !memberCleanups.has(newR)) {
+                attachMember(newR, idx);
+            }
+            if (!disposed && list.length < 2) {
+                dispose();
+            }
+        },
+    };
+
+    for (let i = 0; i < list.length; i++) {
+        attachMember(list[i], i);
+    }
+
+    if (opts.initialSync) {
+        const leader = list[0];
+        if (leader && typeof leader.getCamera === 'function') {
+            const cam0 = leader.getCamera();
+            if (cam0) pushNow(leader, cam0, 'initial-sync', null);
+        }
+    }
+
     dispose.dispose = dispose;
     return dispose;
 }
 
-window.py2dmolCamera = { validCamera, computeProjectionBasis, syncCameras };
+window.py2dmolCamera = { validCamera, computeProjectionBasis, syncCameras, _detachForRemount, _reattachAfterRemount };
 
 (window.py2dmolMolParts = window.py2dmolMolParts || []).push({
     name: 'camera',

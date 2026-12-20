@@ -1264,6 +1264,39 @@ window.py2dmolPaintGLDirect = function createDirectPresenter(_h) {
         }
     }
 
+    function restoreExportTarget(renderer, info) {
+        const expRestore = (info && info.restoreW > 0 && info.restoreH > 0)
+            ? info
+            : ((_h.pendingExportRestore && _h.pendingExportRestore.restoreW > 0 && _h.pendingExportRestore.restoreH > 0)
+                ? _h.pendingExportRestore : null);
+        if (!expRestore || !_h.appCv) return;
+        if (expRestore.restoreGroup) {
+            expRestore.restoreGroup.scratchH = expRestore.restoreScratchH || 0;
+        }
+        if (expRestore.restoreVoScratchW !== undefined) {
+            voScratchW = expRestore.restoreVoScratchW;
+            voScratchH = expRestore.restoreVoScratchH;
+        }
+        if (_h.appCv.width !== expRestore.restoreW || _h.appCv.height !== expRestore.restoreH) {
+            _h.appCv.width = expRestore.restoreW;
+            _h.appCv.height = expRestore.restoreH;
+            _h.appResizes++;
+            _h.appShrinkFrames = 0; _h.appShrinkMaxW = 0; _h.appShrinkMaxH = 0;
+        }
+        if (activeDirectGroup && directGroupShown) {
+            activeDirectGroup.needsClear = true;
+            activeDirectGroup.geomDirty = true;
+            syncDirectGroupCss(activeDirectGroup);
+            wakeGroupMembers(activeDirectGroup, null);
+        } else if (viewportOverlayShown) {
+            voNeedsClear = true;
+            voDirty = true;
+            voGeomDirty = true;
+            wakeViewportOverlayViewers(renderer);
+        }
+        _h.pendingExportRestore = null;
+    }
+
     function finishRenderTarget(renderer, ctx, compose, info) {
         _h.activeClip = false;
         if (_h.gl) _h.gl.disable(_h.gl.SCISSOR_TEST);
@@ -1286,37 +1319,7 @@ window.py2dmolPaintGLDirect = function createDirectPresenter(_h) {
             else _h.plainBlits++;
         }
         if (!compose || compose.blit !== false) {
-            const expRestore = (info && info.restoreW > 0 && info.restoreH > 0)
-                ? info
-                : ((_h.pendingExportRestore && _h.pendingExportRestore.restoreW > 0 && _h.pendingExportRestore.restoreH > 0)
-                    ? _h.pendingExportRestore : null);
-            if (expRestore && _h.appCv) {
-                if (expRestore.restoreGroup) {
-                    expRestore.restoreGroup.scratchH = expRestore.restoreScratchH || 0;
-                }
-                if (expRestore.restoreVoScratchW !== undefined) {
-                    voScratchW = expRestore.restoreVoScratchW;
-                    voScratchH = expRestore.restoreVoScratchH;
-                }
-                if (_h.appCv.width !== expRestore.restoreW || _h.appCv.height !== expRestore.restoreH) {
-                    _h.appCv.width = expRestore.restoreW;
-                    _h.appCv.height = expRestore.restoreH;
-                    _h.appResizes++;
-                    _h.appShrinkFrames = 0; _h.appShrinkMaxW = 0; _h.appShrinkMaxH = 0;
-                }
-                if (activeDirectGroup && directGroupShown) {
-                    activeDirectGroup.needsClear = true;
-                    activeDirectGroup.geomDirty = true;
-                    syncDirectGroupCss(activeDirectGroup);
-                    wakeGroupMembers(activeDirectGroup, null);
-                } else if (viewportOverlayShown) {
-                    voNeedsClear = true;
-                    voDirty = true;
-                    voGeomDirty = true;
-                    wakeViewportOverlayViewers(renderer);
-                }
-                _h.pendingExportRestore = null;
-            }
+            restoreExportTarget(renderer, info);
         }
     }
 
@@ -1616,6 +1619,7 @@ window.py2dmolPaintGLDirect = function createDirectPresenter(_h) {
         syncDirectGroupSurface,
         presentViewportOverlay,
         presentDirectGroup,
+        restoreExportTarget,
         finishRenderTarget,
         setDirectPresent,
         releaseDirect,

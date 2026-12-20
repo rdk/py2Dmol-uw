@@ -3901,7 +3901,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 this._focusRememberBeforeSwitch(this.currentObjectName, mergedMask);
             }
             if (this.currentObjectName !== newObjectName && !mergedMask) {
-                this.clearResidueSelection();
+                this.clearResidueSelection(opts && opts.skipRender ? { skipRender: true } : undefined);
             }
             this.currentObjectName = newObjectName;
 
@@ -5509,11 +5509,12 @@ function initializePy2DmolViewer(containerElement, viewerId) {
         }
 
         clearResidueSelection() {
-            if (!this.residueSelection) return;
+            if (!this.residueSelection) return false;
             this.residueSelection = null;
             if (typeof document !== 'undefined') {
                 document.dispatchEvent(new CustomEvent('py2dmol-residue-selection-change'));
             }
+            return true;
         }
 
         /**

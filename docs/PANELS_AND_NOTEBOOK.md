@@ -99,11 +99,11 @@ All panels are optional and guarded (`if (window.Heatmap)`, `if (window.MSA)`, `
 
 ### Library Sharing, Colab & Reload Safety
 
-- **One complete `notebook` bundle**: Contains both WebGL2 and 2D painters (`~910 KB`), inlined once per notebook document when shared (`tests/grid.py`, `tests/colab.py`).
+- **One complete `notebook` bundle**: Contains both WebGL2 and 2D painters (`~968 KB`), inlined once per notebook document when shared (`tests/grid.py`, `tests/colab.py`).
 - **Library sharing (`_share_key`)**: Keyed by bundle content hash as well as path so a re-run cell does not borrow a stale bundle from an older build.
 - **Confirmation ping**: `can_borrow` only trusts an explicit `True` confirmation from the page; unanswered pings (`None` or `False`) inline a fresh bundle copy so cells never silently break in isolated iframes.
 - **Same-cell re-run guard**: `_cell_identity()` reads JupyterLab `cellId` / Colab `colab.cell_id` into `_LENT_WHERE` so re-running the lender cell itself re-inlines the bundle instead of trying to borrow from the replaced output.
-- **Colab iframe `BroadcastChannel` bridge**: Because Colab puts each cell output in its own iframe, update cells replay updates in response to `viewerReady`, and the viewer buffers out-of-order arrivals within an 800 ms window sorting by `seq` watermark (`tests/colab.py`).
+- **Colab iframe `BroadcastChannel` bridge**: Because Colab puts each cell output in its own iframe, update cells replay updates in response to `viewerReady`, and the viewer buffers arrivals within an 800 ms window sorting by `seq` before delivery; outside the window, `appliedSeqs` deduplicates and causal op-log replay handles out-of-order updates (`tests/colab.py`).
 - **Pre-script inline sizing**: `viewer.py` writes the viewer's width/height inline in the HTML template (raising if the placeholder token is missing) so Colab measures the right container height before `<script>` tags run (`tests/python_multi.py`).
 - **Prepending script order**: `viewer.py` prepends injected `<script>` tags, so document execution order is the **reverse** of the file-read order in Python (`src/cartoon/geom.js` must load before `src/cartoon/paint2d.js`; `tests/minimal_input.py` catches regressions).
 

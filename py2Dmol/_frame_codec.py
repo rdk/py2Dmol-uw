@@ -29,14 +29,50 @@ VALID_COLOR_MODES = {
 }
 
 
+def _to_json_key(key: Any) -> Any:
+    """Convert numpy scalar dict keys into native Python equivalents."""
+    if isinstance(key, np.bool_):
+        return bool(key)
+    if isinstance(key, np.integer):
+        return int(key)
+    if isinstance(key, np.floating):
+        return float(key)
+    if isinstance(key, np.str_):
+        return str(key)
+    return key
+
+
+def _to_json_native(val: Any) -> Any:
+    """Recursively convert numpy scalars/arrays into pure Python JSON-safe values."""
+    if isinstance(val, np.bool_):
+        return bool(val)
+    if isinstance(val, np.integer):
+        return int(val)
+    if isinstance(val, np.floating):
+        return float(val)
+    if isinstance(val, np.str_):
+        return str(val)
+    if isinstance(val, np.ndarray):
+        return _to_json_native(val.tolist())
+    if isinstance(val, tuple):
+        return [_to_json_native(x) for x in val]
+    if isinstance(val, list):
+        return [_to_json_native(x) for x in val]
+    if isinstance(val, dict):
+        return {_to_json_key(k): _to_json_native(v) for k, v in val.items()}
+    return copy.deepcopy(val)
+
+
 def normalize_color(color: Any) -> Optional[Dict[str, Any]]:
     """Normalize a color specification into ``{"type": ..., "value": ...}``."""
     if color is None:
         return None
     if isinstance(color, dict):
         if "type" in color and "value" in color:
-            return {"type": color["type"], "value": copy.deepcopy(color["value"])}
-        return {"type": "advanced", "value": copy.deepcopy(color)}
+            return {"type": _to_json_native(color["type"]), "value": _to_json_native(color["value"])}
+        return {"type": "advanced", "value": _to_json_native(color)}
+    if isinstance(color, np.str_):
+        color = str(color)
     color_str = str(color).lower()
     if color_str in VALID_COLOR_MODES:
         return {"type": "mode", "value": color_str}
@@ -86,6 +122,8 @@ def strip_advanced_color(holder: Dict[str, Any], advanced_color: Dict[str, Any])
             continue
         for k in advanced_color[key]:
             target.pop(k, None)
+            if isinstance(k, np.integer):
+                target.pop(int(k), None)
             target.pop(str(k), None)
             if isinstance(k, str) and k.isdigit():
                 target.pop(int(k), None)

@@ -858,6 +858,42 @@ function makeMockRenderer() {
         stop23.dispose();
         stop31.dispose();
 
+        // N18: disposing one member of a 2-viewer group immediately drops all survivor listeners
+        const nA = makeMockRenderer();
+        const nB = makeMockRenderer();
+        for (const r of [nA, nB]) {
+            r._cleanups = [];
+            r._onDispose = (fn) => r._cleanups.push(fn);
+        }
+        const origAdd = nA.canvas.addEventListener.bind(nA.canvas);
+        const origRem = nA.canvas.removeEventListener.bind(nA.canvas);
+        const trackedCv = new Map();
+        nA.canvas.addEventListener = (t, fn, opts) => {
+            if (!trackedCv.has(t)) trackedCv.set(t, new Set());
+            trackedCv.get(t).add(fn);
+            return origAdd(t, fn, opts);
+        };
+        nA.canvas.removeEventListener = (t, fn, opts) => {
+            const s = trackedCv.get(t);
+            if (s) s.delete(fn);
+            return origRem(t, fn, opts);
+        };
+        const cvListenerCount = () => {
+            let total = 0;
+            for (const set of trackedCv.values()) total += set.size;
+            return total;
+        };
+        const stopN = sandbox.window.py2Dmol.syncCameras([nA, nB], { motion: false });
+        const camBeforeN = nA._cameraListeners ? nA._cameraListeners.size : 0;
+        const cvBeforeN = cvListenerCount();
+        assert.strictEqual(camBeforeN, 1, `N18 setup: expected 1 cam listener on nA, got ${camBeforeN}`);
+        assert.strictEqual(cvBeforeN, 4, `N18 setup: expected 4 canvas listeners on nA, got ${cvBeforeN}`);
+        nB._disposed = true;
+        for (const fn of Array.from(nB._cleanups)) fn();
+        assert.strictEqual(nA._cameraListeners ? nA._cameraListeners.size : 0, 0, 'N18: survivor drops camera listener immediately');
+        assert.strictEqual(cvListenerCount(), 0, 'N18: survivor drops all 4 canvas listeners immediately');
+        stopN.dispose();
+
         // LIFE-6: cancelOrient cancels pending RAF flight and _disposed halts flight step
         rafQueue.length = 0;
         nowMs = 4000;

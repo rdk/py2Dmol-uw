@@ -7930,7 +7930,9 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
     if (ctx.canvas.__viewportProvisional && !compose) return false;
     try {
         let hadGl = !!gl;
+        if (gl && (w > maxGLBackingDim() || h > maxGLBackingDim())) return false;
         if (!ensureAppCanvasAndGL(renderer, ctx, w, h, compose, 'cartoon')) { availCache = false; return false; }
+        if (w > maxGLBackingDim() || h > maxGLBackingDim()) return false;
         let targetInfo = prepareRenderTarget(renderer, ctx, w, h, compose);
         if (!targetInfo) return false;
         const swTarget = checkDeferredSoftwareGL(renderer, ctx, w, h, compose, 'cartoon');
@@ -7956,7 +7958,7 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
         // `sig` below now appends `|wh${w}x${h}`, so distinct canvas sizes own separate
         // cache keys cleanly and we no longer clear `meshCache` when concurrent viewers differ in size.
 
-        if (!bufferFits(activeW, activeH)) return false;
+        if (!bufferFits(activeW, activeH)) { restoreExportTarget(renderer, targetInfo); return false; }
         setRot(renderer.viewerState.rotation);
         setOrtho(renderer.viewerState && renderer.viewerState.ortho);
         setZoomExact((renderer.viewerState && renderer.viewerState.zoom) || 1);
@@ -9792,7 +9794,9 @@ function renderTubeApp(renderer, ctx, displayWidth, displayHeight, S) {
     if (!(w > 0 && h > 0)) return false;
     try {
         let hadGl = !!gl;
+        if (gl && (w > maxGLBackingDim() || h > maxGLBackingDim())) return false;
         if (!ensureAppCanvasAndGL(renderer, ctx, w, h, compose, 'tube')) { availCache = false; return false; }
+        if (w > maxGLBackingDim() || h > maxGLBackingDim()) return false;
         let targetInfo = prepareRenderTarget(renderer, ctx, w, h, compose);
         if (!targetInfo) return false;
         const swTarget = checkDeferredSoftwareGL(renderer, ctx, w, h, compose, 'tube');
@@ -9801,7 +9805,7 @@ function renderTubeApp(renderer, ctx, displayWidth, displayHeight, S) {
         if (!hadGl) tubeSig = null;
         syncDirectGroupSurface(renderer, targetInfo);
 
-        if (!bufferFits(activeW, activeH)) return false;
+        if (!bufferFits(activeW, activeH)) { restoreExportTarget(renderer, targetInfo); return false; }
         setRot(renderer.viewerState.rotation);
         setOrtho(renderer.viewerState && renderer.viewerState.ortho);
         setPixelRatio(displayWidth > 0 ? activeW / displayWidth : 1);
@@ -9999,7 +10003,7 @@ const {
     releaseViewportOverlay, leaveViewportOverlay, activateViewportOverlay,
     canUseViewportOverlay, measureViewportOverlay, prepareViewportOverlayTarget,
     prepareRenderTarget, syncDirectGroupSurface, presentViewportOverlay,
-    presentDirectGroup, finishRenderTarget, setDirectPresent, releaseDirect,
+    presentDirectGroup, restoreExportTarget, finishRenderTarget, setDirectPresent, releaseDirect,
     noteDirectHandoff, trackRenderOwner, canPresent, presentApp, placeLayer,
     syncDirect, holdDirect, hideDirect, keepOwnerFrame, screenFrame,
     directPresent, blitApp,

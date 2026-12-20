@@ -11,7 +11,7 @@ import html
 import json
 import threading
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from ._frame_codec import build_frame_colors_patch
 
@@ -97,6 +97,8 @@ class PublishOperation:
     html_content: str
     update_last_add: bool = False
     carries_frames: bool = False
+    object_name: Optional[str] = None
+    frame_objects: Optional[Tuple[str, ...]] = None
     committed: bool = False
     _commit: Dict[str, Any] = field(default_factory=dict, repr=False)
 
@@ -114,6 +116,7 @@ class NotebookPublisher:
         self.mailbox_handle: Any = None
         self.latest_output_handle: Any = None
         self.latest_replace_handle: Any = None
+        self.latest_replace_handles: Dict[str, Any] = {}
         self.sent_frame_count: Dict[str, int] = {}
         self.sent_metadata: Dict[str, Dict[str, Any]] = {}
         self.dirty_frame_colors: Dict[str, Set[int]] = {}
@@ -166,6 +169,7 @@ class NotebookPublisher:
             self._pending_op = None
             self.latest_output_handle = None
             self.latest_replace_handle = None
+            self.latest_replace_handles.clear()
             if reset_settings:
                 self.sent_clip = False
                 self.sent_shown_objects = False
@@ -216,6 +220,7 @@ class NotebookPublisher:
             self._pending_op = None
             self.latest_output_handle = None
             self.latest_replace_handle = None
+            self.latest_replace_handles.clear()
             if mark_objects:
                 self.sent_frame_count.clear()
                 self.sent_metadata.clear()
@@ -468,6 +473,7 @@ class NotebookPublisher:
             html_content=html_script,
             update_last_add=False,
             carries_frames=bool(new_frames_by_object),
+            frame_objects=tuple(new_frames_by_object.keys()),
             _commit={
                 "viewer": viewer,
                 "frame_counts": commit_frame_counts,
@@ -561,6 +567,7 @@ class NotebookPublisher:
             html_content=html_script,
             update_last_add=True,
             carries_frames=True,
+            object_name=object_name,
             _commit={
                 "viewer": viewer,
                 "replace_target": target_obj,
@@ -583,6 +590,8 @@ class NotebookPublisher:
         update_last_add: bool = False,
         carries_frames: bool = True,
         seq: Optional[int] = None,
+        object_name: Optional[str] = None,
+        frame_objects: Optional[Sequence[str]] = None,
         display_fn: Callable[..., Any],
         html_cls: Callable[[str], Any],
     ) -> None:
@@ -590,18 +599,28 @@ class NotebookPublisher:
         if self.persistence:
             seq_tag = seq if seq is not None else self.seq
             if update_last_add:
-                if self.latest_replace_handle is not None:
-                    self.latest_replace_handle.update(html_cls(html_content))
+                key = object_name if object_name is not None else ""
+                existing = self.latest_replace_handles.get(key)
+                if existing is not None:
+                    existing.update(html_cls(html_content))
                 else:
                     display_id = f"py2dmol_rep_{viewer_id}_{seq_tag}"
                     handle = display_fn(html_cls(html_content), display_id=display_id)
+                    self.latest_replace_handles[key] = handle
                     self.latest_replace_handle = handle
             else:
                 display_id = f"py2dmol_add_{viewer_id}_{seq_tag}"
                 handle = display_fn(html_cls(html_content), display_id=display_id)
                 if carries_frames:
                     self.latest_output_handle = handle
-                    self.latest_replace_handle = None
+                    if frame_objects is not None:
+                        for obj_n in frame_objects:
+                            removed = self.latest_replace_handles.pop(obj_n, None)
+                            if removed is not None and removed is self.latest_replace_handle:
+                                self.latest_replace_handle = None
+                    else:
+                        self.latest_replace_handles.clear()
+                        self.latest_replace_handle = None
         else:
             seq_attr = f' data-seq="{seq}"' if seq is not None else ""
             if payload_json:

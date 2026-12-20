@@ -33,7 +33,7 @@
                 if (this.objectSelect && this.objectSelect.value !== name) {
                     this.objectSelect.value = name;
                 }
-                if (opts && typeof opts.frame === 'number') {
+                if (opts && Number.isFinite(opts.frame)) {
                     const frames = (this.objectsData[name] && this.objectsData[name].frames) || [];
                     const at = Math.max(0, Math.min(frames.length - 1, opts.frame));
                     this.setFrame(frames.length ? at : -1, !!(opts && opts.skipRender));
@@ -52,7 +52,7 @@
                 this.objectSelect.value = name;
             }
             const frames = (this.objectsData[name] && this.objectsData[name].frames) || [];
-            const at = (opts && typeof opts.frame === 'number')
+            const at = (opts && Number.isFinite(opts.frame))
                 ? Math.max(0, Math.min(frames.length - 1, opts.frame))
                 : (frames.length ? Math.min(Math.max(0, this.currentFrame), frames.length - 1) : -1);
             this.setFrame(frames.length ? at : -1, skipRender);
@@ -383,6 +383,7 @@
 
         /** Clear per-object and/or viewer-wide contact lines cleanly. */
         clearContacts(name, opts) {
+            if (this._disposed) return false;
             const hasName = typeof name === 'string' && name.length > 0;
             if (hasName) {
                 const obj = this.hasObject(name) ? this.objectsData[name] : null;
@@ -437,7 +438,7 @@
         removeObject(name, opts) {
             if (this._disposed || !this.hasObject(name)) return false;
             const others = Object.keys(this.objectsData).filter((n) => n !== name);
-            if (others.length === 0) { this.clearAllObjects(); return true; }
+            if (others.length === 0) { this.clearAllObjects(opts); return true; }
 
             const removedObj = this.objectsData[name];
             const wasActive = this.currentObjectName === name;
@@ -584,7 +585,8 @@
             if (layers && typeof layers.releaseOwner === 'function') layers.releaseOwner(this);
         },
 
-        clearAllObjects() {
+        clearAllObjects(opts) {
+            if (this._disposed) return;
             // ...and the app's queue of loaded files, all of it: an object
             // rebuilt from a stale entry is a ghost (see removeObject).
             this._forgetPending();
@@ -651,7 +653,7 @@
             this.previousObjectName = null;
             this.visibilityModel = { positions: new Set(), chains: new Set(), heatmapBoxes: [], visibilityMode: 'default' };
             this.visibilityMask = null;
-            if (typeof this.clearResidueSelection === 'function') this.clearResidueSelection();
+            if (typeof this.clearResidueSelection === 'function') this.clearResidueSelection(opts && opts.skipRender ? { skipRender: true } : undefined);
             this.clipNear = null;
             this.clipFar = null;
             this.clipAuto = null;
@@ -676,7 +678,7 @@
             this._clearAuxLayers();
 
             // Set to empty frame, which clears canvas and updates UI
-            this.setFrame(-1);
+            this.setFrame(-1, !!(opts && opts.skipRender));
         },
 
         // Comprehensive reset method - resets all controls and state to defaults

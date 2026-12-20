@@ -994,6 +994,180 @@ const py2Dmol = sb.window.py2Dmol;
             vR2.dispose();
         }
 
+        // 3e. VIEW-3/R8 & VIEW-6: skipRender suppresses selection wrapper renders, NaN frame ignored, post-dispose guards
+        {
+            const elV3 = sb.registerEl('host_view3');
+            const v3 = py2Dmol.show(elV3, mkCif(6, 'A', 0), { width: 300, height: 300, name: 'A', orient: false, controls: false });
+            v3.addObject('B');
+            v3.addFrame(mkFrame(5, 'B', 10), 'B');
+            v3.setActiveObject('A', { skipRender: true });
+            const renders = [];
+            const origR3 = v3.render.bind(v3);
+            v3.render = (reason, ...rest) => { renders.push(reason); return origR3(reason, ...rest); };
+
+            v3.setActiveObject('B', { skipRender: true });
+            assert.deepStrictEqual(renders, [], 'VIEW-3: setActiveObject skipRender without selection triggers 0 renders');
+
+            v3.setResidueSelection([1, 2], { skipRender: true });
+            assert.deepStrictEqual(renders, [], 'VIEW-3: setResidueSelection skipRender triggers 0 renders');
+            v3.setActiveObject('A', { skipRender: true });
+            assert.strictEqual(v3.residueSelection, null, 'VIEW-3: setActiveObject clears residueSelection');
+            assert.deepStrictEqual(renders, [], 'VIEW-3: setActiveObject skipRender with active selection triggers 0 renders');
+
+            v3.setActiveObject('A', { frame: NaN, skipRender: true });
+            assert.strictEqual(Number.isNaN(v3.currentFrame), false, 'VIEW-3: frame NaN does not corrupt currentFrame');
+
+            // Normal clearResidueSelection without skipRender still repaints when selection exists
+            v3.setResidueSelection([0]);
+            assert.strictEqual(renders.length, 1, 'setResidueSelection renders normally without skipRender');
+            v3.clearResidueSelection();
+            assert.strictEqual(renders.length, 2, 'clearResidueSelection renders normally when selection existed');
+            v3.clearResidueSelection();
+            assert.strictEqual(renders.length, 2, 'clearResidueSelection skips redundant render when empty');
+
+            // R8: removeObject on last object with skipRender:true triggers 0 renders
+            renders.length = 0;
+            v3.removeObject('B', { skipRender: true });
+            assert.deepStrictEqual(renders, [], 'VIEW-3: removeObject(non-last, skipRender) triggers 0 renders');
+            v3.setResidueSelection([0], { skipRender: true });
+            v3.removeObject('A', { skipRender: true });
+            assert.deepStrictEqual(renders, [], 'R8: removeObject(last, skipRender) triggers 0 renders');
+
+            // VIEW-6: clearContacts / clearAllObjects after dispose are no-ops
+            v3.dispose();
+            renders.length = 0;
+            assert.strictEqual(v3.clearContacts(), false, 'VIEW-6: clearContacts after dispose returns false');
+            v3.clearAllObjects();
+            assert.deepStrictEqual(renders, [], 'VIEW-6: post-dispose clearContacts/clearAllObjects trigger 0 renders');
+        }
+
+        // 3f. TEST-1 mutation killers (M1, M5, M7, M9, M10, M11)
+        {
+            // M1 + M5: removeObject invalidates opacity/ghost caches and updates shownObjects
+            const vT1 = py2Dmol.show(sb.registerEl('host_t1'), mkCif(6, 'A', 0), { width: 300, height: 300, name: 'A', orient: false, controls: false });
+            vT1.addObject('B');
+            vT1.addFrame(mkFrame(5, 'B', 12), 'B');
+            vT1.addObject('C');
+            vT1.addFrame(mkFrame(4, 'C', 24), 'C');
+            vT1.showObjects(['A', 'B']);
+            vT1.setObjectOpacity({ 0: 0.35 }, 'A');
+            vT1.setObjectOpacity({ 1: 0.45 }, 'B');
+            const opBeforeM1 = vT1.drawnOpacity();
+            assert(opBeforeM1 && opBeforeM1.size === 2);
+            vT1._ghostMasks(opBeforeM1, null);
+            const verBeforeM1 = vT1._opacityVersion || 0;
+            vT1.removeObject('B', { skipRender: true });
+            assert((vT1._opacityVersion || 0) > verBeforeM1, 'M1: removeObject bumps _opacityVersion');
+            assert.strictEqual(vT1._ghostMaskCache, null, 'M1: removeObject clears _ghostMaskCache');
+            assert(!vT1._drawnOpacityCache || vT1._drawnOpacityCache.valid === false, 'M1: removeObject invalidates _drawnOpacityCache');
+            assert.deepStrictEqual(vT1.drawnObjects(), ['A'], 'M5: removeObject updates shownObjects');
+            assert(!(vT1.shownObjects && vT1.shownObjects.has('B')), 'M5: removed object absent from shownObjects');
+
+            // M5 solo-shown removal resets shownObjects to null
+            vT1.showObjects(['C']);
+            vT1.removeObject('C', { skipRender: true });
+            assert.strictEqual(vT1.shownObjects, null, 'M5: removing sole shown object resets shownObjects to null');
+
+            // M11: setStyleForObject repairs viewerState.style desync
+            vT1.objectsData.A.style = 'tube';
+            vT1.objectsData.A.viewerState = { style: 'cartoon' };
+            assert.strictEqual(vT1.getObjectStyle('A'), null, 'M11: desynced style reports null');
+            assert.strictEqual(vT1.setStyleForObject('A', 'tube'), true, 'M11: setStyleForObject repairs desynced viewerState.style');
+            assert.strictEqual(vT1.objectsData.A.viewerState.style, 'tube', 'M11: viewerState.style updated');
+            assert.strictEqual(vT1.getObjectStyle('A'), 'tube', 'M11: getObjectStyle agrees after repair');
+
+            // M7: clearAllObjects resets opacity caches
+            const opBeforeM7 = vT1.drawnOpacity();
+            vT1._ghostMasks(opBeforeM7, null);
+            const verBeforeM7 = vT1._opacityVersion || 0;
+            vT1.clearAllObjects({ skipRender: true });
+            assert((vT1._opacityVersion || 0) > verBeforeM7, 'M7: clearAllObjects bumps _opacityVersion');
+            assert.strictEqual(vT1._ghostMaskCache, null, 'M7: clearAllObjects clears _ghostMaskCache');
+            assert(!vT1._drawnOpacityCache || vT1._drawnOpacityCache.valid === false, 'M7: clearAllObjects invalidates _drawnOpacityCache');
+            vT1.dispose();
+
+            // M9 (non-last removeObject) + M10 (last removeObject -> _clearAuxLayers releaseOwner)
+            const sc = sb.window.py2dmolSurfaceCache;
+            const vSurf = py2Dmol.show(sb.registerEl('host_t1_surf'), mkCif(8, 'A', 0), { width: 300, height: 300, name: 'A', orient: false, controls: false });
+            vSurf.addObject('B');
+            vSurf.addFrame(mkFrame(6, 'B', 20), 'B');
+            vSurf.setActiveObject('A', { skipRender: true });
+            await vSurf.setSurface({ preset: 'coarse', sync: true });
+            assert(sc.meshCacheStats().leases >= 1, 'M9 setup: active surface holds lease');
+            vSurf.removeObject('A', { skipRender: true });
+            const leasesAfterM9 = sc._viewerLeases ? sc._viewerLeases.get(vSurf) : null;
+            assert.strictEqual(leasesAfterM9 ? leasesAfterM9.size : 0, 0, 'M9: _viewerLeases cleared for removed object before prune');
+            assert.strictEqual(sc.meshCacheStats().leases, 0, 'M9: removeObject releases surface lease');
+
+            vSurf.setActiveObject('B', { skipRender: true });
+            await vSurf.setSurface({ preset: 'coarse', sync: true });
+            assert(sc.meshCacheStats().leases >= 1, 'M10 setup: last object surface holds lease');
+            vSurf.removeObject('B', { skipRender: true });
+            const leasesAfterM10 = sc._viewerLeases ? sc._viewerLeases.get(vSurf) : null;
+            assert.strictEqual(leasesAfterM10 ? leasesAfterM10.size : 0, 0, 'M10: _viewerLeases empty after last removeObject before prune');
+            assert.strictEqual(sc.meshCacheStats().leases, 0, 'M10: clearAllObjects/_clearAuxLayers releases owner leases');
+            vSurf.dispose();
+        }
+
+        // 3g. HOST-6: syncCameras survives container remount via show(sameEl, ...)
+        {
+            const elA = sb.registerEl('host_remount_a');
+            const elB = sb.registerEl('host_remount_b');
+            const cif6 = mkCif(6, 'A', 0);
+            const cif8 = mkCif(8, 'B', 4);
+            const A = py2Dmol.show(elA, cif6, { width: 300, height: 300, orient: false, controls: false });
+            py2Dmol.show(elB, cif6, { width: 300, height: 300, orient: false, controls: false });
+            const B = elB._py2dmolRenderer;
+            const stopSync = py2Dmol.syncCameras([A, B], { motion: false });
+            const B2 = py2Dmol.show(elB, cif8, { width: 300, height: 300, orient: false, controls: false });
+            const R1 = [[0, 1, 0], [-1, 0, 0], [0, 0, 1]];
+            const R2 = [[0, 0, 1], [0, 1, 0], [-1, 0, 0]];
+            A.setCamera({ rotation: R1, zoom: 1.8 }, { animate: false });
+            sb.flushRaf();
+            assert(Math.abs(B2.getCamera().zoom - 1.8) < 1e-6, 'HOST-6: remounted B2 receives camera from A');
+            assert.strictEqual(JSON.stringify(B2.getCamera().rotation.map((r) => r.map((x) => Math.round(x) || 0))), JSON.stringify(R1));
+
+            B2.setCamera({ rotation: R2, zoom: 2.2 }, { animate: false });
+            sb.flushRaf();
+            assert(Math.abs(A.getCamera().zoom - 2.2) < 1e-6, 'HOST-6: A receives camera from remounted B2');
+            assert.strictEqual(JSON.stringify(A.getCamera().rotation.map((r) => r.map((x) => Math.round(x) || 0))), JSON.stringify(R2));
+
+            stopSync();
+            A.setCamera({ rotation: R1, zoom: 1.2 }, { animate: false });
+            sb.flushRaf();
+            assert(Math.abs(B2.getCamera().zoom - 2.2) < 1e-6, 'HOST-6: stopSync disconnects remounted B2');
+            A.dispose();
+            B2.dispose();
+        }
+
+        // 3h. GL-17: _maxRasterDim and _describeCapture clamp PNG and ZIP previews when GPU backing limit is lower
+        {
+            const prevGPU = sb.window.py2dmolCartoonGPU;
+            sb.window.py2dmolCartoonGPU = { available: () => true, maxBackingDim: () => 2048 };
+            const vCap = py2Dmol.show(sb.registerEl('host_cap'), mkCif(6, 'A', 0), { width: 1000, height: 500, orient: false, controls: false });
+            vCap.useGPU = true;
+            vCap.drawMode = false;
+            vCap.displayWidth = 1000;
+            vCap.displayHeight = 500;
+            assert.deepStrictEqual(Object.assign({}, vCap._maxRasterDim()), { maxPx: 2048, gpuActive: true, glMax: 2048 });
+            const infoBox = { textContent: '', style: {} };
+            vCap._savePanel = {
+                querySelector(sel) {
+                    if (sel === '#saveVideoFormat') return {};
+                    if (sel === '[data-info]') return infoBox;
+                    return null;
+                },
+            };
+            vCap.captureOpts = () => ({ format: 'png', dpi: 300, container: 'zip', scale: 1, fps: 30, frames: 12, source: 'R', seconds: 2, colors: 64, mbps: 8 });
+            vCap.videoFormatOf = () => ({ id: 'zip', label: 'Images' });
+            vCap.videoSizes = () => [{ scale: 1, w: 1000, h: 500 }];
+            vCap._describeCapture();
+            assert(infoBox.textContent.includes('PNG 2048x1024'), `GL-17: expected clamped PNG preview, got: ${infoBox.textContent}`);
+            assert(infoBox.textContent.includes('Images 2048x1024'), `GL-17: expected clamped ZIP preview, got: ${infoBox.textContent}`);
+            sb.window.py2dmolCartoonGPU = prevGPU;
+            vCap.dispose();
+        }
+
         console.log('viewer_state: ALL PASSED');
     }).catch((err) => {
         console.error(err);

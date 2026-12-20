@@ -16,9 +16,9 @@ A WebGL2 + Python molecular visualization library for illustrated cartoons, anal
 
 ## Installation
 
-Install `py2Dmol-uw` at release tag `v3.1.0` (or `@develop` for latest development; the Python import name remains `import py2Dmol` for now; renaming the import is a separate change and is not a compatibility guarantee):
+Install `py2Dmol-uw` at release tag `v3.3.6` (or `@develop` for latest development; the Python import name remains `import py2Dmol` for now; renaming the import is a separate change and is not a compatibility guarantee):
 ```bash
-pip install git+https://github.com/rdk/py2Dmol-uw.git@v3.1.0
+pip install git+https://github.com/rdk/py2Dmol-uw.git@v3.3.6
 ```
 
 Upstream `sokrypton/py2Dmol` (unmodified release):
@@ -396,8 +396,8 @@ Two bundles, differing only in the painter:
 
 | file | size | |
 | --- | --- | --- |
-| `py2Dmol.embed.min.js` | 1298 KB | WebGL2. Fast on large structures. |
-| `py2Dmol.embed.cpu.min.js` | 847 KB | 2D canvas. No WebGL2 needed, and it can export SVG. |
+| `py2Dmol.embed.min.js` | ~1347 KB | WebGL2. Fast on large structures. |
+| `py2Dmol.embed.cpu.min.js` | ~877 KB | 2D canvas. No WebGL2 needed, and it can export SVG. |
 
 Both carry the control panel, the save UI and the heatmap panel — a
 residue×residue plot (a PAE, a contact map, a distogram) that draws nothing

@@ -434,6 +434,9 @@ What was RULED OUT on the way, so nobody pays for it twice:
     is louder than the width it is drawn at. `SS_COL_BLEND = 0.35`, chosen by
     looking at five settings in one page load.
 
+**Status (2026-12-20):** Note that the `sse-fractional` branch is no longer
+present in local or `origin` branches.
+
 ---
 
 ## 13. A zoom on a huge structure is half rate, and it is the PRODUCT of the

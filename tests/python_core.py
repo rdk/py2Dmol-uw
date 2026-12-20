@@ -1151,6 +1151,65 @@ console.log('Node PY-8/10/11/13/16/22 checks: ok');
     assert v_sh._is_live is True and v_sh._publisher.seq == 1 and v_sh._publisher._issued_seq == 1
     assert "_base_seq" not in v_sh.config
 
+    # PY-12: remaining numpy scalar/array paths serialize cleanly (while NaN still fails)
+    v_np = py2Dmol.view()
+    with contextlib.redirect_stdout(io.StringIO()):
+        v_np.add(x_p1, color={"position": {np.int64(0): "red"}}, align=False)
+        json.dumps(v_np.objects[0]["color"], allow_nan=False)
+        v_np.set_color("blue", frame=np.int64(0))
+        assert v_np.objects[0]["frames"][0]["color"]["value"] == "blue"
+        v_np.add_contacts(np.array([[0, 3, 1.0]]))
+        assert v_np.objects[0]["contacts"] == [[0.0, 3.0, 1.0]]
+        v_np.add_plugin("p_np", {"n": np.int64(1), "v": np.array([1.5])}, frame=np.int64(0), api_version=np.int64(1))
+        v_np.set_plugin_option("p_np", "k", np.float32(2.5))
+        assert v_np._plugins["p_np"]["payloads"][0]["payload"] == {"n": 1, "v": [1.5]}
+        assert v_np._plugins["p_np"]["options"]["k"] == 2.5
+        try:
+            v_np.add_plugin("p_nan", {"x": np.float64(np.nan)})
+            raise AssertionError("expected ValueError for NaN plugin payload")
+        except ValueError:
+            pass
+
+    # PY-9: persistence=True keeps separate replace handles per object
+    handles = {}
+    orig_display = py2Dmol.viewer.display
+
+    class _FakeHandle:
+        def __init__(self, did, content):
+            self.display_id = did
+            self.history = [str(content.data if hasattr(content, "data") else content)]
+
+        def update(self, content):
+            self.history.append(str(content.data if hasattr(content, "data") else content))
+
+    def fake_display(content, display_id=None):
+        h = _FakeHandle(display_id, content)
+        handles[display_id] = h
+        return h
+
+    py2Dmol.viewer.display = fake_display
+    try:
+        v_p9 = py2Dmol.view(persistence=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            v_p9.show()
+            v_p9.add(x_p1, name="a", align=False)
+            v_p9.add(x_p1, name="b", align=False)
+            v_p9.replace(x_p1, name="a", align=False)
+            rep_a_ids = [k for k in handles if k and k.startswith("py2dmol_rep_")]
+            assert len(rep_a_ids) == 1
+            v_p9.replace(x_p1, name="b", align=False)
+            rep_ids = [k for k in handles if k and k.startswith("py2dmol_rep_")]
+            assert len(rep_ids) == 2, f"PY-9: expected distinct replace handles for a and b, got {rep_ids}"
+            ha, hb = handles[rep_ids[0]], handles[rep_ids[1]]
+            assert len(ha.history) == 1 and len(hb.history) == 1
+            v_p9.replace(x_p1, name="a", align=False)
+            assert len(ha.history) == 2 and len(hb.history) == 1, "PY-9: second replace(a) updates a only"
+            v_p9.add(x_p1, name="a", align=False)
+            assert "a" not in v_p9._publisher.latest_replace_handles
+            assert "b" in v_p9._publisher.latest_replace_handles, "PY-9: add(a) clears only a replace handle"
+    finally:
+        py2Dmol.viewer.display = orig_display
+
     print("PASS PY-8..22 Python protocol, compatibility, threading, and receiver checks")
 
 

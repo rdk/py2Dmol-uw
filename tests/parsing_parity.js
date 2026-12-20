@@ -921,6 +921,38 @@ async function runTests() {
         const fbAtoms = srcCtx.applyBiounitOperationsToAtoms(pCifFallback.models[0], cifOps);
         const fbFrame = srcCtx.convertParsedToFrameData(fbAtoms, pCifFallback.modresMap, pCifFallback.chemCompMap, false, pCifFallback.conectMap, null, null, { keepAuthorIds: true });
         assert.deepStrictEqual(Array.from(fbFrame.auth_chains), ['X', 'X', 'X', 'X', 'X|2', 'X|2', 'X|2', 'X|2']);
+
+        // TEST-2: keepHeavyAtoms parity on both mmCIF and BinaryCIF (main vs worker)
+        const normVal = (v) => {
+            if (ArrayBuffer.isView(v)) return Array.from(v);
+            if (Array.isArray(v)) return v.map(normVal);
+            if (v && typeof v === 'object') {
+                const out = {};
+                for (const k of Object.keys(v).sort()) out[k] = normVal(v[k]);
+                return out;
+            }
+            return v;
+        };
+        const checkHeavyParity = (mFrames, wFrames, label) => {
+            assert.strictEqual(mFrames.length, wFrames.length, `${label}: frame count`);
+            for (let fi = 0; fi < mFrames.length; fi++) {
+                const m = mFrames[fi];
+                const w = wFrames[fi];
+                const n = posCount(m);
+                assert.strictEqual(posCount(w), n, `${label}[${fi}]: posCount`);
+                for (let i = 0; i < n; i++) {
+                    assert.strictEqual(JSON.stringify(coordAt(m, i)), JSON.stringify(coordAt(w, i)), `${label}[${fi}]: coord[${i}]`);
+                }
+                for (const key of ['chains', 'position_names', 'position_types', 'heavyAtoms', 'sidechains']) {
+                    if (key === 'sidechains' && m[key] == null && w[key] == null) continue;
+                    assert.strictEqual(JSON.stringify(normVal(m[key])), JSON.stringify(normVal(w[key])), `${label}[${fi}]: ${key}`);
+                }
+            }
+        };
+        const [hmCif, hwCif] = await bothCif(cif, { keepHeavyAtoms: true });
+        checkHeavyParity(hmCif, hwCif, 'keepHeavyAtoms mmCIF');
+        const [hmBcif, hwBcif] = await bothBcif(bcifBytes, { keepHeavyAtoms: true });
+        checkHeavyParity(hmBcif, hwBcif, 'keepHeavyAtoms BinaryCIF');
     });
 
     console.log(`parsing_parity.js: ${passed}/${passed} checks OK`);

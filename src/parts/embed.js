@@ -495,6 +495,11 @@ async function mountGridAsync(items, options) {
 
 function _mountFrames(el, _requestedId, frames, opts) {
     const prevElRenderer = el ? (_elementViewers.get(el) || el._py2dmolRenderer) : null;
+    const remountSyncs = (prevElRenderer && !prevElRenderer._disposed
+        && typeof window !== 'undefined' && window.py2dmolCamera
+        && typeof window.py2dmolCamera._detachForRemount === 'function')
+        ? window.py2dmolCamera._detachForRemount(prevElRenderer)
+        : null;
     if (prevElRenderer && !prevElRenderer._disposed && typeof prevElRenderer.dispose === 'function') {
         try { prevElRenderer.dispose(); } catch (_) {}
     }
@@ -659,8 +664,16 @@ function _mountFrames(el, _requestedId, frames, opts) {
         } else {
             loadFrames(renderer, frames, opts.name || 'structure', opts.orient !== false);
         }
+        if (remountSyncs && typeof window !== 'undefined' && window.py2dmolCamera
+            && typeof window.py2dmolCamera._reattachAfterRemount === 'function') {
+            window.py2dmolCamera._reattachAfterRemount(remountSyncs, renderer);
+        }
         return renderer;
     } catch (err) {
+        if (remountSyncs && typeof window !== 'undefined' && window.py2dmolCamera
+            && typeof window.py2dmolCamera._reattachAfterRemount === 'function') {
+            window.py2dmolCamera._reattachAfterRemount(remountSyncs, null);
+        }
         if (renderer && typeof renderer.dispose === 'function' && !renderer._disposed) {
             try { renderer.dispose(); } catch (_) {}
         }
@@ -1073,8 +1086,15 @@ function attach(renderer) {
     for (const m of ['setResidueSelection', 'clearResidueSelection']) {
         const base = renderer[m].bind(renderer);
         renderer[m] = (...a) => {
-            base(...a);
+            const last = a.length > 0 ? a[a.length - 1] : null;
+            const skipRender = !!(last && typeof last === 'object'
+                && !Array.isArray(last) && !(last instanceof Set) && last.skipRender);
+            const hadSel = renderer.residueSelection;
+            const res = base(...a);
+            if (skipRender || renderer._disposed || renderer._switchQuiet) return res;
+            if (m === 'clearResidueSelection' && !hadSel) return res;
             renderer.render('py2Dmol.' + m);
+            return res;
         };
     }
 

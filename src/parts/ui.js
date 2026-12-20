@@ -2666,17 +2666,13 @@ if (viewerId) {
         //
         // So the viewer announces itself and the update cells post again (see
         // _send_incremental_update in viewer.py). They arrive in whatever order
-        // the iframes happen to run, and `seq` is a WATERMARK - an early frame
-        // arriving after a later one is discarded as stale, which would drop
-        // most of a trajectory. During the window they are therefore held and
-        // applied in seq order. Outside it nothing is held and a live stream
-        // pays nothing: in Jupyter the direct call has already applied the
-        // update by the time its broadcast copy arrives, and seq dedups it.
-        //
-        // `seq` is deduplicated by appliedSeqs and out-of-order frames are
-        // inserted by seq order; during the replay window BroadcastChannel
-        // messages are also sorted before delivery. Note: NotebookPublisher
-        // now emits contiguous +1 sequence numbers (show() takes seq 1).
+        // the iframes happen to run, so during the 800 ms replay window messages
+        // are held and sorted by seq before delivery. Outside the window nothing
+        // is held and a live stream pays nothing: appliedSeqs deduplicates
+        // already-applied updates (e.g. Jupyter direct call followed by its
+        // broadcast copy), and causal op-log replay handles late out-of-order
+        // updates. NotebookPublisher emits contiguous +1 sequence numbers
+        // (show() takes seq 1).
         const REPLAY_MS = 800;
         let replayUntil = 0;
         let replayHeld = [];

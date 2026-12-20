@@ -452,6 +452,19 @@ def _lend_js(key):
     )
 
 
+def _to_json_key(key):
+    """Convert numpy scalar dict keys into native Python equivalents."""
+    if isinstance(key, np.bool_):
+        return bool(key)
+    if isinstance(key, np.integer):
+        return int(key)
+    if isinstance(key, np.floating):
+        return float(key)
+    if isinstance(key, np.str_):
+        return str(key)
+    return key
+
+
 def _to_json_native(val):
     """Recursively convert numpy scalars/arrays into pure Python JSON-safe values."""
     if isinstance(val, np.bool_):
@@ -460,6 +473,8 @@ def _to_json_native(val):
         return int(val)
     if isinstance(val, np.floating):
         return float(val)
+    if isinstance(val, np.str_):
+        return str(val)
     if isinstance(val, np.ndarray):
         return _to_json_native(val.tolist())
     if isinstance(val, tuple):
@@ -467,7 +482,7 @@ def _to_json_native(val):
     if isinstance(val, list):
         return [_to_json_native(x) for x in val]
     if isinstance(val, dict):
-        return {k: _to_json_native(v) for k, v in val.items()}
+        return {_to_json_key(k): _to_json_native(v) for k, v in val.items()}
     return val
 
 
@@ -1297,10 +1312,13 @@ class view:
             update_last_add=op.update_last_add,
             carries_frames=op.carries_frames,
             seq=op.seq,
+            object_name=op.object_name,
+            frame_objects=op.frame_objects,
         )
 
     def _emit_to_output(self, html_content: str, payload_json: Optional[str] = None, update_last_add: bool = False,
-                        carries_frames: bool = True, seq: Optional[int] = None) -> None:
+                        carries_frames: bool = True, seq: Optional[int] = None,
+                        object_name: Optional[str] = None, frame_objects=None) -> None:
         """Emit HTML/JSON payload to the active notebook display handle."""
         viewer_id = self.config["viewer_id"]
         self._publisher.emit_to_output(
@@ -1310,6 +1328,8 @@ class view:
             update_last_add=update_last_add,
             carries_frames=carries_frames,
             seq=seq,
+            object_name=object_name,
+            frame_objects=frame_objects,
             display_fn=display,
             html_cls=HTML,
         )
@@ -1853,10 +1873,14 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
         pairs, or address dicts - because the only thing asked of them here is
         whether the two are the SAME, which needs no structure to answer.
         """
-        if not isinstance(contact, (list, tuple)) or len(contact) < 3:
+        if not isinstance(contact, (list, tuple, np.ndarray)):
             return None
-        if isinstance(contact[0], str) and len(contact) >= 5:
-            return 5, ((contact[0], contact[1]), (contact[2], contact[3]))
+        if isinstance(contact, np.ndarray) and contact.ndim != 1:
+            return None
+        if len(contact) < 3:
+            return None
+        if isinstance(contact[0], (str, np.str_)) and len(contact) >= 5:
+            return 5, ((str(contact[0]), contact[1]), (str(contact[2]), contact[3]))
         return 3, (contact[0], contact[1])
 
     def _process_contacts(self, contacts):
@@ -3253,8 +3277,9 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
 
                 # Apply frame-level colors to each frame
                 for frame_idx, frame_color_spec in frames_spec.items():
-                    if isinstance(frame_idx, int):
-                        idx = frame_idx if frame_idx >= 0 else len(frames) + frame_idx
+                    if isinstance(frame_idx, (int, np.integer)) and not isinstance(frame_idx, bool):
+                        frame_idx_i = int(frame_idx)
+                        idx = frame_idx_i if frame_idx_i >= 0 else len(frames) + frame_idx_i
                         if 0 <= idx < len(frames):
                             # Normalize the frame color
                             frame_color = _normalize_color(frame_color_spec)
@@ -3265,8 +3290,10 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
             # Handle specific frame parameter
             if frame is not None:
                 frames = target_obj.get("frames", [])
-                idx = frame if isinstance(frame, int) and frame >= 0 else (len(frames) + frame if isinstance(frame, int) else -1)
-                if isinstance(frame, int) and 0 <= idx < len(frames):
+                is_frame_int = isinstance(frame, (int, np.integer)) and not isinstance(frame, bool)
+                frame_i = int(frame) if is_frame_int else -1
+                idx = frame_i if (is_frame_int and frame_i >= 0) else (len(frames) + frame_i if is_frame_int else -1)
+                if is_frame_int and 0 <= idx < len(frames):
                     frames[idx]["color"] = normalized_color
                     self._dirty_frame_colors.setdefault(name, set()).add(idx)
                 else:
@@ -4189,17 +4216,21 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
         # no half-made entry behind. A bool is an int in Python and is not a frame.
         if object is not None and not isinstance(object, str):
             raise TypeError("add_plugin: object must be an object NAME (str) or None, not %r" % (object,))
-        if frame is not None and (isinstance(frame, bool) or not isinstance(frame, int)):
-            raise TypeError("add_plugin: frame must be an int or None, not %r" % (frame,))
-        if api_version is not None and (isinstance(api_version, bool) or not isinstance(api_version, int)):
-            raise TypeError("add_plugin: api_version must be an int or None, not %r" % (api_version,))
+        if frame is not None:
+            if isinstance(frame, bool) or not isinstance(frame, (int, np.integer)):
+                raise TypeError("add_plugin: frame must be an int or None, not %r" % (frame,))
+            frame = int(frame)
+        if api_version is not None:
+            if isinstance(api_version, bool) or not isinstance(api_version, (int, np.integer)):
+                raise TypeError("add_plugin: api_version must be an int or None, not %r" % (api_version,))
+            api_version = int(api_version)
         if version is not None and not isinstance(version, str):
             raise TypeError("add_plugin: version must be a str or None, not %r" % (version,))
         try:
             # a COPY, through JSON: the caller may go on editing its own dict,
             # and what is stored is exactly what will round-trip
-            payload = json.loads(json.dumps(payload, allow_nan=False))
-            options = json.loads(json.dumps(options or {}, allow_nan=False))
+            payload = json.loads(json.dumps(_to_json_native(payload), allow_nan=False))
+            options = json.loads(json.dumps(_to_json_native(options or {}), allow_nan=False))
         except ValueError as e:
             raise ValueError("add_plugin(%r): the payload must be JSON (%s)" % (name, e)) from None
         except TypeError as e:
@@ -4224,7 +4255,7 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
             raise KeyError("no payload for plugin %r has been added - call"
                            " add_plugin first" % (name,))
         try:
-            value = json.loads(json.dumps(value, allow_nan=False))
+            value = json.loads(json.dumps(_to_json_native(value), allow_nan=False))
         except (TypeError, ValueError) as e:
             raise type(e)("set_plugin_option(%r, %r): the value must be JSON (%s)"
                           % (name, key, e)) from None

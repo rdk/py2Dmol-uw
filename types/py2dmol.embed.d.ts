@@ -1130,6 +1130,11 @@ export interface Py2DmolGlobal {
     xf: { t?: [number, number, number] | number[]; u?: number[] }
   ): Py2DmolFrame;
   paeFromJSON(json: unknown): Uint8Array | null;
+  /**
+   * Synchronize cameras bidirectionally across 2+ viewer instances.
+   * Remounting a synced container via `show(sameEl, ...)` preserves group membership;
+   * disposing members until fewer than 2 remain automatically cleans up surviving listeners.
+   */
   syncCameras(
     viewers: Array<Py2DmolViewer | { renderer?: Py2DmolViewer; _renderer?: Py2DmolViewer }>,
     options?: Py2DmolSyncCamerasOptions,

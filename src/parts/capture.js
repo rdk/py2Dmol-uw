@@ -10,6 +10,15 @@
 // ============================================================================
 (function () {
 'use strict';
+function _maxRasterDimOf(self) {
+    const G = (typeof window !== 'undefined') ? window.py2dmolCartoonGPU : null;
+    const gpuActive = !!(self && self.useGPU === true && !self.drawMode
+        && G && typeof G.available === 'function' && G.available());
+    const glMax = gpuActive
+        ? (typeof G.maxBackingDim === 'function' ? G.maxBackingDim() : 4096)
+        : 16000;
+    return { maxPx: Math.min(16000, glMax), gpuActive, glMax };
+}
 (window.py2dmolMolParts = window.py2dmolMolParts || []).push({
     name: 'capture',
     proto: {
@@ -189,12 +198,19 @@
                 const k = Math.max(36, Math.min(1200, Number(o.dpi) || 200)) / 96;
                 w = Math.max(1, Math.round(dispW * k));
                 h = Math.max(1, Math.round(dispH * k));
-                const maxPx = 16000;
+                const { maxPx, gpuActive, glMax } = _maxRasterDimOf(this);
+                let clamped = false;
                 if (w > maxPx || h > maxPx) {
                     const f = Math.min(maxPx / w, maxPx / h);
-                    w = Math.round(w * f); h = Math.round(h * f);
+                    w = Math.max(1, Math.round(w * f)); h = Math.max(1, Math.round(h * f));
+                    if (gpuActive) {
+                        clamped = true;
+                        if (typeof console !== 'undefined' && console.warn) {
+                            console.warn(`py2Dmol: clamped GPU ZIP export to max GL backing dimension (${glMax} px)`);
+                        }
+                    }
                 }
-                note = `, ${Math.round(96 * w / dispW)} dpi`;
+                note = `, ${Math.round(96 * w / dispW)} dpi${clamped ? ` (clamped at ${glMax}px)` : ''}`;
             } else if (!o.sourceCanvas) {
                 // ...and DOWN as well as up: the clamp used to floor at 1,
                 // which silently turned every half-size recording back into a
@@ -426,6 +442,10 @@
          * the format as well as the menu (a GIF is capped, and clamped to 20
          * fps) and nothing else in the row would show it.
          */
+        _maxRasterDim() {
+            return _maxRasterDimOf(this);
+        },
+
         _describeCapture() {
             if (!this._savePanel || this._captureBusy) return;
             const o = this.captureOpts();
@@ -438,10 +458,20 @@
                 || parseInt(this.canvas && this.canvas.style.width) || 0;
             const dispH = this.displayHeight
                 || parseInt(this.canvas && this.canvas.style.height) || 0;
+            const { maxPx } = _maxRasterDimOf(this);
             if (o.format === 'png') {
                 const k = o.dpi / 96;
-                lines.push(`PNG ${Math.round(dispW * k)}x${Math.round(dispH * k)}`
-                    + ` \u00b7 ${o.dpi} dpi`);
+                let pw = Math.round(dispW * k);
+                let ph = Math.round(dispH * k);
+                let effDpi = o.dpi;
+                if (pw > maxPx || ph > maxPx) {
+                    const f = Math.min(maxPx / pw, maxPx / ph);
+                    pw = Math.max(1, Math.round(pw * f));
+                    ph = Math.max(1, Math.round(ph * f));
+                    effDpi = dispW > 0 ? Math.round(96 * pw / dispW) : o.dpi;
+                }
+                lines.push(`PNG ${pw}x${ph}`
+                    + ` \u00b7 ${effDpi} dpi`);
             } else {
                 // A VECTOR HAS NEITHER. No pixels to count and no dpi to count
                 // them at - it is resolution-independent, which is the reason
@@ -463,9 +493,16 @@
             // Images are sized by the dpi above, not by the Size menu - the
             // line has to say the size the sink will actually use.
             let w = z ? z.w : 0; let h = z ? z.h : 0;
+            let zipDpi = o.dpi;
             if (zip) {
                 const k = (o.dpi || 200) / 96;
                 w = Math.round(dispW * k); h = Math.round(dispH * k);
+                if (w > maxPx || h > maxPx) {
+                    const f = Math.min(maxPx / w, maxPx / h);
+                    w = Math.max(1, Math.round(w * f));
+                    h = Math.max(1, Math.round(h * f));
+                    zipDpi = dispW > 0 ? Math.round(96 * w / dispW) : o.dpi;
+                }
             }
             if (gif && Math.max(w, h) > LIM.maxPx) {
                 const f = LIM.maxPx / Math.max(w, h);
@@ -500,7 +537,7 @@
                 // length, and the count where it does not
                 const n = led ? `${nTraj} PNGs, one per frame`
                     : `${o.frames || 36} PNGs`;
-                bits.push(n, `${o.dpi} dpi`);
+                bits.push(n, `${zipDpi} dpi`);
             } else if (gif) {
                 bits.push(`${o.colors} colours`,
                     o.transparent === false
@@ -618,13 +655,7 @@
                     // browser refuses to allocate - which fails as a silently
                     // blank image rather than an error.
                     let k = dpi / 96;
-                    const G = (typeof window !== 'undefined') ? window.py2dmolCartoonGPU : null;
-                    const gpuActive = !!(this.useGPU === true && !this.drawMode
-                        && G && typeof G.available === 'function' && G.available());
-                    const glMax = gpuActive
-                        ? (typeof G.maxBackingDim === 'function' ? G.maxBackingDim() : 4096)
-                        : 16000;
-                    const maxPx = Math.min(16000, glMax);
+                    const { maxPx, gpuActive, glMax } = _maxRasterDimOf(this);
                     let clamped = false;
                     if (width * k > maxPx || height * k > maxPx) {
                         k = Math.min(maxPx / width, maxPx / height);
