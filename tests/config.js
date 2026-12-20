@@ -640,5 +640,24 @@ if (/notebook\.(cpu|tube)\.min\.js/.test(py)) {
     }
 }
 
+// --- autoDispose / autoDisposeGraceMs (camelCase and snake_case) ------------
+{
+    const c1 = sb.normalizeConfig({ autoDispose: false, autoDisposeGraceMs: 250 });
+    if (c1.autoDispose !== false || c1.autoDisposeGraceMs !== 250) {
+        bad(`normalizeConfig dropped autoDispose camelCase: ${JSON.stringify([c1.autoDispose, c1.autoDisposeGraceMs])}`);
+    }
+    const c2 = sb.normalizeConfig({ auto_dispose: false, auto_dispose_grace_ms: 500 });
+    if (c2.autoDispose !== false || c2.autoDisposeGraceMs !== 500) {
+        bad(`normalizeConfig dropped auto_dispose snake_case: ${JSON.stringify([c2.autoDispose, c2.autoDisposeGraceMs])}`);
+    }
+    if (c2.auto_dispose !== undefined || c2.auto_dispose_grace_ms !== undefined) {
+        bad('normalizeConfig leaked snake_case auto_dispose keys onto normalized config');
+    }
+    const c3 = sb.normalizeConfig({});
+    if (c3.autoDispose !== undefined || c3.autoDisposeGraceMs !== undefined) {
+        bad('empty config invented autoDispose options');
+    }
+}
+
 console.log(fail ? `${fail} problems` : 'ok');
 process.exit(fail ? 1 : 0);

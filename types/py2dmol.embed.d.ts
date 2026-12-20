@@ -132,8 +132,9 @@ export interface Py2DmolShowOptions {
   cameraStorageKey?: string;
   async?: false;
   signal?: AbortSignal;
-  /** Keep mounted viewer alive when temporarily detached from the DOM (default true, 20 ms grace window). */
+  /** Auto-dispose UI-wired viewers (`controls: true` or `play: true`) whose container stays detached past `autoDisposeGraceMs` (default true, 1000 ms grace window). Set false to keep detached UI-wired viewers alive. Bare embeds do not register with the page auto-dispose hub. */
   autoDispose?: boolean;
+  /** Grace window in milliseconds before a detached UI-wired viewer is auto-disposed (default 1000). */
   autoDisposeGraceMs?: number;
   wheelZoom?: boolean | Py2DmolWheelZoomPolicy;
   rendering?: Py2DmolRenderingOptions;

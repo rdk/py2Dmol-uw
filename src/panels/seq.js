@@ -168,27 +168,56 @@ function endPreviewOnRenderer() {
 // over FLASH_MS. Keyed on the residue and not the position index, because an
 // index is the renderer's and shifts when anything before it does.
 //
-// The first build after clear() remembers and flashes nothing: clear() means
-// the structure under the strip is a different one, and every letter of a new
-// structure is not a change.
+// The first build after clear(), an empty strip, or a replaced object
+// instance remembers and flashes nothing: those mean the structure under the
+// strip is a different one, and every letter of a new structure is not a
+// change.
 // ============================================================================
 const FLASH_MS = 1500;
 let lastLetters = null;              // residue key -> letter, as last built
+const lastObjectRefs = new Map();    // object name -> objectsData[name] reference last built
 const flashStarted = new Map();      // residue key -> performance.now() at the change
 const residueKey = (rd) => rd.object + '\u0000' + rd.chain + '\u0000' + rd.resSeq;
 
-function noteLetterChanges(allResidueData) {
+function resetLetterFlashState() {
+    lastLetters = null;
+    lastObjectRefs.clear();
+    flashStarted.clear();
+}
+
+function noteLetterChanges(allResidueData, sections) {
     const now = performance.now();
+    const curObjects = new Map();
+    if (Array.isArray(sections)) {
+        for (const sec of sections) {
+            if (sec && sec.name !== undefined) curObjects.set(sec.name, sec.object);
+        }
+    }
+    const sameObject = new Map();
+    for (const [name, objRef] of curObjects) {
+        sameObject.set(name, lastObjectRefs.has(name) && lastObjectRefs.get(name) === objRef);
+    }
+    // Drop flashes for objects that left the strip or were replaced by a new object instance.
+    for (const key of Array.from(flashStarted.keys())) {
+        const sep = key.indexOf('\u0000');
+        const objName = sep >= 0 ? key.slice(0, sep) : key;
+        if (!sameObject.get(objName)) flashStarted.delete(key);
+    }
     const letters = new Map();
     for (const rd of allResidueData) {
         if (!(rd.positionIndex >= 0) || rd.isLigandToken) continue;
         const key = residueKey(rd);
         letters.set(key, rd.letter);
-        if (lastLetters !== null && lastLetters.has(key) && lastLetters.get(key) !== rd.letter) {
+        if (lastLetters !== null && sameObject.get(rd.object)
+            && lastLetters.has(key) && lastLetters.get(key) !== rd.letter) {
             flashStarted.set(key, now);
         }
     }
     lastLetters = letters;
+    lastObjectRefs.clear();
+    for (const [name, objRef] of curObjects) {
+        lastObjectRefs.set(name, objRef);
+    }
 }
 
 /** How lit a residue still is, 1 at the change down to 0; 0 for one that never changed. */
@@ -1392,6 +1421,7 @@ function buildObjectSection(renderer, name) {
     // all four, not because anything proves each one.
     return {
         name,
+        object,
         frame,
         frameIndex: own,
         entries,
@@ -1436,6 +1466,7 @@ let lastSequenceShownKey = '';
 function showEmptyStrip(sequenceViewEl) {
     sequenceCanvasData = null;
     lastSequenceShownKey = '';
+    resetLetterFlashState();
     if (sequenceViewEl) {
         sequenceViewEl.innerHTML = '';
         const note = document.createElement('div');
@@ -1708,13 +1739,13 @@ function buildSequenceViewInner() {
 
     // Get renderer instance
     const renderer = callbacks.getRenderer ? callbacks.getRenderer() : null;
-    if (!renderer) { wipe(); return; }
+    if (!renderer) { wipe(); resetLetterFlashState(); return; }
     _hookSeqRendererDispose(renderer);
 
     // Get object name from dropdown first, fallback to renderer's currentObjectName
     const objectSelect = callbacks.getObjectSelect ? callbacks.getObjectSelect() : null;
     const objectName = objectSelect?.value || renderer?.currentObjectName;
-    if (!objectName || !renderer) { wipe(); return; }
+    if (!objectName || !renderer) { wipe(); resetLetterFlashState(); return; }
 
     // ONE SECTION PER OBJECT ON SCREEN. With one object this is the strip
     // as it has always been; with several it is one after another, each
@@ -2332,7 +2363,7 @@ function buildSequenceViewInner() {
         layout,
         mode: sequenceViewMode
     };
-    noteLetterChanges(allResidueData);
+    noteLetterChanges(allResidueData, sections);
 
     // Setup canvas event handlers
     setupCanvasSequenceEvents();
@@ -3179,14 +3210,15 @@ window.SEQ = {
             if (el) el.innerHTML = '';
         }
         sequenceCanvasData = null;
-        lastLetters = null;
-        flashStarted.clear();
+        resetLetterFlashState();
         lastSequenceFrameIndex = -1;
         lastSequenceUpdateHash = null;
         // 🔴 ...AND EVERY SET OF POSITION INDICES THIS MODULE IS HOLDING.
         //
-        // Both callers of clear() mean "the structure under the strip has
-        // changed" - a switch, and the tail of Copy/Cut - and an index only
+        // clear() runs on viewer disposal/reset when the structure under the
+        // strip is gone (object switches go through buildView, which tracks
+        // objectsData references in lastObjectRefs to suppress flashes across
+        // replaced structures and empty strips). An index only
         // means a residue against the structure it was taken from. The hover
         // and the drag preview are sets of them, and neither was dropped:
         //

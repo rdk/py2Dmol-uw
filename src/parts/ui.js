@@ -35,6 +35,7 @@
 // container or cell output wrapper is removed from the document.
 const _pageHubs = typeof WeakMap === 'function' ? new WeakMap() : null;
 let _fallbackPageHub = null;
+const DEFAULT_AUTO_DISPOSE_GRACE_MS = 1000;
 
 function _getPageHub(doc) {
     if (!doc) return null;
@@ -114,7 +115,7 @@ function _getPageHub(doc) {
             if (entry.disposeTimer) return;
             const delay = (typeof entry.autoDisposeGraceMs === 'number'
                 && Number.isFinite(entry.autoDisposeGraceMs)
-                && entry.autoDisposeGraceMs >= 0) ? entry.autoDisposeGraceMs : 20;
+                && entry.autoDisposeGraceMs >= 0) ? entry.autoDisposeGraceMs : DEFAULT_AUTO_DISPOSE_GRACE_MS;
             const finish = () => {
                 entry.disposeTimer = null;
                 if (!entries.has(entry)) return;
@@ -2478,7 +2479,7 @@ const mailboxEntry = {
     autoDispose: config.autoDispose !== false,
     autoDisposeGraceMs: (typeof config.autoDisposeGraceMs === 'number'
         && Number.isFinite(config.autoDisposeGraceMs)
-        && config.autoDisposeGraceMs >= 0) ? config.autoDisposeGraceMs : 20,
+        && config.autoDisposeGraceMs >= 0) ? config.autoDisposeGraceMs : DEFAULT_AUTO_DISPOSE_GRACE_MS,
     disposeTimer: null,
     processMailbox,
 };
@@ -2537,11 +2538,26 @@ if (viewerId) {
             replayTimer = null;
             const held = replayHeld.sort((a, b) => a.seq - b.seq);
             replayHeld = [];
-            for (const m of held) m.apply();
+            for (const m of held) {
+                if (renderer._disposed) break;
+                try {
+                    m.apply();
+                } catch (err) {
+                    console.error('py2Dmol BroadcastChannel replay error', err);
+                }
+            }
         };
         const deliver = (seq, apply) => {
+            if (renderer._disposed) return;
             const now = performance.now();
-            if (now >= replayUntil) { apply(); return; }
+            if (now >= replayUntil) {
+                try {
+                    apply();
+                } catch (err) {
+                    console.error('py2Dmol BroadcastChannel replay error', err);
+                }
+                return;
+            }
             replayHeld.push({ seq: typeof seq === 'number' ? seq : -1, apply });
             if (!replayTimer) replayTimer = setTimeout(drainReplay, replayUntil - now);
         };
@@ -2554,10 +2570,12 @@ if (viewerId) {
         });
 
         channel.onmessage = (event) => {
+            if (!event || !event.data || typeof event.data !== 'object') return;
             const { operation, args, sourceInstanceId, seq } = event.data;
 
             // Ignore messages from this viewer instance (avoid echo)
             if (sourceInstanceId === thisInstanceId) return;
+            if (!Array.isArray(args)) return;
 
             if (operation === 'incrementalStateUpdate') {
                 // Unpack new frames and changed metadata from args

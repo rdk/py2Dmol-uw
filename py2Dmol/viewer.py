@@ -11,6 +11,7 @@ AI Context: MAIN PYTHON INTERFACE
 import copy
 import html
 import json
+import math
 import os
 import re
 import urllib.error
@@ -246,6 +247,12 @@ def _nest_config(**flat):
         for key in ("protein_bond", "nucleic_bond", "ligand_bond"):
             if key in flat["cutoffs"]:
                 config["cutoffs"][key] = float(flat["cutoffs"][key])
+
+    # Auto-dispose options (UI-wired viewers only; omitted when unset)
+    if flat.get("auto_dispose") is not None:
+        config["autoDispose"] = bool(flat["auto_dispose"])
+    if flat.get("auto_dispose_grace_ms") is not None:
+        config["autoDisposeGraceMs"] = flat["auto_dispose_grace_ms"]
 
     return config
     
@@ -709,6 +716,7 @@ class view:
         scatter=None, scatter_size=300, overlay=False, multi=False, cyclic=True,
         sidechains=False, selection=False,
         persistence=True, id=None, cutoffs=None, slots=None,
+        auto_dispose=None, auto_dispose_grace_ms=None,
     ):
         """
         Initialize a py2Dmol viewer.
@@ -852,6 +860,13 @@ class view:
                                 cell (classic behavior). If False, updates reuse a single hidden
                                 cell (mailbox) to avoid output bloat.
             id (str): Custom viewer ID. If None, auto-generated. Default None.
+            auto_dispose (bool, optional): Whether to auto-dispose a UI-wired
+                viewer when its container stays detached from the DOM past
+                auto_dispose_grace_ms. None (default) leaves the JS default
+                (True). Pass False to keep detached viewers alive.
+            auto_dispose_grace_ms (float, optional): Grace window in ms before
+                a detached UI-wired viewer is auto-disposed (>= 0). None
+                (default) leaves the JS default (1000 ms).
             cutoffs (dict): Maximum distances (Å) for drawing bonds. Keys:
                             "protein_bond" (CA-CA, default 5.0),
                             "nucleic_bond" (C4'-C4', default 7.5),
@@ -1019,6 +1034,18 @@ class view:
             base_plates = bool(base_plates)
         if bg not in ("white", "black"):
             raise ValueError(f'Invalid bg "{bg}" - expected "white" or "black".')
+        if auto_dispose is not None:
+            auto_dispose = bool(auto_dispose)
+        if auto_dispose_grace_ms is not None:
+            if isinstance(auto_dispose_grace_ms, bool):
+                raise ValueError("auto_dispose_grace_ms must be a finite number >= 0.")
+            try:
+                _grace = float(auto_dispose_grace_ms)
+            except (TypeError, ValueError):
+                raise ValueError("auto_dispose_grace_ms must be a finite number >= 0.") from None
+            if not math.isfinite(_grace) or _grace < 0:
+                raise ValueError("auto_dispose_grace_ms must be a finite number >= 0.")
+            auto_dispose_grace_ms = int(_grace) if _grace.is_integer() else _grace
 
         # Create nested config (accepts flat kwargs for backward compat)
         self.config = _nest_config(
@@ -1070,6 +1097,8 @@ class view:
             multi=multi,
             cyclic=cyclic,
             cutoffs=cutoffs,
+            auto_dispose=auto_dispose,
+            auto_dispose_grace_ms=auto_dispose_grace_ms,
         )
         
         # Add viewer_id to root level

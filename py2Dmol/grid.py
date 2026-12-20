@@ -33,7 +33,7 @@ class Grid:
     """
 
     def __init__(self, cols=2, rows=None, gap=5, size=None, controls=False, box=False,
-                 bg=None):
+                 bg=None, auto_dispose=None, auto_dispose_grace_ms=None):
         """
         Create a grid layout for multiple viewers.
 
@@ -50,6 +50,11 @@ class Grid:
             bg (str, optional): Default background for all viewers in the grid -
                        "white" or "black". Individual viewers can override.
                        None (the default) leaves each viewer's own default.
+            auto_dispose (bool, optional): Default auto_dispose setting for
+                       viewers in the grid. None leaves view()'s default.
+            auto_dispose_grace_ms (float, optional): Default grace window (ms)
+                       before detached UI-wired viewers are auto-disposed.
+                       None leaves view()'s default.
         """
         self.cols = cols
         self.rows = rows
@@ -61,6 +66,8 @@ class Grid:
         # on every g.view() is the kind of repetition size/controls/box already
         # avoid. None means "not asked", so view()'s own default stands.
         self.default_bg = bg
+        self.default_auto_dispose = auto_dispose
+        self.default_auto_dispose_grace_ms = auto_dispose_grace_ms
         self.viewers = []
         self._auto_show = False  # Track if we should auto-show on __exit__
 
@@ -109,6 +116,10 @@ class Grid:
             kwargs['box'] = self.default_box
         if 'bg' not in kwargs and self.default_bg is not None:
             kwargs['bg'] = self.default_bg
+        if 'auto_dispose' not in kwargs and self.default_auto_dispose is not None:
+            kwargs['auto_dispose'] = self.default_auto_dispose
+        if 'auto_dispose_grace_ms' not in kwargs and self.default_auto_dispose_grace_ms is not None:
+            kwargs['auto_dispose_grace_ms'] = self.default_auto_dispose_grace_ms
 
         # Create viewer instance
         viewer = create_view(**kwargs)
@@ -226,7 +237,8 @@ class Grid:
             viewer._mark_published()
 
 
-def grid(cols=2, rows=None, gap=5, size=None, controls=False, box=False, bg=None):
+def grid(cols=2, rows=None, gap=5, size=None, controls=False, box=False, bg=None,
+         auto_dispose=None, auto_dispose_grace_ms=None):
     """
     Create a grid context manager for displaying multiple viewers.
 
@@ -240,6 +252,8 @@ def grid(cols=2, rows=None, gap=5, size=None, controls=False, box=False, bg=None
         size (tuple, optional): Default size for each viewer as (width, height)
         controls (bool): Default controls setting for all viewers (default: False)
         box (bool): Default box setting for all viewers (default: False)
+        auto_dispose (bool, optional): Default auto_dispose setting (default: None)
+        auto_dispose_grace_ms (float, optional): Default grace window in ms (default: None)
 
     Returns:
         Grid: A Grid instance for use in a 'with' statement
@@ -262,7 +276,8 @@ def grid(cols=2, rows=None, gap=5, size=None, controls=False, box=False, bg=None
             g.view().from_pdb('9D2J')              # No controls
     """
     return Grid(cols=cols, rows=rows, gap=gap, size=size, controls=controls,
-                box=box, bg=bg)
+                box=box, bg=bg, auto_dispose=auto_dispose,
+                auto_dispose_grace_ms=auto_dispose_grace_ms)
 
 
 def show_grid(viewers, cols=2, gap=5):

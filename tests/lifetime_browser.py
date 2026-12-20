@@ -953,7 +953,7 @@ for (let i = 0; i < N; i++) {
     cell.className = 'cell-output';
     cell.id = 'nb_cell_' + i;
     root.appendChild(cell);
-    L.nbViewers.push(mountNotebook(cell, 'nb_v_' + i, false));
+    L.nbViewers.push(mountNotebook(cell, 'nb_v_' + i, false, { autoDisposeGraceMs: 20 }));
     L.nbCells.push(cell);
 }
 await raf(); await raf();
@@ -1008,11 +1008,40 @@ await sleep(50); await raf();
 const optOutAlive = !!(vKeep && !vKeep._disposed);
 if (vKeep && !vKeep._disposed) vKeep.dispose();
 
+// LIFE-1: default grace (1000 ms) keeps a viewer alive across an 80 ms detach (> 2 frames)
+const defCell = document.createElement('div');
+root.appendChild(defCell);
+const vDef = mountNotebook(defCell, 'nb_v_def_grace', false);
+defCell.remove();
+await sleep(80);
+root.appendChild(defCell);
+await sleep(50); await raf();
+const defaultGraceReattachedAlive = !!(vDef && !vDef._disposed);
+if (vDef && !vDef._disposed) vDef.dispose();
+defCell.remove();
+
+// N1: one bad BroadcastChannel replay update must not drop subsequent updates in the 800 ms window
+const errSnapReplay = window.__testErrors.length;
+const replayCell = document.createElement('div');
+root.appendChild(replayCell);
+const vReplay = mountNotebook(replayCell, 'nb_v_replay', false, { autoDisposeGraceMs: 20 });
+const replaySender = new BroadcastChannel('py2dmol_nb_v_replay');
+replaySender.postMessage({ operation: 'incrementalStateUpdate', args: [{ one: [staticFrame()] }, {}, null], sourceInstanceId: 'sender', seq: 1 });
+replaySender.postMessage({ operation: 'incrementalStateUpdate', args: [{ two: [null] }, {}, null], sourceInstanceId: 'sender', seq: 2 });
+replaySender.postMessage({ operation: 'incrementalStateUpdate', args: [{ three: [staticFrame()] }, {}, null], sourceInstanceId: 'sender', seq: 3 });
+await sleep(900);
+const replayNames = vReplay ? Object.keys(vReplay.objectsData || {}) : [];
+const replayIsolated = replayNames.includes('one') && replayNames.includes('three');
+replaySender.close();
+window.__testErrors.length = errSnapReplay;
+replayCell.remove();
+await sleep(50); await raf();
+
 // LIFE-2: throwing mailbox on one viewer must not block sibling update or removal disposal
 const errSnapLen = window.__testErrors.length;
 const throwCell = document.createElement('div');
 root.appendChild(throwCell);
-const vThrow = mountNotebook(throwCell, 'nb_v_throw', false);
+const vThrow = mountNotebook(throwCell, 'nb_v_throw', false, { autoDisposeGraceMs: 20 });
 window.py2dmol_viewers['nb_v_throw'].handleIncrementalStateUpdate = () => { throw new Error('boom-mailbox'); };
 const mbThrow = document.getElementById('py2dmol_live_nb_v_throw');
 mbThrow.setAttribute('data-seq', '1');
@@ -1036,7 +1065,7 @@ await sleep(50); await raf();
 const allCpuDisposed = L.nbViewers.every((v) => v && v._disposed);
 const gpuCell = document.createElement('div');
 root.appendChild(gpuCell);
-const vGpu = mountNotebook(gpuCell, 'nb_v_gpu', true);
+const vGpu = mountNotebook(gpuCell, 'nb_v_gpu', true, { autoDisposeGraceMs: 20 });
 await raf(); await raf();
 gpuCell.remove();
 await sleep(50); await raf();
@@ -1051,6 +1080,8 @@ return {
     movedStillAlive,
     reattachedAlive,
     optOutAlive,
+    defaultGraceReattachedAlive,
+    replayIsolated,
     siblingUpdatedAfterThrow,
     removedAfterThrowDisposed,
     removedCellDisposed,
@@ -1466,6 +1497,8 @@ def check_notebook_25(res):
     assert res["mailboxRouted"], f"mailbox update did not route to target viewer only: {res}"
     assert res["movedStillAlive"], f"reparenting a viewer container should not auto-dispose it: {res}"
     assert res["reattachedAlive"], f"LIFE-1: detach + re-append in later task should stay alive: {res}"
+    assert res["defaultGraceReattachedAlive"], f"LIFE-1: default 1000 ms grace should survive 80 ms detach: {res}"
+    assert res["replayIsolated"], f"N1: bad BroadcastChannel replay update dropped later updates: {res}"
     assert res["optOutAlive"], f"LIFE-1: autoDispose=false should stay alive after removal: {res}"
     assert res["siblingUpdatedAfterThrow"] and res["removedAfterThrowDisposed"], (
         f"LIFE-2: throwing mailbox blocked sibling update or removal disposal: {res}")

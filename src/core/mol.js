@@ -1548,16 +1548,18 @@ function normalizeConfig(rawConfig = {}) {
     if (typeof ligandMinScale === 'number' && Number.isFinite(ligandMinScale) && ligandMinScale > 0) {
         normalized.rendering.ligandMinScale = ligandMinScale;
     }
-    if (typeof cfg.autoDispose === 'boolean') {
-        normalized.autoDispose = cfg.autoDispose;
+    const autoDispose = cfg.autoDispose ?? cfg.auto_dispose;
+    if (typeof autoDispose === 'boolean') {
+        normalized.autoDispose = autoDispose;
     }
-    if (typeof cfg.autoDisposeGraceMs === 'number'
-        && Number.isFinite(cfg.autoDisposeGraceMs) && cfg.autoDisposeGraceMs >= 0) {
-        normalized.autoDisposeGraceMs = cfg.autoDisposeGraceMs;
+    const autoDisposeGraceMs = cfg.autoDisposeGraceMs ?? cfg.auto_dispose_grace_ms;
+    if (typeof autoDisposeGraceMs === 'number'
+        && Number.isFinite(autoDisposeGraceMs) && autoDisposeGraceMs >= 0) {
+        normalized.autoDisposeGraceMs = autoDisposeGraceMs;
     }
 
     // Carry over any additional top-level keys not explicitly normalized
-    const knownKeys = new Set(["viewer_id", "display", "rendering", "color", "heatmap", "pae", "plddt", "plddt_size", "scatter", "overlay", "selection", "size", "rotate", "autoplay", "controls", "box", "shadow", "outline", "ortho", "colorblind", "heatmap_size", "pae_size", "scatter_size", "cyclic", "style", "detail", "base_plates", "ss_palette", "preset", "gpu", "shade", "gpuMeshCacheMax", "gpuMeshCacheMaxBytes", "meshCacheMax", "meshCacheMaxBytes", "gpuDirect", "gpuDirectGroup", "gpuDirectMode", "scratchMinH", "ligandsFlat", "ligandMinScale", "autoDispose", "autoDisposeGraceMs", ...PRESET_KEYS]);
+    const knownKeys = new Set(["viewer_id", "display", "rendering", "color", "heatmap", "pae", "plddt", "plddt_size", "scatter", "overlay", "selection", "size", "rotate", "autoplay", "controls", "box", "shadow", "outline", "ortho", "colorblind", "heatmap_size", "pae_size", "scatter_size", "cyclic", "style", "detail", "base_plates", "ss_palette", "preset", "gpu", "shade", "gpuMeshCacheMax", "gpuMeshCacheMaxBytes", "meshCacheMax", "meshCacheMaxBytes", "gpuDirect", "gpuDirectGroup", "gpuDirectMode", "scratchMinH", "ligandsFlat", "ligandMinScale", "autoDispose", "auto_dispose", "autoDisposeGraceMs", "auto_dispose_grace_ms", ...PRESET_KEYS]);
     for (const [key, value] of Object.entries(cfg)) {
         if (!knownKeys.has(key)) {
             normalized[key] = value;

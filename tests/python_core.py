@@ -1050,6 +1050,23 @@ console.log('Node PY-8/10/11/13/16/22 checks: ok');
         if tmp_dir:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
+    # LIFE-1: auto_dispose / auto_dispose_grace_ms on view() and Grid()
+    v_def = py2Dmol.view()
+    assert "autoDispose" not in v_def.config and "autoDisposeGraceMs" not in v_def.config, v_def.config
+    v_ad = py2Dmol.view(auto_dispose=False, auto_dispose_grace_ms=250)
+    assert v_ad.config["autoDispose"] is False and v_ad.config["autoDisposeGraceMs"] == 250, v_ad.config
+    v_ad_f = py2Dmol.view(auto_dispose=True, auto_dispose_grace_ms=0.5)
+    assert v_ad_f.config["autoDispose"] is True and v_ad_f.config["autoDisposeGraceMs"] == 0.5, v_ad_f.config
+    g_ad = py2Dmol.grid(auto_dispose=False, auto_dispose_grace_ms=500)
+    gv_ad = g_ad.view()
+    assert gv_ad.config["autoDispose"] is False and gv_ad.config["autoDisposeGraceMs"] == 500, gv_ad.config
+    for bad_grace in (-1, float("nan"), float("inf"), True, "fast"):
+        try:
+            py2Dmol.view(auto_dispose_grace_ms=bad_grace)
+            raise AssertionError(f"expected ValueError for auto_dispose_grace_ms={bad_grace!r}")
+        except ValueError:
+            pass
+
     print("PASS PY-8..22 Python protocol, compatibility, threading, and receiver checks")
 
 

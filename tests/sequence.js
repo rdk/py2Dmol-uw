@@ -25,6 +25,7 @@ const ROOT = path.resolve(__dirname, '..');
 // ---- DOM stub --------------------------------------------------------------
 const RECT = { left: 0, top: 0, width: 900, height: 452 };
 
+let amberFlashes = 0;
 function mkCtx() {
     const noop = () => {};
     return new Proxy({}, {
@@ -36,7 +37,10 @@ function mkCtx() {
             if (k === 'getImageData') return () => ({ data: new Uint8ClampedArray(4) });
             return noop;
         },
-        set: () => true,
+        set: (t, k, v) => {
+            if (k === 'fillStyle' && /^rgba\(255, 196, 0/.test(String(v))) amberFlashes++;
+            return true;
+        },
     });
 }
 
@@ -622,6 +626,64 @@ test('a rebuild forgets every set of position indices', () => {
                 + ' every path that replaces the strip has to, or the hover'
                 + ' outlives the structure it was taken from');
         }
+    }
+});
+
+test('letter-change flash fires on same object mutations, not replaced/reloaded objects', () => {
+    chainSet = CHAINS;
+    const saved = renderer;
+    const mkObj = (resName) => {
+        const chains = [];
+        const names = [];
+        const nums = [];
+        const types = [];
+        for (const c of CHAINS) {
+            for (let i = 0; i < PER; i++) {
+                chains.push(c); names.push(resName); nums.push(i + 1); types.push('P');
+            }
+        }
+        return {
+            frames: [{
+                coords: new Array(chains.length * 3).fill(0),
+                chains, position_names: names, residue_numbers: nums, position_types: types,
+            }],
+            ligandGroups: new Map(),
+        };
+    };
+    const r = mkRenderer();
+    renderer = r;
+    try {
+        r.objectsData.obj = mkObj('ALA');
+        SEQ.clear();
+        amberFlashes = 0;
+        SEQ.buildView();
+        if (amberFlashes !== 0) throw new Error(`initial build flashed ${amberFlashes} times`);
+
+        // Same objectsData.obj instance mutating residue names MUST flash amber.
+        r.objectsData.obj.frames[0] = mkObj('GLY').frames[0];
+        amberFlashes = 0;
+        SEQ.buildView();
+        if (amberFlashes === 0) throw new Error('same-object letter change did not flash amber');
+
+        // Replacing objectsData.obj with a brand-new object under the same name MUST NOT flash.
+        r.objectsData.obj = mkObj('SER');
+        amberFlashes = 0;
+        SEQ.buildView();
+        if (amberFlashes !== 0) throw new Error(`replaced same-name object flashed ${amberFlashes} times`);
+
+        // Emptying objectsData (Clear All) then reloading under the same name MUST NOT flash.
+        delete r.objectsData.obj;
+        r.currentObjectName = null;
+        r.drawnObjects = () => [];
+        SEQ.buildView();
+        r.objectsData.obj = mkObj('VAL');
+        r.currentObjectName = 'obj';
+        r.drawnObjects = () => ['obj'];
+        amberFlashes = 0;
+        SEQ.buildView();
+        if (amberFlashes !== 0) throw new Error(`clear-all + reload same-name object flashed ${amberFlashes} times`);
+    } finally {
+        renderer = saved;
     }
 });
 
