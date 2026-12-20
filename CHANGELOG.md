@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.3.6 (2026-12-20)
+
+Post-`v3.3.5` 110-issue audit remediation release: closes all remaining actionable findings from the `521b866` verification sweep (`LIFE-1`, `PARSE-12`, `WORKER-6`, `SURF-2`, `SURF-11`, `VIEW-10`, `HOST-3`, `HOST-5`, `PY-1`, `PY-10`, `PY-16`, plus regressions `R1`-`R5`/`R9` and new items `N1`, `N2`, `N5`, `N15`).
+
+### Fixed & Improved
+
+- **Auto-dispose grace period, Python options, and replay guard (`src/parts/ui.js`, `py2Dmol/viewer.py`, `py2Dmol/grid.py`, `types/py2dmol.embed.d.ts`, `LIFE-1`, `N1`, `N2`).** Raises `DEFAULT_AUTO_DISPOSE_GRACE_MS` from `20` ms to `1000` ms, exposes `auto_dispose` and `auto_dispose_grace_ms` on `py2Dmol.view`, documents `autoDispose` in `.d.ts`, and wraps `BroadcastChannel` `held` replay `applyUpdate` calls in `try/catch`.
+- **Sequence strip reload flash (`src/panels/seq.js`, `LIFE-3` / `R9`).** Resets `lastObjectRefs` on object clear so same-length reloads do not flash stale amber selection letters.
+- **Assembly author-chain copy suffixes and docs (`src/io/parse.js`, `embed.html`, `PARSE-12` / `N5`).** Suffixes `atom.authChain` with `|<op.id>` in `applyBiounitOperationsToAtoms` when `op.id !== '1'` and documents `assembly` and `keepAuthorIds: true` in `embed.html`.
+- **Skip idle worker prewarm for PDB grids (`src/parts/embed.js`, `WORKER-6`).** Counts worker-eligible CIF/BCIF items in `mountGridAsync` and gates `window.py2dmolWorkers.prewarm()` on `workerEligibleCount > 0`.
+- **Surface step-back cancellation and lease rebind (`src/parts/surface.js`, `SURF-2`).** Adds `SurfaceMeshCache.rebindFinishedMesh` to cancel superseded in-flight worker builds and restore finished leases when stepping back to a cached frame.
+- **Point-cloud reprojection range sync (`src/parts/pointcloud.js`, `SURF-11` / `R5`).** Merges `prevOpts` on `reproject` in `projectPointCloudToSurface` and syncs `surf.vmin`/`surf.vmax` across channel switches.
+- **Atomic `replaceFrame` validation and rollback (`src/core/mol.js`, `VIEW-10` / `R2`).** Validates finite coordinate triples upfront and rolls back mutated frame, object metadata, visibility, and dirty state on mid-flight errors.
+- **TypeScript contract alignment and `embed.cpu` parity (`types/py2dmol.embed.d.ts`, `src/parts/embed.js`, `HOST-3`, `HOST-5`, `R3`, `R4`, `N15`).** Aligns `Py2DmolSelector` with runtime `SELECTOR_KEYS`, widens clip/camera inputs for numeric strings and `clipFade: null`, fixes `Py2DmolCartoonGPU` direct-group signatures, declares `setResidueSelection`/`clearResidueSelection`/`setHighlightState`, documents `addFrame` zero-copy retention, and installs 23 prototype no-op WebGL2 layer stubs on `embed.cpu`.
+- **Notebook live protocol interrupts, ordering, and re-show pruning (`py2Dmol/_notebook_publisher.py`, `py2Dmol/viewer.py`, `src/parts/ui.js`, `PY-1`, `PY-10` / `R1`, `PY-16`).** Commits Python live state immediately after IPython delivery even on post-delivery `KeyboardInterrupt` (preserving `retry_pending()` for pre-delivery transport failures), adds causal per-object frame `opLog` replay/compaction and per-field `seq` high-water filtering in `src/parts/ui.js`, and stamps `_base_seq` on `publish_replace_all` to prune stale `held`/mailbox entries on `clear() + add() + show()`.
+
 ## 3.3.5 (2026-12-19)
 
 Pre-heavy-development readiness release: closes `WORKER-5`, `GL-5`, and `TEST-4` (109/110 tracked audit items closed), migrates Python packaging to PEP 621/639 `pyproject.toml`, adds `oxlint@1.98.0` and tracked canonical fixtures, consolidates debug hooks under `window.__py2dmolDebug`, and splits the four largest JS/HTML files into focused modules.
