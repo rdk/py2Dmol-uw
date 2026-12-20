@@ -4704,65 +4704,81 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             if (!this.hasObject(name)) {
                 throw new Error(`replaceFrame: no object ${JSON.stringify(name)}`);
             }
-            const nextLen = (frame && typeof frame === 'object')
-                ? (frame.coordsFlat && frame.coordsFlat.length >= 3
-                    ? ((frame.coordsFlat.length / 3) | 0)
-                    : (Array.isArray(frame.coords) ? frame.coords.length : 0))
-                : 0;
-            if (!(nextLen > 0)) {
-                throw new Error('replaceFrame: frame must be an object with non-empty coords');
+            let nextLen = 0;
+            let validCoords = false;
+            if (frame && typeof frame === 'object') {
+                if (frame.coordsFlat && frame.coordsFlat.length > 0) {
+                    const cf = frame.coordsFlat;
+                    if (typeof cf.length === 'number' && cf.length >= 3 && cf.length % 3 === 0) {
+                        validCoords = true;
+                        for (let i = 0; i < cf.length; i++) {
+                            if (typeof cf[i] !== 'number' || !Number.isFinite(cf[i])) {
+                                validCoords = false;
+                                break;
+                            }
+                        }
+                        if (validCoords) nextLen = (cf.length / 3) | 0;
+                    }
+                } else if (Array.isArray(frame.coords) && frame.coords.length > 0) {
+                    validCoords = true;
+                    for (let i = 0; i < frame.coords.length; i++) {
+                        const c = frame.coords[i];
+                        if (!c || typeof c !== 'object') { validCoords = false; break; }
+                        const isSeq = Array.isArray(c) || ArrayBuffer.isView(c);
+                        const x = isSeq ? c[0] : c.x;
+                        const y = isSeq ? c[1] : c.y;
+                        const z = isSeq ? c[2] : c.z;
+                        if (typeof x !== 'number' || !Number.isFinite(x)
+                            || typeof y !== 'number' || !Number.isFinite(y)
+                            || typeof z !== 'number' || !Number.isFinite(z)) {
+                            validCoords = false;
+                            break;
+                        }
+                    }
+                    if (validCoords) nextLen = frame.coords.length;
+                }
+            }
+            if (!validCoords || !(nextLen > 0)) {
+                throw new Error('replaceFrame: frame must be an object with non-empty coords (finite numbers required)');
             }
             const object = this.objectsData[name];
             const resetObj = !!(opts && opts.resetObject);
-            if (resetObj) {
-                object.center = null;
-                object.maxExtent = 0;
-                object.stdDev = 0;
-                object.totalPositions = 0;
-                object._statsAcc = null;
-                object._extentSum = null;
-                object._lastPlddtFrame = -1;
-                object._lastPaeFrame = -1;
-                object.alignTransform = null;
-                object.contacts = null;
-                object.bonds = null;
-                object.disulfideResidues = null;
-                object.covalentLinks = null;
-                delete object.sse;
-                delete object.pairs;
-                delete object.sidechains;
-                delete object.bases;
-                delete object.elements;
-                delete object.hiddenBackbone;
-                delete object.sidechainColor;
-                delete object.opacity;
-                delete object.color;
-                if (this._gcObj === object) this._gcObj = null;
+            const snapKeys = new Set([
+                'center', 'maxExtent', 'stdDev', 'totalPositions', '_statsAcc', '_extentSum',
+                '_lastPlddtFrame', '_lastPaeFrame', 'alignTransform', 'contacts', 'bonds',
+                'disulfideResidues', 'covalentLinks', 'sse', 'pairs', 'sidechains', 'bases',
+                'elements', 'hiddenBackbone', 'sidechainColor', 'opacity', 'color',
+            ]);
+            if (typeof OBJECT_STATE !== 'undefined' && Array.isArray(OBJECT_STATE)) {
+                for (let i = 0; i < OBJECT_STATE.length; i++) {
+                    if (OBJECT_STATE[i] && OBJECT_STATE[i].key) snapKeys.add(OBJECT_STATE[i].key);
+                }
             }
-            // 🔴 AN ANIMATION STEP DOES NOT RE-MEASURE THE OBJECT. addFrame
-            // recomputes centre, extent and spread from the frames it holds, and
-            // after the pop that is the replacement alone - so every step of a
-            // moving structure moved all three. Three things followed, and they
-            // are the faults parts/multi.js's _mergedStatsOfFrames already
-            // refused for a merge:
-            //
-            //  - THE CAMERA FOLLOWED THE STRUCTURE. _recomputeObjectStats
-            //    recentres the view, so a thing walking across a fixed stage
-            //    dragged the stage with it.
-            //  - THE PERSPECTIVE BREATHED. The focal length is set from stdDev on
-            //    the way out of addFrame, so the camera came closer as the
-            //    structure drew in and backed off as it spread.
-            //  - THE MESH WAS REBUILT ON EVERY STEP. maxExtent is a term of the
-            //    GPU painter's topological key, so a moving extent read as new
-            //    geometry and the station fast path declined every frame.
-            //    Measured driving two 362-residue chains at 60 Hz: 217 draws,
-            //    217 declined at "the topological key moved at 10".
-            //
-            // So a replacement with the SAME position count is the same molecule
-            // moving: the centre and spread are held, and the extent only ever
-            // GROWS to take in where the structure has been - a grow step is one
-            // rebuild, and holding still costs none. A different count is a
-            // different structure and is measured from scratch, as it always was.
+            const objSnap = [];
+            for (const k of snapKeys) {
+                const had = Object.prototype.hasOwnProperty.call(object, k);
+                objSnap.push([k, had, had ? object[k] : undefined]);
+            }
+            const prevVisState = object.visibilityState ? {
+                positions: object.visibilityState.positions ? new Set(object.visibilityState.positions) : new Set(),
+                chains: object.visibilityState.chains ? new Set(object.visibilityState.chains) : new Set(),
+                heatmapBoxes: Array.isArray(object.visibilityState.heatmapBoxes) ? object.visibilityState.heatmapBoxes.slice() : [],
+                visibilityMode: object.visibilityState.visibilityMode,
+            } : object.visibilityState;
+            const prevVisModel = this.visibilityModel ? {
+                positions: this.visibilityModel.positions ? new Set(this.visibilityModel.positions) : new Set(),
+                chains: this.visibilityModel.chains ? new Set(this.visibilityModel.chains) : new Set(),
+                heatmapBoxes: Array.isArray(this.visibilityModel.heatmapBoxes) ? this.visibilityModel.heatmapBoxes.slice() : [],
+                visibilityMode: this.visibilityModel.visibilityMode,
+            } : null;
+            const prevGcObj = this._gcObj;
+            const prevOpacityVer = this._opacityVersion;
+            const prevDrawnOpValid = this._drawnOpacityCache ? this._drawnOpacityCache.valid : undefined;
+            const prevColorsNeedUpdate = this.colorsNeedUpdate;
+            const prevPlddtColorsNeedUpdate = this.plddtColorsNeedUpdate;
+            const prevSegColKey = this._segmentColourKeyValue;
+
+            // Measure previous length before any reset or pop.
             let held = null;
             const last = object.frames && object.frames[object.frames.length - 1];
             const prevLen = last ? (last.coordsFlat && last.coordsFlat.length >= 3
@@ -4771,9 +4787,8 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             if (!resetObj && last && prevLen === nextLen && object.maxExtent > 0 && object.center) {
                 held = { object, center: object.center.slice(), maxExtent: object.maxExtent };
             }
-            const prevPlddtFrame = object._lastPlddtFrame;
-            const prevPaeFrame = object._lastPaeFrame;
             const popped = (object.frames && object.frames.length > 0) ? object.frames.pop() : null;
+            const preAddLen = object.frames ? object.frames.length : 0;
             if (popped !== null) {
                 // ...and the trackers, which name a frame index that has just
                 // stopped existing. addFrame will set them again for the
@@ -4788,14 +4803,58 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             }
             this._heldStats = held;
             try {
+                if (resetObj) {
+                    object.center = null;
+                    object.maxExtent = 0;
+                    object.stdDev = 0;
+                    object.totalPositions = 0;
+                    object._statsAcc = null;
+                    object._extentSum = null;
+                    object._lastPlddtFrame = -1;
+                    object._lastPaeFrame = -1;
+                    object.alignTransform = null;
+                    object.contacts = null;
+                    object.bonds = null;
+                    object.disulfideResidues = null;
+                    object.covalentLinks = null;
+                    delete object.sse;
+                    delete object.pairs;
+                    delete object.sidechains;
+                    delete object.bases;
+                    delete object.elements;
+                    delete object.hiddenBackbone;
+                    delete object.sidechainColor;
+                    delete object.opacity;
+                    delete object.color;
+                    if (this._gcObj === object) this._gcObj = null;
+                }
                 if (prevLen > 0 && nextLen !== prevLen) {
                     this._resetPositionKeyedState(object, name, nextLen);
                 }
                 this.addFrame(frame, name);
             } catch (err) {
+                if (object.frames) object.frames.length = preAddLen;
                 if (popped !== null) object.frames.push(popped);
-                object._lastPlddtFrame = prevPlddtFrame;
-                object._lastPaeFrame = prevPaeFrame;
+                for (let i = 0; i < objSnap.length; i++) {
+                    const [k, had, val] = objSnap[i];
+                    if (had) object[k] = val;
+                    else delete object[k];
+                }
+                object.visibilityState = prevVisState;
+                if (prevVisModel && this.visibilityModel) {
+                    this.visibilityModel.positions = prevVisModel.positions;
+                    this.visibilityModel.chains = prevVisModel.chains;
+                    this.visibilityModel.heatmapBoxes = prevVisModel.heatmapBoxes;
+                    this.visibilityModel.visibilityMode = prevVisModel.visibilityMode;
+                }
+                this._gcObj = prevGcObj;
+                this._opacityVersion = prevOpacityVer;
+                if (this._drawnOpacityCache && prevDrawnOpValid !== undefined) {
+                    this._drawnOpacityCache.valid = prevDrawnOpValid;
+                }
+                this.colorsNeedUpdate = prevColorsNeedUpdate;
+                this.plddtColorsNeedUpdate = prevPlddtColorsNeedUpdate;
+                this._segmentColourKeyValue = prevSegColKey;
                 throw err;
             } finally {
                 this._heldStats = null;

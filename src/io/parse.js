@@ -4761,6 +4761,7 @@ function applyBiounitOperationsToAtoms(atoms, operations) {
             const opSet = (op.chains && op.chains.length > 0) ? new Set(op.chains) : null;
             const plain = op.id === '1';
             const named = new Map();
+            const namedAuth = new Map();
             let lastChain = null;
             let lastTake = true;
             for (let ai = 0; ai < atoms.length; ai++) {
@@ -4798,7 +4799,15 @@ function applyBiounitOperationsToAtoms(atoms, operations) {
                 if (atom.serial !== undefined) copy.serial = atom.serial;
                 if (atom.insCode) copy.insCode = atom.insCode;
                 if (atom.seg !== undefined) copy.seg = atom.seg;
-                if (atom.authChain !== undefined) copy.authChain = atom.authChain;
+                if (atom.authChain !== undefined) {
+                    let ach = namedAuth.get(atom.authChain);
+                    if (ach === undefined) {
+                        const baseAch = String(atom.authChain || '');
+                        ach = plain ? atom.authChain : (baseAch + '|' + op.id);
+                        namedAuth.set(atom.authChain, ach);
+                    }
+                    copy.authChain = ach;
+                }
                 if (atom.authSeq !== undefined) copy.authSeq = atom.authSeq;
                 out.push(copy);
             }

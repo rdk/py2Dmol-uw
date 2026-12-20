@@ -15,22 +15,25 @@ export type Py2DmolMat3 = [
 ];
 
 export type Py2DmolClipTuple = [number | null, number | null, number];
-export type Py2DmolClipInput = Py2DmolClipTuple | [number | null, number | null];
+export type Py2DmolClipInput =
+  | Py2DmolClipTuple
+  | [number | null, number | null]
+  | [number | string | null, number | string | null, number | string]
+  | [number | string | null, number | string | null];
 
 export type Py2DmolSelector =
   | string
   | number[]
+  | Set<number>
   | {
       object?: string;
       chain?: string | string[];
-      chains?: string[];
-      res?: number | string | Array<number | string>;
-      residues?: number | string | Array<number | string>;
+      positions?: Iterable<number>;
       range?: [number, number];
-      positions?: number[];
-      indices?: number[];
-      type?: string;
-      within?: { of: Py2DmolSelector; angstroms: number };
+      residues?: Iterable<number | string>;
+      type?: string | string[];
+      near?: Py2DmolSelector;
+      angstroms?: number;
       not?: Py2DmolSelector;
     };
 
@@ -49,16 +52,16 @@ export interface Py2DmolCameraState {
 export type Py2DmolCameraPatch = {
   v?: never;
   center?: [number, number, number] | { x: number; y: number; z: number } | null;
-  extent?: number | null;
+  extent?: number | string | null;
   aspect?: [number, number] | { x: number; y: number } | null;
   extentAspect?: [number, number] | { x: number; y: number } | null;
   extent_aspect?: [number, number] | { x: number; y: number } | null;
-  zoom?: number;
-  ortho?: number;
+  zoom?: number | string;
+  ortho?: number | string;
   clip?: Py2DmolClipInput | null;
-  clipNear?: number | null;
-  clipFar?: number | null;
-  clipFade?: number;
+  clipNear?: number | string | null;
+  clipFar?: number | string | null;
+  clipFade?: number | string | null;
   focalLength?: number;
   focal_length?: number;
 } & (
@@ -867,6 +870,32 @@ export interface Py2DmolViewerState {
   style?: string;
 }
 
+export interface Py2DmolHighlightState {
+  selected?: number[] | Set<number> | null;
+  dimmed?: number[] | Set<number> | null;
+  hovered?: number[] | Set<number> | null;
+  dimUnmarked?: boolean;
+  hoverColor?: [number, number, number] | [number, number, number, number];
+  selectColor?: [number, number, number] | [number, number, number, number];
+  dimColor?: [number, number, number] | [number, number, number, number];
+}
+
+export interface Py2DmolDirectPresentState {
+  on: boolean;
+  shown: boolean;
+  owner: boolean;
+  groupShown: boolean;
+  viewportOverlayShown: boolean;
+  inPage: boolean;
+  holds: number;
+}
+
+/**
+ * Public embed contract for a mounted viewer instance.
+ * Unprefixed runtime helpers outside this interface are internal renderer or
+ * test-probe plumbing. In `py2Dmol.embed.cpu.min.js`, WebGL2 3D layer methods
+ * (surface, point cloud, shapes) are installed as safe no-op stubs.
+ */
 export interface Py2DmolViewer {
   readonly canvas: HTMLCanvasElement | null;
   readonly viewerState: Py2DmolViewerState;
@@ -900,6 +929,7 @@ export interface Py2DmolViewer {
   setObjectOpacity(opacityMap: Record<string, number> | null, target?: string | object): boolean;
 
   addObject(name: string): void;
+  /** Zero-copy frame intake: retains the caller's frame object and deduplicates identical metadata arrays against the previous frame. */
   addFrame(frame: Py2DmolFrame, objectName?: string): void;
   replaceFrame(
     frame: Py2DmolFrame,
@@ -918,6 +948,9 @@ export interface Py2DmolViewer {
   setStyle(style: 'tube' | 'cartoon' | 'richardson' | 'ribbon' | '3d', quiet?: boolean): void;
   select(sel?: Py2DmolSelector): this;
   unselect(sel?: Py2DmolSelector): this;
+  setResidueSelection(positions: Iterable<number> | null): void;
+  clearResidueSelection(): void;
+  setHighlightState(spec: Py2DmolHighlightState | null, skipRender?: boolean): void;
   hide(sel?: Py2DmolSelector): this;
   show(sel?: Py2DmolSelector): this;
   showElements(sel?: Py2DmolSelector): this;
@@ -1142,6 +1175,11 @@ export interface Py2DmolOccStats {
   [key: string]: unknown;
 }
 
+/**
+ * Public subset of `window.py2dmolCartoonGPU`. Additional unprefixed keys on
+ * the runtime object are internal renderer/station/probe plumbing and not part
+ * of the supported embed contract.
+ */
 export interface Py2DmolCartoonGPU {
   available?: () => boolean;
   hasGL?: () => boolean;
@@ -1149,20 +1187,20 @@ export interface Py2DmolCartoonGPU {
   maxBackingDim?: () => number;
   isConstrained?: () => boolean;
   occStats?: () => Py2DmolOccStats;
-  setDirectGroup?: (groupEl: HTMLElement | null, opts?: Record<string, unknown>) => boolean;
+  setDirectGroup?: (hostEl: HTMLElement | null, viewers?: Py2DmolViewer[], opts?: Record<string, unknown>) => boolean;
   joinDirectGroup?: (groupEl: HTMLElement, viewer: Py2DmolViewer, opts?: Record<string, unknown>) => boolean;
   leaveDirectGroup?: (viewer: Py2DmolViewer) => boolean;
-  releaseDirectGroup?: (groupEl: HTMLElement) => void;
-  setDirectPresent?: (enabled: boolean) => boolean;
-  directPresent?: () => boolean;
+  releaseDirectGroup?: (groupEl?: HTMLElement) => void;
+  setDirectPresent?: (enabled: boolean) => void;
+  directPresent?: () => Py2DmolDirectPresentState;
   holdDirect?: () => () => void;
-  syncDirect?: () => void;
+  syncDirect?: (renderer: Py2DmolViewer) => boolean;
   invalidate?: (renderer?: Py2DmolViewer) => void;
   invalidateOwner?: (owner: Py2DmolViewer | null | undefined) => void;
   releaseOwner?: (owner: Py2DmolViewer) => void;
   setMeshCacheConfig?: (opts: { maxEntries?: number; maxBytes?: number }) => Record<string, unknown>;
   meshCacheStats?: () => Record<string, unknown>;
-  screenFrame?: (renderer?: Py2DmolViewer) => Record<string, unknown> | null;
+  screenFrame?: (renderer: Py2DmolViewer, phase: 'begin' | 'end' | string) => void;
 }
 
 export interface Py2DmolLayersStats {

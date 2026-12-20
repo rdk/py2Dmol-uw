@@ -936,6 +936,22 @@ class SurfaceMeshCache {
         return lease;
     }
 
+    rebindFinishedMesh(key, mesh, viewer, slotId, gen) {
+        this.releaseLease(viewer, slotId);
+        if (!key || !mesh || !viewer) return null;
+        const list = this._finished.get(key);
+        if (!list) return null;
+        for (let i = 0; i < list.length; i++) {
+            const entry = list[i];
+            if (entry && entry.mesh === mesh) {
+                this._lruOrder.delete(entry);
+                this._lruOrder.add(entry);
+                return this._attachLease('finished', entry, viewer, slotId, gen);
+            }
+        }
+        return null;
+    }
+
     _detachViewerLeaseIfSame(lease) {
         if (!lease || !lease.viewer) return;
         const m = this._viewerLeases.get(lease.viewer);
@@ -2571,9 +2587,11 @@ function _lookupSurfaceSlot(renderer, idOrArg, explicitId) {
                         const curG = this._surfaceBuildGens ? (this._surfaceBuildGens.get(slotId) || 0) : 0;
                         const flG = this._surfaceInFlightGens ? (this._surfaceInFlightGens.get(slotId) || 0) : 0;
                         if (flG && flG === curG) {
-                            this._surfaceBuildGens.set(slotId, curG + 1);
+                            const nextG = curG + 1;
+                            this._surfaceBuildGens.set(slotId, nextG);
                             this._surfaceInFlightGens.set(slotId, 0);
                             if (this._surfaceInFlightPromises) this._surfaceInFlightPromises.delete(slotId);
+                            SURFACE_MESH_CACHE.rebindFinishedMesh(resolved.key, st.mesh, this, slotId, nextG);
                             st.building = false;
                             st.pendingMeshKey = '';
                             st._pendingSync = null;

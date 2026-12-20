@@ -287,9 +287,29 @@ export function checkGlobalWindowTyping(): Py2DmolGlobal | undefined {
     void [_frames, _panes, _voPanes];
   }
   const _directPresent = window.py2dmolCartoonGPU?.directPresent?.();
+  const _directOn: boolean | undefined = _directPresent?.on;
   const _cacheStats = window.py2dmolCartoonGPU?.meshCacheStats?.();
-  void [prewarmed, _directPresent, _cacheStats];
+  void [prewarmed, _directPresent, _directOn, _cacheStats];
   return window.py2Dmol ?? window.py2DmolUW;
+}
+
+export function verifyHostContractUpdates(v: Py2DmolViewer): void {
+  const I = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  v.setCamera({ rotation: I, clip: ['12', '-12', '0.3'], clipFade: null });
+  v.select({ near: { chain: 'A' }, angstroms: 5, not: { type: 'L' } });
+  v.setResidueSelection([0, 1]);
+  v.clearResidueSelection();
+  v.setHighlightState({ selected: [0], dimmed: [1], dimUnmarked: true }, true);
+  v.setHighlightState(null, true);
+  window.py2dmolCartoonGPU?.setDirectGroup?.(hostEl, [v]);
+  window.py2dmolCartoonGPU?.setDirectPresent?.(true);
+  const synced: boolean | undefined = window.py2dmolCartoonGPU?.syncDirect?.(v);
+  window.py2dmolCartoonGPU?.screenFrame?.(v, 'begin');
+  void synced;
+  // @ts-expect-error selector key `within` is rejected at runtime; use `near`/`angstroms`
+  v.select({ within: { of: 'A', angstroms: 5 } });
+  // @ts-expect-error selector key `chains` is rejected at runtime; use `chain`
+  v.select({ chains: ['A'] });
 }
 
 // Negative compile-time checks: object-form clip, invalid tuple lengths, readonly clip fields,

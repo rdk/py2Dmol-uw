@@ -1680,6 +1680,7 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
         # We no longer use ipywidgets, just display directly.
         # The .show() method will now print a *new* cell.
         display(HTML(html_string))
+        self._last_display_delivered = True
 
     def clear(self):
         """Clears all objects and frames from the viewer."""
@@ -2346,16 +2347,8 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
         persistence still controls output delivery.
         """
         with self._publisher._lock:
-            if not self._is_live:
-                self.show()
-
             if name is None:
                 name = self.objects[-1]["name"] if self.objects else "0"
-
-            target_obj = self._find_object_by_name(name)
-            if target_obj is None:
-                self.new_obj(name, scatter_config=scatter_config)
-                target_obj = self.objects[-1]
 
             frame_data, state_attrs = _normalize_frame_input(
                 coords,
@@ -2377,6 +2370,15 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
                 config=self.config,
             )
             frame_data.pop("name", None)
+            _encode_script_json(frame_data)
+
+            if not self._is_live:
+                self.show()
+
+            target_obj = self._find_object_by_name(name)
+            if target_obj is None:
+                self.new_obj(name, scatter_config=scatter_config)
+                target_obj = self.objects[-1]
 
             meta_updates = {}
             if scatter_config is not None and isinstance(scatter_config, dict):
@@ -2397,7 +2399,6 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
                 if val is not None:
                     meta[meta_key] = val
 
-            _encode_script_json(frame_data)
             self._apply_frame_state(state_attrs)
 
             # Emit first; publisher commits seq, target_obj metadata, and frames[-1]

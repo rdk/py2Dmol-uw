@@ -706,7 +706,7 @@ function _raySphereHitViewT(ox, oy, oz, dx, dy, dz, px, py, pz, r) {
             const surfKey = surf.id || 'default';
             const pGen = (surf._projGen = (surf._projGen || 0) + 1);
             const prevOpts = (surf.projection && surf.projection.opts) || null;
-            const storedOpts = Object.assign({}, prevOpts, opts);
+            const storedOpts = isReproject ? Object.assign({}, prevOpts, opts) : Object.assign({}, opts);
             delete storedOpts._reproject;
             const nextVmin = isReproject
                 ? ((prevOpts && typeof prevOpts.vmin === 'number') ? prevOpts.vmin : ch.min)
@@ -734,6 +734,9 @@ function _raySphereHitViewT(ox, oy, oz, dx, dy, dz, px, py, pz, r) {
                     }
                 }
                 surf.colorMode = 'scalar';
+                surf.vmin = surf.projection.vmin;
+                surf.vmax = surf.projection.vmax;
+            } else {
                 surf.vmin = surf.projection.vmin;
                 surf.vmax = surf.projection.vmax;
             }

@@ -876,6 +876,51 @@ async function runTests() {
         const fpAuth = api.framesFromText(pdb, { keepAuthorIds: true });
         assert.deepStrictEqual(Array.from(fpAuth[0].auth_chains), ['Y', 'Y']);
         assert.deepStrictEqual(Array.from(fpAuth[0].auth_residue_numbers), [21, 22]);
+
+        // PARSE-12 / N5: multi-op PDB REMARK 350 and CIF fallback apply |op.id suffix to auth_chains
+        const pdbMultiOp = [
+            'REMARK 350 BIOMOLECULE: 1',
+            'REMARK 350 APPLY THE FOLLOWING TO CHAINS: A',
+            'REMARK 350   BIOMT1   1  1.000000  0.000000  0.000000        0.00000',
+            'REMARK 350   BIOMT2   1  0.000000  1.000000  0.000000        0.00000',
+            'REMARK 350   BIOMT3   1  0.000000  0.000000  1.000000        0.00000',
+            'REMARK 350   BIOMT1   2  1.000000  0.000000  0.000000       20.00000',
+            'REMARK 350   BIOMT2   2  0.000000  1.000000  0.000000        0.00000',
+            'REMARK 350   BIOMT3   2  0.000000  0.000000  1.000000        0.00000',
+            pdbLine({ serial: 1, atom: ' CA ', res: 'ALA', chain: 'A', seq: 10, x: 0.0, el: 'C' }),
+            pdbLine({ serial: 2, atom: ' CA ', res: 'GLY', chain: 'A', seq: 11, x: 3.8, el: 'C' }),
+            'END',
+        ].join('\n') + '\n';
+        const fpMultiAuth = api.framesFromText(pdbMultiOp, { keepAuthorIds: true });
+        assert.deepStrictEqual(Array.from(fpMultiAuth[0].chains), ['A', 'A', 'A|2', 'A|2']);
+        assert.deepStrictEqual(Array.from(fpMultiAuth[0].auth_chains), ['A', 'A', 'A|2', 'A|2']);
+
+        const pCifFallback = srcCtx.parseCIF(cif, { keepAuthorIds: true });
+        const cifOps = srcCtx.extractBiounitOperations(
+            [
+                'data_FB',
+                'loop_',
+                '_pdbx_struct_oper_list.id',
+                '_pdbx_struct_oper_list.type',
+                '_pdbx_struct_oper_list.name',
+                '_pdbx_struct_oper_list.matrix[1][1]', '_pdbx_struct_oper_list.matrix[1][2]', '_pdbx_struct_oper_list.matrix[1][3]', '_pdbx_struct_oper_list.vector[1]',
+                '_pdbx_struct_oper_list.matrix[2][1]', '_pdbx_struct_oper_list.matrix[2][2]', '_pdbx_struct_oper_list.matrix[2][3]', '_pdbx_struct_oper_list.vector[2]',
+                '_pdbx_struct_oper_list.matrix[3][1]', '_pdbx_struct_oper_list.matrix[3][2]', '_pdbx_struct_oper_list.matrix[3][3]', '_pdbx_struct_oper_list.vector[3]',
+                '1 identity . 1 0 0 0 0 1 0 0 0 0 1 0',
+                '2 translation . 1 0 0 20 0 1 0 0 0 0 1 0',
+                'loop_',
+                '_pdbx_struct_assembly_gen.assembly_id',
+                '_pdbx_struct_assembly_gen.oper_expression',
+                '_pdbx_struct_assembly_gen.asym_id_list',
+                '1 1,2 A',
+            ].join('\n'),
+            true,
+            null,
+            null
+        );
+        const fbAtoms = srcCtx.applyBiounitOperationsToAtoms(pCifFallback.models[0], cifOps);
+        const fbFrame = srcCtx.convertParsedToFrameData(fbAtoms, pCifFallback.modresMap, pCifFallback.chemCompMap, false, pCifFallback.conectMap, null, null, { keepAuthorIds: true });
+        assert.deepStrictEqual(Array.from(fbFrame.auth_chains), ['X', 'X', 'X', 'X', 'X|2', 'X|2', 'X|2', 'X|2']);
     });
 
     console.log(`parsing_parity.js: ${passed}/${passed} checks OK`);

@@ -323,6 +323,7 @@ async function mountGridAsync(items, options) {
 
     const lastIdxByTarget = new Map();
     const resolvedTargets = new Array(list.length);
+    let workerEligibleCount = 0;
     for (let i = 0; i < list.length; i++) {
         const item = list[i];
         if (!item || typeof item !== 'object') {
@@ -336,13 +337,21 @@ async function mountGridAsync(items, options) {
         if (!tgt) {
             throw new Error('py2Dmol.mountGridAsync: missing target at index ' + i);
         }
+        const itemOpts = item.options || {};
+        const noWorker = !!(globalOpts.noWorker || itemOpts.noWorker);
+        if (!noWorker && !_normalizePreparsedFrames(payload)) {
+            const isBin = typeof isBinaryCifInput === 'function' && isBinaryCifInput(payload);
+            const isCIFText = !isBin && typeof payload === 'string'
+                && /^\s*(#[^\n]*\n)*\s*data_/i.test(payload.slice(0, 4096));
+            if (isBin || isCIFText) workerEligibleCount++;
+        }
         resolvedTargets[i] = tgt;
         lastIdxByTarget.set(tgt, i);
     }
 
     const sliceBudgetMs = Math.max(2, globalOpts.sliceBudgetMs || 8);
-    if (list.length > 0 && typeof window !== 'undefined' && window.py2dmolWorkers && globalOpts.prewarm !== false) {
-        window.py2dmolWorkers.prewarm(Math.min(list.length, 8));
+    if (workerEligibleCount > 0 && typeof window !== 'undefined' && window.py2dmolWorkers && globalOpts.prewarm !== false) {
+        window.py2dmolWorkers.prewarm(Math.min(workerEligibleCount, 8));
     }
 
     const cleanups = [];
@@ -1067,6 +1076,53 @@ function attach(renderer) {
             base(...a);
             renderer.render('py2Dmol.' + m);
         };
+    }
+
+    // In embed.cpu (no WebGL2 surface/pointcloud/shapes modules), install safe
+    // no-op stubs on the prototype so the shared Py2DmolViewer contract holds.
+    if (typeof renderer.setSurface !== 'function') {
+        const proto = Object.getPrototypeOf(renderer);
+        if (proto) {
+            const asyncNull = async function () { return null; };
+            const retFalse = function () { return false; };
+            const retNull = function () { return null; };
+            const retEmptyObj = function () { return {}; };
+            const retShapes = function (id) { return (id === undefined || id === null) ? {} : null; };
+            const retCacheStats = function () {
+                return {
+                    entries: 0, pending: 0, leases: 0, retainedBytes: 0, cpuBytes: 0,
+                    maxBytes: 0, maxEntries: 0, hits: 0, misses: 0, evictions: 0,
+                };
+            };
+            const stubs = {
+                setSurface: asyncNull,
+                setIsosurface: asyncNull,
+                projectPointCloudToSurface: asyncNull,
+                updateSurfaceStyle: retFalse,
+                setSurfaceCategoryState: retFalse,
+                removeSurface: retFalse,
+                clearSurface: retFalse,
+                updatePointCloudStyle: retFalse,
+                setPointCloudCategoryState: retFalse,
+                removePointCloud: retFalse,
+                updateShapesStyle: retFalse,
+                removeShapes: retFalse,
+                clearShapes: retFalse,
+                getSurface: retNull,
+                setPointCloud: retNull,
+                pickPointCloud: retNull,
+                setShapes: retNull,
+                setVectors: retNull,
+                getPointCloudSummary: retNull,
+                getSurfaces: retEmptyObj,
+                getShapes: retShapes,
+                surfaceMeshCacheStats: retCacheStats,
+                configureSurfaceMeshCache: retCacheStats,
+            };
+            for (const [k, fn] of Object.entries(stubs)) {
+                if (!(k in proto)) proto[k] = fn;
+            }
+        }
     }
 
     /**

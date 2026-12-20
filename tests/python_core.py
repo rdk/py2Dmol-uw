@@ -1007,6 +1007,38 @@ assert.strictEqual(f10.length, 2, 'out-of-order seq 2 must not be dropped');
 assert.strictEqual(f10[0].coords[0][0], 2, 'seq 2 ordered before seq 3');
 assert.strictEqual(f10[1].coords[0][0], 3);
 
+// PY-10 causal replace + R1 metadata/viewerBlock OOO protection
+const mkF = (x) => ({ coords: [[x,0,0],[x+3.8,0,0],[x+7.6,1.4,0],[x+11.4,0,0]], align: false });
+const api10r = mount('py10_rep_a');
+api10r.handleIncrementalStateUpdate({ '0': [mkF(1)] }, {}, 2, null);
+api10r.handleIncrementalStateUpdate({ '0': [mkF(3)] }, {}, 5, null);
+api10r.handleReplaceFrame(mkF(9), {}, '0', 4);
+api10r.handleIncrementalStateUpdate({ '0': [mkF(2)] }, {}, 3, null);
+assert.deepStrictEqual(Array.from(api10r.renderer.objectsData['0'].frames.map((f) => f.coords[0][0])), [1, 9, 3], 'PY-10 [1,2,5,4,3]');
+
+const api10r2 = mount('py10_rep_b');
+api10r2.handleIncrementalStateUpdate({ '0': [mkF(3)] }, {}, 5, null);
+api10r2.handleReplaceFrame(mkF(9), {}, '0', 4);
+api10r2.handleIncrementalStateUpdate({ '0': [mkF(2)] }, {}, 3, null);
+api10r2.handleIncrementalStateUpdate({ '0': [mkF(1)] }, {}, 2, null);
+assert.deepStrictEqual(Array.from(api10r2.renderer.objectsData['0'].frames.map((f) => f.coords[0][0])), [1, 9, 3], 'PY-10 [1,5,4,3,2]');
+
+const api10m = mount('py10_meta');
+api10m.handleIncrementalStateUpdate({ '0': [mkF(1)] }, {}, 2, null);
+api10m.handleIncrementalStateUpdate({}, { '0': { color: 'blue' } }, 4, { clip: null });
+api10m.handleIncrementalStateUpdate({}, { '0': { color: 'red' } }, 3, { clip: { chain: 'A' } });
+assert.strictEqual(api10m.renderer.objectsData['0'].color, 'blue', 'R1: older metadata seq 3 must not overwrite seq 4');
+
+// PY-16: _base_seq ignores stale mailbox & prunes __py2dmolTx.held from prior show()
+sandbox.window.__py2dmolTx = {
+    py16_base: { held: new Map([[2, { operation: 'incrementalStateUpdate', seq: 2 }], [4, { operation: 'incrementalStateUpdate', seq: 4 }]]) },
+};
+const api16b = mount('py16_base', { _base_seq: 3 });
+assert.strictEqual(sandbox.window.__py2dmolTx.py16_base.held.has(2), false, 'PY-16: held seq <= _base_seq pruned');
+assert.strictEqual(sandbox.window.__py2dmolTx.py16_base.held.has(4), true, 'PY-16: held seq > _base_seq retained');
+api16b.handleIncrementalStateUpdate({ '0': [mkF(1)] }, {}, 2, null);
+assert.strictEqual((api16b.renderer.objectsData['0'] && api16b.renderer.objectsData['0'].frames.length) || 0, 0, 'PY-16: seq <= _base_seq dropped');
+
 // PY-11: pre-ready burst in persistence=False holds ALL messages until viewerReady
 vm.runInContext(inp.s11_a, sandbox);
 vm.runInContext(inp.s11_b, sandbox);
@@ -1066,6 +1098,58 @@ console.log('Node PY-8/10/11/13/16/22 checks: ok');
             raise AssertionError(f"expected ValueError for auto_dispose_grace_ms={bad_grace!r}")
         except ValueError:
             pass
+
+    # PY-1: post-delivery interrupt commits Python cursors; pre-delivery error auto-flushes on next add()
+    x_p1 = np.array([[0.0, 0.0, 0.0], [3.8, 0.0, 0.0], [7.6, 1.0, 0.0]])
+    v_p1 = py2Dmol.view(persistence=True)
+    with contextlib.redirect_stdout(io.StringIO()):
+        v_p1.show()
+        v_p1.add(x_p1, align=False)
+    orig_emit = v_p1._emit_to_output
+
+    def post_deliver_boom(*a, **k):
+        orig_emit(*a, **k)
+        raise KeyboardInterrupt
+
+    v_p1._emit_to_output = post_deliver_boom
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            v_p1.add(x_p1 + 1.0, align=False)
+        raise AssertionError("expected KeyboardInterrupt")
+    except KeyboardInterrupt:
+        pass
+    assert v_p1._publisher.seq == 3 and v_p1._publisher.sent_frame_count.get("0") == 2, (
+        v_p1._publisher.seq, v_p1._publisher.sent_frame_count
+    )
+    assert v_p1._publisher._pending_op is None
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            v_p1.replace(x_p1 + 9.0, align=False)
+        raise AssertionError("expected KeyboardInterrupt on replace")
+    except KeyboardInterrupt:
+        pass
+    assert v_p1._publisher.seq == 4 and v_p1.objects[0]["frames"][-1]["coords"][0][0] == 9.0
+    v_p1._emit_to_output = orig_emit
+
+    # Interrupted show() after display() completes still commits live state & seq
+    v_sh = py2Dmol.view(persistence=True)
+    with contextlib.redirect_stdout(io.StringIO()):
+        v_sh.add(x_p1, align=False)
+    orig_disp = v_sh._display_html
+
+    def post_show_boom(html_str):
+        orig_disp(html_str)
+        raise KeyboardInterrupt
+
+    v_sh._display_html = post_show_boom
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            v_sh.show()
+        raise AssertionError("expected KeyboardInterrupt on show")
+    except KeyboardInterrupt:
+        pass
+    assert v_sh._is_live is True and v_sh._publisher.seq == 1 and v_sh._publisher._issued_seq == 1
+    assert "_base_seq" not in v_sh.config
 
     print("PASS PY-8..22 Python protocol, compatibility, threading, and receiver checks")
 

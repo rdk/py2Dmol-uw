@@ -975,6 +975,23 @@ const py2Dmol = sb.window.py2Dmol;
             hostV.dispose();
             assert.strictEqual(disposeFlagA, 0);
             assert.strictEqual(disposeFlagB, 1);
+
+            // R2 (VIEW-10): replaceFrame validates coords upfront and rolls back cleanly without corrupting state
+            const vR2 = py2Dmol.show(sb.registerEl('r2'), mkCif(6, 'A', 0), { width: 300, height: 300, name: 'A', orient: false });
+            vR2.setObjectOpacity({ 1: 0.4 }, 'A');
+            vR2.hide({ positions: [2] });
+            const origF0 = Array.from(vR2.getObjectFrame('A', 0).coords[0]);
+            const visBefore = vR2.objectsData.A.visibilityState.positions.size;
+            assert.throws(() => vR2.replaceFrame({ coords: [null] }, 'A'), /non-empty coords.*finite/i);
+            assert.throws(() => vR2.replaceFrame({
+                coords: [[0, 0, 0], [1, 1, 1], [2, 2, 2]],
+                get chains() { throw new Error('mid-flight boom'); },
+            }, 'A'), /mid-flight boom/);
+            assert.strictEqual(vR2.getObjectFrameCount('A'), 1, 'R2: failed replaceFrame leaves frameCount unchanged');
+            assert.deepStrictEqual(Array.from(vR2.getObjectFrame('A', 0).coords[0]), origF0, 'R2: original frame intact');
+            assert.deepStrictEqual(Object.assign({}, vR2.objectsData.A.opacity), { '1': 0.4 }, 'R2: opacity preserved');
+            assert.strictEqual(vR2.objectsData.A.visibilityState.positions.size, visBefore, 'R2: visibilityState preserved');
+            vR2.dispose();
         }
 
         console.log('viewer_state: ALL PASSED');

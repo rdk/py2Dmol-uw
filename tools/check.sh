@@ -93,7 +93,8 @@ for rel in tracked:
                 break
     if rel.startswith("src/") and rel.endswith(".js") and rel != "src/core/debug.js":
         for idx, line in enumerate(text.splitlines(), 1):
-            if re.search(r"window\.__(?!py2dmolDebug\b)[A-Za-z0-9_$]+", line):
+            # Allow window.__py2dmolDebug and the notebook wire-transport table window.__py2dmolTx.
+            if re.search(r"window\.__(?!py2dmolDebug\b|py2dmolTx\b)[A-Za-z0-9_$]+", line):
                 bad.append(f"{rel}:{idx}: scattered window.__ global (use window.__py2dmolDebug)")
     if rel.startswith("examples/") and rel.endswith((".html", ".css", ".js")):
         for idx, line in enumerate(text.splitlines(), 1):

@@ -128,6 +128,7 @@ class NotebookPublisher:
         self.sent_plugin_sources: Dict[str, str] = {}
         self._pending_op: Optional[PublishOperation] = None
         self._last_op: Optional[PublishOperation] = None
+        self._emit_delivered: bool = False
 
     @staticmethod
     def encode_payload_json(payload: Any) -> str:
@@ -619,6 +620,7 @@ class NotebookPublisher:
                 )
             else:
                 self.mailbox_handle.update(html_cls(mailbox_html))
+        self._emit_delivered = True
 
     def _commit_operation(self, op: PublishOperation) -> None:
         """Advance seq, cursors, and deferred mutations after emission succeeds."""
@@ -730,7 +732,13 @@ class NotebookPublisher:
                 )
             if op.seq > self._issued_seq:
                 self._issued_seq = op.seq
-            emit_fn(op)
+            self._emit_delivered = False
+            try:
+                emit_fn(op)
+            except BaseException:
+                if self._emit_delivered:
+                    self._commit_operation(op)
+                raise
             self._commit_operation(op)
             return True
 
@@ -791,10 +799,49 @@ class NotebookPublisher:
     ) -> PublishOperation:
         """Render and display a full viewer HTML snapshot, advancing state after emit."""
         with self._lock:
-            html_to_display = render_html_fn()
+            prev_issued = self._issued_seq
             next_seq = max(self.seq, self._issued_seq) + 1
+            cfg = getattr(viewer, "config", None)
+            had_base_seq = False
+            prev_base_seq = None
+            if isinstance(cfg, dict):
+                had_base_seq = "_base_seq" in cfg
+                prev_base_seq = cfg.get("_base_seq")
+                cfg["_base_seq"] = next_seq
+            try:
+                html_to_display = render_html_fn()
+            finally:
+                if isinstance(cfg, dict):
+                    if had_base_seq:
+                        cfg["_base_seq"] = prev_base_seq
+                    else:
+                        cfg.pop("_base_seq", None)
+            viewer._last_display_delivered = False
             self._issued_seq = next_seq
-            display_html_fn(html_to_display)
+            try:
+                display_html_fn(html_to_display)
+            except BaseException:
+                if getattr(viewer, "_last_display_delivered", False):
+                    self.seq = next_seq
+                    self.mark_published(
+                        viewer,
+                        plugin_sources=plugin_sources,
+                        mark_objects=has_frames,
+                    )
+                    self._last_op = PublishOperation(
+                        op=OP_REPLACE_ALL,
+                        seq=next_seq,
+                        wire_op=OP_REPLACE_ALL,
+                        payload=None,
+                        payload_json=None,
+                        html_content="",
+                        update_last_add=False,
+                        carries_frames=has_frames,
+                        committed=True,
+                    )
+                else:
+                    self._issued_seq = prev_issued
+                raise
             self.seq = next_seq
             self.mark_published(
                 viewer,

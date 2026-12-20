@@ -791,6 +791,95 @@ assert.strictEqual(sb.window.py2dmolCartoonGPU.__internals.bucketDim(2200), 2560
         vMulti.dispose();
     }
 
+    // WORKER-6: mountGridAsync skips prewarm for PDB-only grids and counts only worker-eligible items
+    {
+        const workers = sb.window.py2dmolWorkers || (sb.window.py2dmolWorkers = {});
+        const origPrewarm = workers.prewarm;
+        const prewarmCounts = [];
+        workers.prewarm = (n) => { prewarmCounts.push(n); return 0; };
+        const pdbTiny = 'ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00 90.00           C\nEND\n';
+        try {
+            const gPdb = await sb.window.py2Dmol.mountGridAsync(
+                [{ target: hostElA, text: pdbTiny }, { target: hostGridB, text: pdbTiny }],
+                { controls: false, play: false, orient: false }
+            );
+            assert.strictEqual(prewarmCounts.length, 0, 'WORKER-6: PDB-only grid must not call prewarm');
+            gPdb.forEach((v) => v.dispose());
+
+            const gMixed = await sb.window.py2Dmol.mountGridAsync(
+                [{ target: hostElA, text: pdbTiny }, { target: hostGridB, text: cifA }],
+                { controls: false, play: false, orient: false }
+            );
+            assert.deepStrictEqual(prewarmCounts, [1], 'WORKER-6: mixed grid prewarms only worker-eligible CIF/BCIF count');
+            gMixed.forEach((v) => v.dispose());
+        } finally {
+            workers.prewarm = origPrewarm;
+        }
+    }
+
+    // R4: embed.cpu bundle satisfies full declared Py2DmolGlobal & Py2DmolViewer contract via safe no-op stubs
+    {
+        const cpuBundlePath = path.join(ROOT, 'py2Dmol', 'resources', 'bundles', 'py2Dmol.embed.cpu.min.js');
+        assert(fs.existsSync(cpuBundlePath), `missing staged CPU bundle: ${cpuBundlePath}`);
+        const cpuEl = mkSandboxEl('cpuHost');
+        const cpuSb = {
+            addEventListener() {},
+            dispatchEvent() {},
+            removeEventListener() {},
+            console: { log() {}, warn() {}, error(...a) { console.error('[cpu-sb]', ...a); } },
+            performance: { now: () => 0 },
+            navigator: {},
+            Event: function (name) { this.name = name || ''; },
+            CustomEvent: function (name, init) { this.name = name || ''; this.detail = init && init.detail; },
+            TextDecoder,
+            document: {
+                createElement: sb.document.createElement,
+                getElementById: (id) => (id === 'cpuHost' ? cpuEl : null),
+                querySelector: () => null,
+                querySelectorAll: () => [],
+                addEventListener() {},
+                removeEventListener() {},
+                dispatchEvent() {},
+                head: { appendChild() {} },
+                body: { appendChild() {} },
+                documentElement: { style: {} },
+            },
+            requestAnimationFrame: () => 0,
+            cancelAnimationFrame() {},
+            setTimeout,
+            clearTimeout,
+            devicePixelRatio: 1,
+            getComputedStyle: () => ({ position: 'static', borderRadius: '0px', getPropertyValue: () => '' }),
+        };
+        cpuSb.window = cpuSb;
+        cpuSb.self = cpuSb;
+        cpuSb.globalThis = cpuSb;
+        vm.createContext(cpuSb);
+        vm.runInContext(fs.readFileSync(cpuBundlePath, 'utf8'), cpuSb, { filename: 'py2Dmol.embed.cpu.min.js' });
+        const cpuViewer = cpuSb.window.py2Dmol.show(cpuEl, cifA, { controls: false, play: false, orient: false });
+        for (const [m, meta] of globalMembers) {
+            if (meta.kind === 'method') {
+                assert.strictEqual(typeof cpuSb.window.py2Dmol[m], 'function', `embed.cpu py2Dmol.${m} missing`);
+            } else if (!meta.optional) {
+                assert.notStrictEqual(cpuSb.window.py2Dmol[m], undefined, `embed.cpu py2Dmol.${m} prop missing`);
+            }
+        }
+        for (const [m, meta] of viewerMembers) {
+            if (meta.kind === 'method') {
+                assert.strictEqual(typeof cpuViewer[m], 'function', `embed.cpu Py2DmolViewer.${m} missing`);
+            } else if (!meta.optional) {
+                assert.notStrictEqual(cpuViewer[m], undefined, `embed.cpu Py2DmolViewer.${m} prop missing`);
+            }
+        }
+        assert.strictEqual(await cpuViewer.setSurface({}), null);
+        assert.strictEqual(cpuViewer.updateSurfaceStyle({ opacity: 0.5 }), false);
+        assert.deepStrictEqual(Object.assign({}, cpuViewer.getSurfaces()), {});
+        assert.deepStrictEqual(Object.assign({}, cpuViewer.getShapes()), {});
+        assert.strictEqual(cpuViewer.getShapes('x'), null);
+        assert.strictEqual(cpuViewer.surfaceMeshCacheStats().entries, 0);
+        cpuViewer.dispose();
+    }
+
     console.log('host_interface: ok');
 })().catch((err) => {
     console.error(err);

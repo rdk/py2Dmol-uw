@@ -2293,6 +2293,78 @@ function makeRenderer(frames) {
                     'SURF-18: changed positions bump geomVersion');
                 rPc.dispose();
             }
+
+            // SURF-2: step-back to already-meshed frame cancels superseded in-flight worker job and rebinds lease
+            {
+                cache.clear();
+                const cancels = [];
+                const jobs = [];
+                const f0 = mkSmallFrame(140);
+                const f1 = mkSmallFrame(145);
+                const rStep = makeRenderer([f0, f1]);
+                rStep.autoSync = true;
+                sandbox.window.py2dmolWorkers = {
+                    isSupported: () => true,
+                    cancelByKey(k) { cancels.push(k); },
+                    buildSurfaceAsync(ad, opts) {
+                        return new Promise((res) => jobs.push({
+                            finish() { res(mesher.buildGaussianSurface(ad, Object.assign({}, opts, { noWorker: true }))); },
+                        }));
+                    },
+                };
+                try {
+                    const p0 = rStep.setSurface({ preset: 'coarse' });
+                    await new Promise((r) => setTimeout(r, 0));
+                    jobs[0].finish();
+                    await p0;
+                    await new Promise((r) => setTimeout(r, 0));
+                    rStep.currentFrame = 1; rStep.coords = f1.coords; rStep._syncSurfaceForCurrentFrame();
+                    await new Promise((r) => setTimeout(r, 0));
+                    assert.strictEqual(cache.stats().pending, 1, 'SURF-2 setup: frame-1 build pending');
+                    rStep.currentFrame = 0; rStep.coords = f0.coords; rStep._syncSurfaceForCurrentFrame();
+                    await new Promise((r) => setTimeout(r, 0));
+                    assert.strictEqual(cache.stats().pending, 0, 'SURF-2: step-back releases pending lease');
+                    assert.strictEqual(cancels.length, 1, 'SURF-2: step-back calls cancelByKey once');
+                    assert.strictEqual(cache.stats().leases, 1, 'SURF-2: step-back keeps finished lease for frame 0');
+                    assert.strictEqual(rStep.getSurface().building, false, 'SURF-2: building cleared on step-back');
+                    jobs.forEach((j) => j.finish());
+                    await new Promise((r) => setTimeout(r, 0));
+                    rStep.dispose();
+                } finally {
+                    delete sandbox.window.py2dmolWorkers;
+                }
+            }
+
+            // R5 (SURF-11): switching channel without vmin/vmax must not inherit previous channel bounds on rebuild
+            {
+                const f0 = mkSmallFrame(160);
+                const f1 = mkSmallFrame(165);
+                const rCh = makeRenderer([f0, f1]);
+                rCh.autoSync = true;
+                await rCh.setSurface({ sync: true });
+                const pts = [];
+                const chA = [];
+                const chB = [];
+                for (let i = 0; i < 30; i++) {
+                    pts.push([i * 1.0, 0, 0]);
+                    chA.push(i / 30);
+                    chB.push(10 + i);
+                }
+                rCh.setPointCloud('pc_r5', { positions: pts, channels: { a: chA, b: chB } });
+                await rCh.projectPointCloudToSurface('pc_r5', 'a', { sync: true, vmin: 0.1, vmax: 0.9 });
+                await rCh.projectPointCloudToSurface('pc_r5', 'b', { sync: true });
+                const beforeProj = rCh.getSurface().projection;
+                assert.strictEqual(beforeProj.channel, 'b');
+                assert.strictEqual(beforeProj.vmin, 10);
+                assert.strictEqual(beforeProj.vmax, 39);
+                rCh.currentFrame = 1; rCh.coords = f1.coords; rCh._syncSurfaceForCurrentFrame();
+                await new Promise((r) => setTimeout(r, 10));
+                const afterProj = rCh.getSurface().projection;
+                assert.strictEqual(afterProj.channel, 'b');
+                assert.strictEqual(afterProj.vmin, 10, 'R5: channel b vmin must not inherit channel a vmin');
+                assert.strictEqual(afterProj.vmax, 39, 'R5: channel b vmax must not inherit channel a vmax');
+                rCh.dispose();
+            }
         }
         sandbox.window.__surfaceStamps = prevStamps;
     }

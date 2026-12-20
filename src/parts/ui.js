@@ -1682,8 +1682,21 @@ if (!config.display?.box) {
 }
 
 // Snapshot persistence (sessionStorage)
-let lastIncrementalSeq = -1;
+const baseSeq = (typeof config._base_seq === 'number' && Number.isFinite(config._base_seq)) ? config._base_seq : -1;
+let lastIncrementalSeq = baseSeq;
 const appliedSeqs = new Set();
+const latestMetaFieldSeq = Object.create(null);
+const latestViewerFieldSeq = Object.create(null);
+const staticFramesByObj = Object.create(null);
+const frameOpsByObj = Object.create(null);
+const hasOooHistoryByObj = Object.create(null);
+if (baseSeq >= 0 && typeof window !== 'undefined' && window.__py2dmolTx
+    && window.__py2dmolTx[viewerId] && window.__py2dmolTx[viewerId].held) {
+    const heldMap = window.__py2dmolTx[viewerId].held;
+    for (const k of Array.from(heldMap.keys())) {
+        if (typeof k === 'number' && k <= baseSeq) heldMap.delete(k);
+    }
+}
 
 // 7. Load initial data
 if ((window.py2dmol_staticData && window.py2dmol_staticData[viewerId]) && (window.py2dmol_staticData[viewerId]).length > 0) {
@@ -1946,6 +1959,9 @@ if ((window.py2dmol_staticData && window.py2dmol_staticData[viewerId]) && (windo
     // No initial data, start with an empty canvas.
     renderer.setFrame(-1);
 }
+for (const [objName, objRec] of Object.entries(renderer.objectsData || {})) {
+    staticFramesByObj[objName] = (objRec && Array.isArray(objRec.frames)) ? objRec.frames.slice() : [];
+}
 
 // Update scatter visibility after initial load (handles empty objects with scatter_config)
 if (renderer.scatterRenderer) {
@@ -2100,6 +2116,128 @@ renderer._onDispose(() => {
     scatterRefreshPending = false;
 });
 
+const filterObjectMetaBySeq = (objectName, meta, seq) => {
+    if (!meta || typeof seq !== 'number') return meta;
+    const out = {};
+    let kept = false;
+    for (const [key, val] of Object.entries(meta)) {
+        if (key === 'frame_colors_patch' && val && typeof val === 'object') {
+            const patchOut = {};
+            let patchKept = false;
+            for (const [fi, col] of Object.entries(val)) {
+                const mk = objectName + '\0frame_color:' + fi;
+                const prev = latestMetaFieldSeq[mk];
+                if (prev === undefined || seq >= prev) {
+                    latestMetaFieldSeq[mk] = seq;
+                    patchOut[fi] = col;
+                    patchKept = true;
+                }
+            }
+            if (patchKept) {
+                out.frame_colors_patch = patchOut;
+                kept = true;
+            }
+            continue;
+        }
+        const mk = objectName + '\0' + key;
+        const prev = latestMetaFieldSeq[mk];
+        if (prev === undefined || seq >= prev) {
+            latestMetaFieldSeq[mk] = seq;
+            out[key] = val;
+            kept = true;
+        }
+    }
+    return kept ? out : null;
+};
+
+const allowViewerFieldSeq = (fieldKey, seq) => {
+    if (typeof seq !== 'number') return true;
+    const prev = latestViewerFieldSeq[fieldKey];
+    if (prev !== undefined && seq < prev) return false;
+    latestViewerFieldSeq[fieldKey] = seq;
+    return true;
+};
+
+const hasSeqGapBefore = (prevSeq, curSeq) => {
+    const start = Math.max(prevSeq + 1, baseSeq >= 0 ? baseSeq + 1 : 2);
+    for (let s = start; s < curSeq; s++) {
+        if (!appliedSeqs.has(s)) return true;
+    }
+    return false;
+};
+
+const compactFrameOps = (ops) => {
+    for (let i = 1; i < ops.length; i++) {
+        const cur = ops[i];
+        const prev = ops[i - 1];
+        if (cur.kind !== 'replace') continue;
+        if (hasSeqGapBefore(prev.endSeq, cur.seq)) continue;
+        if (prev.kind === 'add' && prev.frames.length > 0) {
+            prev.frames[prev.frames.length - 1] = cur.frame;
+            prev.endSeq = cur.seq;
+            ops.splice(i, 1);
+            i--;
+        } else if (prev.kind === 'replace') {
+            prev.frame = cur.frame;
+            prev.endSeq = cur.seq;
+            ops.splice(i, 1);
+            i--;
+        }
+    }
+};
+
+const replayObjFrames = (objectName) => {
+    const obj = renderer.objectsData[objectName];
+    if (!obj) return [];
+    const baseFrames = staticFramesByObj[objectName];
+    const want = baseFrames ? baseFrames.slice() : [];
+    const ops = frameOpsByObj[objectName] || [];
+    for (let i = 0; i < ops.length; i++) {
+        const entry = ops[i];
+        if (entry.kind === 'add') {
+            for (let j = 0; j < entry.frames.length; j++) want.push(entry.frames[j]);
+        } else if (entry.kind === 'replace') {
+            if (want.length > 0) want[want.length - 1] = entry.frame;
+            else want.push(entry.frame);
+        }
+    }
+    obj.frames = want;
+    obj._lastPlddtFrame = -1;
+    obj._lastPaeFrame = -1;
+    for (let fi = 0; fi < want.length; fi++) {
+        const f = want[fi];
+        if (typeof renderer._hasPlddtData === 'function' && renderer._hasPlddtData(f)) {
+            obj._lastPlddtFrame = fi;
+        }
+        if (window.Heatmap && typeof window.Heatmap.isValid === 'function' && window.Heatmap.isValid(f && f.pae)) {
+            obj._lastPaeFrame = fi;
+        }
+    }
+    if (typeof renderer._recomputeObjectStats === 'function') {
+        renderer._recomputeObjectStats(obj);
+    }
+    if (baseSeq >= 0 && ops.length > 0 && !hasSeqGapBefore(baseSeq, ops[0].seq)) {
+        let contiguous = !hasSeqGapBefore(ops[ops.length - 1].endSeq, lastIncrementalSeq + 1);
+        for (let i = 1; contiguous && i < ops.length; i++) {
+            if (hasSeqGapBefore(ops[i - 1].endSeq, ops[i].seq)) contiguous = false;
+        }
+        if (contiguous) hasOooHistoryByObj[objectName] = false;
+    }
+    return want;
+};
+
+const insertFrameOp = (objectName, entry) => {
+    let ops = frameOpsByObj[objectName];
+    if (!ops) {
+        ops = [];
+        frameOpsByObj[objectName] = ops;
+    }
+    let idx = ops.length;
+    while (idx > 0 && ops[idx - 1].seq > entry.seq) idx--;
+    ops.splice(idx, 0, entry);
+    compactFrameOps(ops);
+};
+
 const handleIncrementalStateUpdate = (newFramesByObject, changedMetadataByObject, seq = null, viewerBlock = null) => {
     /**
      * Processes incremental updates sent from Python.
@@ -2112,7 +2250,7 @@ const handleIncrementalStateUpdate = (newFramesByObject, changedMetadataByObject
 
     let isOutOfOrder = false;
     if (typeof seq === 'number') {
-        if (appliedSeqs.has(seq)) return;
+        if (seq <= baseSeq || appliedSeqs.has(seq)) return;
         appliedSeqs.add(seq);
         isOutOfOrder = seq < lastIncrementalSeq;
         if (seq > lastIncrementalSeq) lastIncrementalSeq = seq;
@@ -2150,34 +2288,51 @@ const handleIncrementalStateUpdate = (newFramesByObject, changedMetadataByObject
 
             const objRec = renderer.objectsData[objectName];
             const prevLen = objRec && objRec.frames ? objRec.frames.length : 0;
-            for (const frame of newFrames) {
-                try {
-                    renderer.addFrame(prepareNotebookFrame(frame), objectName);
-                } catch (e) {
-                    console.error(`Error adding frame to '${objectName}':`, e);
-                }
-            }
-            if (typeof seq === 'number' && objRec && objRec.frames && objRec.frames.length > prevLen) {
-                for (let fi = prevLen; fi < objRec.frames.length; fi++) {
-                    Object.defineProperty(objRec.frames[fi], '_liveSeq', {
+            const existingOps = frameOpsByObj[objectName];
+            const prevOpSeq = (existingOps && existingOps.length > 0)
+                ? existingOps[existingOps.length - 1].endSeq
+                : baseSeq;
+            const needCausalReplay = typeof seq === 'number' && (
+                isOutOfOrder
+                || !!hasOooHistoryByObj[objectName]
+                || hasSeqGapBefore(prevOpSeq, seq)
+            );
+            if (needCausalReplay) {
+                hasOooHistoryByObj[objectName] = true;
+                const preparedList = [];
+                for (const frame of newFrames) {
+                    const prepared = prepareNotebookFrame(frame);
+                    Object.defineProperty(prepared, '_liveSeq', {
                         value: seq,
                         configurable: true,
                         writable: true,
                     });
+                    preparedList.push(prepared);
                 }
-                if (isOutOfOrder && prevLen > 0) {
-                    let insIdx = -1;
-                    for (let fi = 0; fi < prevLen; fi++) {
-                        const s = objRec.frames[fi] && objRec.frames[fi]._liveSeq;
-                        if (typeof s === 'number' && s > seq) {
-                            insIdx = fi;
-                            break;
-                        }
+                insertFrameOp(objectName, { seq, endSeq: seq, kind: 'add', frames: preparedList });
+                replayObjFrames(objectName);
+                if (objectName === renderer.currentObjectName) reorderedCurrent = true;
+            } else {
+                const addedPrepared = [];
+                for (const frame of newFrames) {
+                    try {
+                        const prepared = prepareNotebookFrame(frame);
+                        renderer.addFrame(prepared, objectName);
+                        addedPrepared.push(prepared);
+                    } catch (e) {
+                        console.error(`Error adding frame to '${objectName}':`, e);
                     }
-                    if (insIdx >= 0) {
-                        const inserted = objRec.frames.splice(prevLen, objRec.frames.length - prevLen);
-                        objRec.frames.splice(insIdx, 0, ...inserted);
-                        if (objectName === renderer.currentObjectName) reorderedCurrent = true;
+                }
+                if (typeof seq === 'number' && objRec && objRec.frames && objRec.frames.length > prevLen) {
+                    for (let fi = prevLen; fi < objRec.frames.length; fi++) {
+                        Object.defineProperty(objRec.frames[fi], '_liveSeq', {
+                            value: seq,
+                            configurable: true,
+                            writable: true,
+                        });
+                    }
+                    if (addedPrepared.length > 0) {
+                        insertFrameOp(objectName, { seq, endSeq: seq, kind: 'add', frames: addedPrepared });
                     }
                 }
             }
@@ -2186,7 +2341,9 @@ const handleIncrementalStateUpdate = (newFramesByObject, changedMetadataByObject
         if (addedFrames) {
             if (reorderedCurrent) {
                 renderer._invalidateSegmentCache();
-                renderer.setFrame(renderer.currentFrame);
+                const curObj = renderer.objectsData[renderer.currentObjectName];
+                const maxIdx = curObj && curObj.frames ? Math.max(0, curObj.frames.length - 1) : 0;
+                renderer.setFrame(renderer.currentFrame >= 0 ? Math.min(renderer.currentFrame, maxIdx) : maxIdx);
             }
             // Invalidate shadow cache since new frames may have different geometry
             renderer._invalidateShadowCache();
@@ -2221,9 +2378,11 @@ const handleIncrementalStateUpdate = (newFramesByObject, changedMetadataByObject
     if (changedMetadataByObject) {
         const metaImpact = { rerender: false, reload: false };
 
-        for (const [objectName, changedFields] of Object.entries(changedMetadataByObject)) {
+        for (const [objectName, changedFieldsRaw] of Object.entries(changedMetadataByObject)) {
             const obj = renderer.objectsData[objectName];
             if (!obj) continue;
+            const changedFields = filterObjectMetaBySeq(objectName, changedFieldsRaw, seq);
+            if (!changedFields) continue;
 
             // ONE APPLIER, shared with handleReplaceFrame.
             applyMetadataToObject(obj, changedFields, metaImpact);
@@ -2264,20 +2423,20 @@ const handleIncrementalStateUpdate = (newFramesByObject, changedMetadataByObject
     // is fitted to residues and those residues have to be loaded first. The key
     // is read rather than its value's truth: `{clip: null}` is Python turning
     // the slab OFF, and an absent block is Python not mentioning it.
-    if (viewerBlock && 'shown_objects' in viewerBlock) {
+    if (viewerBlock && 'shown_objects' in viewerBlock && allowViewerFieldSeq('shown_objects', seq)) {
         applyShownObjects(viewerBlock.shown_objects);
     }
-    if (viewerBlock && 'clip' in viewerBlock) {
+    if (viewerBlock && 'clip' in viewerBlock && allowViewerFieldSeq('clip', seq)) {
         applyClipSelector(viewerBlock.clip);
     }
     // ...AND THE ORIENTATION LAST, because it frames what is on screen and the
     // line above may have just changed that. Unlike the other two this is an
     // ACTION rather than a state: it carries a nonce so the same request asked
     // for twice arrives twice, where an unchanged clip is not resent at all.
-    if (viewerBlock && viewerBlock.sidechains) {
+    if (viewerBlock && viewerBlock.sidechains && allowViewerFieldSeq('sidechains', seq)) {
         applySidechainRequests(viewerBlock.sidechains);
     }
-    if (viewerBlock && 'focus' in viewerBlock) {
+    if (viewerBlock && 'focus' in viewerBlock && allowViewerFieldSeq('focus', seq)) {
         applyFocus(viewerBlock.focus);
     }
     // ...and which view is in which slot (parts/slots.js) - a standing choice,
@@ -2285,7 +2444,7 @@ const handleIncrementalStateUpdate = (newFramesByObject, changedMetadataByObject
     // slot when it arrives.
     // null is "automatic again", which setSlots reads as a reset - the pair
     // that used to be spelled out here.
-    if (viewerBlock && 'slots' in viewerBlock && renderer._slots) {
+    if (viewerBlock && 'slots' in viewerBlock && renderer._slots && allowViewerFieldSeq('slots', seq)) {
         renderer.setSlots(viewerBlock.slots || null);
     }
     // ...and the PLUGINS' payloads (parts/plugins.js): {name: entry}, only the
@@ -2295,17 +2454,18 @@ const handleIncrementalStateUpdate = (newFramesByObject, changedMetadataByObject
     // its own iframe, so the update cannot carry it as a <script> of its own,
     // and it is run here, in the viewer's document, before its payload binds.
     if (viewerBlock && viewerBlock.plugins) {
-        applyPluginBlock(viewerBlock.plugins);
+        applyPluginBlock(viewerBlock.plugins, seq);
     }
-    if (viewerBlock && viewerBlock.orient) {
+    if (viewerBlock && viewerBlock.orient && allowViewerFieldSeq('orient', seq)) {
         applyOrientRequest(viewerBlock.orient);
     }
 };
 
-function applyPluginBlock(block) {
+function applyPluginBlock(block, seq) {
     const P = window.py2dmolPlugins;
     if (!P || !P.setPayload || !block || typeof block !== 'object') return;
     for (const name of Object.keys(block)) {
+        if (!allowViewerFieldSeq('plugin:' + name, seq)) continue;
         const entry = block[name] || {};
         // Python sends the source only when this page has not had THAT source:
         // the first time, or after register_plugin was given new code. Run it
@@ -2355,7 +2515,7 @@ function applyPluginBlock(block) {
 const handleReplaceFrame = (frame, meta = {}, objectName = null, seq = null) => {
     let isOutOfOrder = false;
     if (typeof seq === 'number') {
-        if (appliedSeqs.has(seq)) return;
+        if (seq <= baseSeq || appliedSeqs.has(seq)) return;
         appliedSeqs.add(seq);
         isOutOfOrder = seq < lastIncrementalSeq;
         if (seq > lastIncrementalSeq) lastIncrementalSeq = seq;
@@ -2369,51 +2529,40 @@ const handleReplaceFrame = (frame, meta = {}, objectName = null, seq = null) => 
     const obj = renderer.objectsData[objName];
 
     const prepared = prepareNotebookFrame(frame);
-    let targetIdx = obj.frames.length > 0 ? obj.frames.length - 1 : 0;
-    if (isOutOfOrder && typeof seq === 'number' && obj.frames.length > 1) {
-        let found = -1;
-        for (let fi = obj.frames.length - 1; fi >= 0; fi--) {
-            const ls = obj.frames[fi] && obj.frames[fi]._liveSeq;
-            if (typeof ls === 'number' && ls < seq) {
-                found = fi;
-                break;
-            }
-        }
-        if (found >= 0 && found < obj.frames.length - 1) {
-            const curFrame = Object.assign({}, obj.frames[found], prepared);
-            Object.defineProperty(curFrame, '_liveSeq', {
-                value: seq,
-                configurable: true,
-                writable: true,
-            });
-            obj.frames[found] = curFrame;
-            targetIdx = found;
-        } else {
-            renderer.replaceFrame(prepared, objName);
-            targetIdx = obj.frames.length > 0 ? obj.frames.length - 1 : 0;
-            if (obj.frames[targetIdx]) {
-                Object.defineProperty(obj.frames[targetIdx], '_liveSeq', {
-                    value: seq,
-                    configurable: true,
-                    writable: true,
-                });
-            }
-        }
+    const existingOps = frameOpsByObj[objName];
+    const prevOpSeq = (existingOps && existingOps.length > 0)
+        ? existingOps[existingOps.length - 1].endSeq
+        : baseSeq;
+    const needCausalReplay = typeof seq === 'number' && (
+        isOutOfOrder
+        || !!hasOooHistoryByObj[objName]
+        || hasSeqGapBefore(prevOpSeq, seq)
+    );
+    if (needCausalReplay) {
+        hasOooHistoryByObj[objName] = true;
+        Object.defineProperty(prepared, '_liveSeq', {
+            value: seq,
+            configurable: true,
+            writable: true,
+        });
+        insertFrameOp(objName, { seq, endSeq: seq, kind: 'replace', frame: prepared });
+        replayObjFrames(objName);
     } else {
         renderer.replaceFrame(prepared, objName);
-        targetIdx = obj.frames.length > 0 ? obj.frames.length - 1 : 0;
+        const targetIdx = obj.frames.length > 0 ? obj.frames.length - 1 : 0;
         if (typeof seq === 'number' && obj.frames[targetIdx]) {
             Object.defineProperty(obj.frames[targetIdx], '_liveSeq', {
                 value: seq,
                 configurable: true,
                 writable: true,
             });
+            insertFrameOp(objName, { seq, endSeq: seq, kind: 'replace', frame: prepared });
         }
     }
 
-
     // Apply metadata using helper
-    applyMetadataToObject(obj, meta);
+    const filteredMeta = filterObjectMetaBySeq(objName, meta, seq);
+    if (filteredMeta) applyMetadataToObject(obj, filteredMeta);
 
 
     renderer._invalidateShadowCache();
@@ -2434,7 +2583,7 @@ const handleReplaceFrame = (frame, meta = {}, objectName = null, seq = null) => 
 
 // 12c. Mailbox-based incremental delivery (single-slot, overwrite-only)
 const mailboxId = `py2dmol_live_${viewerId}`;
-let mailboxSeq = -1;
+let mailboxSeq = baseSeq;
 
 const processMailbox = () => {
     const node = document.getElementById(mailboxId);
