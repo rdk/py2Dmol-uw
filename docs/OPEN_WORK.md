@@ -644,3 +644,18 @@ Colab notebook.
 watermark and apply tails by POSITION (`payloads[k + i] = tail[i]`, holes
 skipped when drawing) so arrival order stops mattering; options would still
 need the watermark, since an older option must not overwrite a newer one.
+
+**Status (2026-12-21, fixed):** Implemented positional tail placement with
+hole skipping (`src/parts/plugins.js`) and split source/metadata watermarks
+from payload tails in `applyPluginBlock` (`src/parts/ui.js`):
+
+  * `P.setPayload` writes `payloadsFrom: k` items into slots `k..k+len-1`,
+    padding missing earlier indices with `null` and preserving higher slots.
+    `selectPayloads` skips holes while preserving true `index`, and
+    `P.snapshot`/`P.restore` filter holes so saved state files stay compact.
+  * `applyPluginBlock` gates `options`/`version`/`apiVersion` on
+    `plugin:<name>` and `source` injection on `plugin:<name>:source`, while
+    letting positional `payloads` arrays through (defaulting `payloadsFrom: 0`
+    on stale initial prefixes so higher-indexed tails are never truncated).
+  * Verified in `tests/plugin_seam.js`, `tests/python_core.py`, and
+    `tests/colab.py` (`plugin-late-past-window`).

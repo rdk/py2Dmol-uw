@@ -162,6 +162,9 @@ window.addEventListener('load', async () => {
   while (!viewerIn(fr0) && performance.now() - t0 < 25000) {
     await new Promise(r => setTimeout(r, 100));
   }
+  if (window.__injectDelayedCells) {
+    await window.__injectDelayedCells();
+  }
   // ...and then the replay window, plus room for the frames it drains
   await new Promise(r => setTimeout(r, 2000));
   const out = {frames: -1, ink: 0, zs: [], meta: null, objs: {}, err: null, where: -1,
@@ -252,7 +255,7 @@ window.addEventListener('load', async () => {
 </script>"""
 
 
-def run(cells, label, kill_channel=False):
+def run(cells, label, kill_channel=False, delayed=None):
     """Serve one iframe per cell output and read back what the viewer holds."""
     doc = DOC
     if kill_channel:
@@ -260,9 +263,28 @@ def run(cells, label, kill_channel=False):
         doc = ('<!doctype html><meta charset="utf-8"><script>'
                'window.BroadcastChannel=function(){throw new Error("no BC")};'
                '</script><body style="margin:0">%s')
+    delayed_set = set((delayed or {}).get('indices') or [])
+    delayed_js = ''
+    if delayed:
+        d_ms = int(delayed.get('after_ms', 1100))
+        d_idx = [int(i) for i in delayed.get('indices') or []]
+        delayed_js = (
+            '<script>window.__injectDelayedCells = async () => {'
+            f' await new Promise(r => setTimeout(r, {d_ms}));'
+            f' for (const i of {json.dumps(d_idx)}) {{'
+            '   const f = document.createElement("iframe");'
+            '   f.src = "/cell" + i + ".html";'
+            '   f.style.cssText = "width:520px;height:420px;border:0";'
+            '   document.body.appendChild(f);'
+            '   await new Promise(r => setTimeout(r, 120));'
+            ' }'
+            '};</script>'
+        )
     host = ('<!doctype html><meta charset="utf-8"><body style="margin:0">\n'
             + '\n'.join(f'<iframe src="/cell{i}.html" style="width:520px;'
-                        f'height:420px;border:0"></iframe>' for i in range(len(cells)))
+                        f'height:420px;border:0"></iframe>'
+                        for i in range(len(cells)) if i not in delayed_set)
+            + delayed_js
             + HOST_JS)
 
     box = []
@@ -600,6 +622,30 @@ for label, order in (('plugin-viewer-first', lambda c: c), ('plugin-viewer-last'
         bad.append(f"{label}: the plugin is not drawn ({R.get('magenta')} px)")
     if pl.get('errors'):
         bad.append(f"{label}: plugin errors {pl.get('errors')}")
+
+# Late replay strictly past REPLAY_MS (800 ms): mount viewer, frame, and tail
+# cell first, then deliver earlier option and initial source/payload cells
+# out of order.
+if len(pcells) >= 5:
+    R = run(pcells, 'plugin-late-past-window', delayed={'after_ms': 1100, 'indices': [3, 2]})
+    pl = R.get('plugins') or {}
+    snap = (pl.get('snap') or {}).get('cpl') or {}
+    print(f"plugin-late-past-window: registered {pl.get('list')}, {len(snap.get('payloads') or [])} payload(s),"
+          f" options {snap.get('options')}, {R.get('magenta')} px of the plugin's colour")
+    if R.get('err'):
+        bad.append(f'plugin-late-past-window: page error {R["err"]}')
+    else:
+        if 'cpl' not in (pl.get('list') or []):
+            bad.append('plugin-late-past-window: late initial source did not register plugin')
+        ys = [p['payload']['a'][1] for p in (snap.get('payloads') or [])]
+        if ys != [0.0, 3.0] or (snap.get('options') or {}).get('shown') is not True:
+            bad.append(f'plugin-late-past-window: viewer holds {snap} - wanted [0.0, 3.0] and shown=True')
+        if (R.get('magenta') or 0) < 100:
+            bad.append(f"plugin-late-past-window: plugin is not drawn ({R.get('magenta')} px)")
+        if pl.get('errors'):
+            bad.append(f"plugin-late-past-window: plugin errors {pl.get('errors')}")
+else:
+    bad.append(f'plugin-late-past-window: expected >= 5 plugin cells, got {len(pcells)}')
 
 # --- 7. persistence=False is a single slot, and says so -----------------------
 # Not a fault - the mode is documented as ephemeral - but it is the difference

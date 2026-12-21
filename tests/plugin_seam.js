@@ -457,6 +457,40 @@ reset();
     P.setPayload(r, 'k', { payloadsFrom: 5, payloads: [{ object: null, frame: null, payload: { x: 9 } }] });
     ok(JSON.stringify(pl()) === '[{"x":1},{"x":2},{"x":9}]' && logged.warn.some((m) => /never reached/.test(m)),
         'a tail after payloads the page never had keeps what it has, draws the tail, and says so');
+    // filling those holes later puts them at their exact positions before slot 5
+    P.setPayload(r, 'k', { payloadsFrom: 2, payloads: [
+        { object: null, frame: null, payload: { x: 3 } },
+        { object: null, frame: null, payload: { x: 4 } },
+        { object: null, frame: null, payload: { x: 5 } },
+    ] });
+    ok(JSON.stringify(pl()) === '[{"x":1},{"x":2},{"x":3},{"x":4},{"x":5},{"x":9}]',
+        'filling earlier holes later preserves exact positional order before higher slots');
+    // out-of-order arrival from empty entry: prims(ctx) skips holes and keeps true index
+    const seenIdx = [];
+    const seenVals = [];
+    P.register({ name: 'ooo', version: '1', apiVersion: 1, prims(ctx) {
+        seenIdx.push(ctx.payloads.map((x) => x.index));
+        seenVals.push(ctx.payloads.map((x) => x.payload));
+    } });
+    const { r: rOoo } = mk({ viewerId: 'vooo' });
+    const collectOoo = () => P.collect({ renderer: rOoo, object: null, prims: [],
+        project: (x, y, z) => [x, y, z, 1], scale: 1, persp: false, fl: 100 });
+    P.setPayload(rOoo, 'ooo', { payloadsFrom: 2, payloads: [{ object: null, frame: null, payload: 'p2' }] });
+    collectOoo();
+    ok(JSON.stringify(seenIdx[seenIdx.length - 1]) === '[2]'
+        && JSON.stringify(seenVals[seenVals.length - 1]) === '["p2"]',
+        'prims(ctx) skips null holes and preserves true positional index 2');
+    P.setPayload(rOoo, 'ooo', { payloadsFrom: 0, payloads: [{ object: null, frame: null, payload: 'p0' }] });
+    collectOoo();
+    ok(JSON.stringify(seenIdx[seenIdx.length - 1]) === '[0,2]'
+        && JSON.stringify(seenVals[seenVals.length - 1]) === '["p0","p2"]',
+        'late prefix at 0 keeps higher-indexed slot 2 and reports indices [0,2]');
+    P.setPayload(rOoo, 'ooo', { payloadsFrom: 1, payloads: [{ object: null, frame: null, payload: 'p1' }] });
+    collectOoo();
+    ok(JSON.stringify(seenIdx[seenIdx.length - 1]) === '[0,1,2]'
+        && JSON.stringify(seenVals[seenVals.length - 1]) === '["p0","p1","p2"]'
+        && JSON.stringify(P.snapshot(rOoo).ooo.payloads.map((x) => x.payload)) === '["p0","p1","p2"]',
+        'filling slot 1 completes [0,1,2] without truncating slot 2 and snapshot omits holes');
     // frame-bound payloads select by frame
     global.window.py2dmol_plugins = { v1: { k: { version: '1', apiVersion: 1, options: {}, payloads: [
         { object: null, frame: 0, payload: 'f0' }, { object: null, frame: 1, payload: 'f1' }] } } };

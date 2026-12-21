@@ -923,7 +923,9 @@ class MockBroadcastChannel {
     }
 }
 
-const makeEl = () => ({
+const makeEl = (tag) => ({
+    tagName: String(tag || '').toUpperCase(),
+    textContent: '',
     style: {}, dataset: {}, width: 400, height: 400, options: [], value: '', checked: false, hidden: false, disabled: false,
     children: [], nextSibling: null,
     classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
@@ -942,7 +944,7 @@ const makeEl = () => ({
 });
 
 const doc = {
-    head: { appendChild() {} },
+    head: { appendChild(el) { if (el && el.tagName === 'SCRIPT' && el.textContent) vm.runInContext(el.textContent, sandbox); } },
     documentElement: { appendChild() {} },
     body: { appendChild() {} },
     createElement: makeEl,
@@ -1028,6 +1030,21 @@ api10m.handleIncrementalStateUpdate({ '0': [mkF(1)] }, {}, 2, null);
 api10m.handleIncrementalStateUpdate({}, { '0': { color: 'blue' } }, 4, { clip: null });
 api10m.handleIncrementalStateUpdate({}, { '0': { color: 'red' } }, 3, { clip: { chain: 'A' } });
 assert.strictEqual(api10m.renderer.objectsData['0'].color, 'blue', 'R1: older metadata seq 3 must not overwrite seq 4');
+
+// OPEN_WORK #14: past-window out-of-order plugin tails heal by position while keeping options/source watermarks
+const api14 = mount('py14_plug');
+const plugSrcV1 = "window.py2dmolPlugins.register({name:'p14',version:'1',apiVersion:1,prims:function(){}});";
+const plugSrcOld = "window.__p14OldRan = true; window.py2dmolPlugins.register({name:'p14',version:'0',apiVersion:1,prims:function(){}});";
+api14.handleIncrementalStateUpdate({}, {}, 6, { plugins: { p14: { version: '1', apiVersion: 1, options: { shown: true }, payloads_from: 2, payloads: [{ object: null, frame: null, payload: 'p2' }] } } });
+api14.handleIncrementalStateUpdate({}, {}, 4, { plugins: { p14: { version: '1', apiVersion: 1, options: { shown: false } } } });
+api14.handleIncrementalStateUpdate({}, {}, 3, { plugins: { p14: { version: '1', apiVersion: 1, options: { shown: false }, source: plugSrcV1, payloads: [{ object: null, frame: null, payload: 'p0' }] } } });
+api14.handleIncrementalStateUpdate({}, {}, 5, { plugins: { p14: { version: '1', apiVersion: 1, options: { shown: false }, payloads_from: 1, payloads: [{ object: null, frame: null, payload: 'p1' }] } } });
+api14.handleIncrementalStateUpdate({}, {}, 2, { plugins: { p14: { version: '0', apiVersion: 1, options: { shown: false }, source: plugSrcOld } } });
+const snap14 = sandbox.window.py2dmolPlugins.snapshot(api14.renderer).p14;
+assert.deepStrictEqual(snap14.payloads.map((p) => p.payload), ['p0', 'p1', 'p2'], '#14: late plugin tails heal in positional order');
+assert.strictEqual(snap14.options.shown, true, '#14: stale options must not overwrite higher seq');
+assert(sandbox.window.py2dmolPlugins.list.some((d) => d.name === 'p14'), '#14: late initial source registers plugin');
+assert.strictEqual(sandbox.window.__p14OldRan, undefined, '#14: older source below source watermark must not run');
 
 // PY-16: _base_seq ignores stale mailbox & prunes __py2dmolTx.held from prior show()
 sandbox.window.__py2dmolTx = {

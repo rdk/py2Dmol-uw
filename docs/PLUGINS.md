@@ -107,8 +107,10 @@ v.set_plugin_option(name, key, value)
   whose payloads only GREW carries the new ones and `payloads_from`, the count the page already holds,
   so a loop of `add_plugin` calls costs each call its own payload and not every payload before it
   (with `persistence=True` that is also the size of the notebook). Applying a tail is idempotent, so a
-  Colab reopen that replays it lands on the same list; a page holding fewer than `payloads_from` keeps
-  what it has, draws the tail, and warns. A plugin whose JavaScript the page has not had - the first
+  Colab reopen that replays it lands on the same list; a page holding fewer than `payloads_from` places
+  the tail at its true positional indices (leaving `null` holes skipped during draw/snapshot and filled
+  if earlier cells replay late past the 800 ms replay window), and warns. `options`/`version`/`apiVersion`
+  and `source` stay watermark-gated so stale cells cannot overwrite newer options or plugin code. A plugin whose JavaScript the page has not had - the first
   time, or after `register_plugin` was given new code - carries it as `source`, run in the viewer's own
   document: in Colab every output is its own iframe, so a `<script>` beside the update would run in
   the wrong one. `register_plugin` knows no viewers, so new code reaches a live one with that plugin's

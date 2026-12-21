@@ -2465,12 +2465,14 @@ function applyPluginBlock(block, seq) {
     const P = window.py2dmolPlugins;
     if (!P || !P.setPayload || !block || typeof block !== 'object') return;
     for (const name of Object.keys(block)) {
-        if (!allowViewerFieldSeq('plugin:' + name, seq)) continue;
         const entry = block[name] || {};
+        const freshMeta = allowViewerFieldSeq('plugin:' + name, seq);
         // Python sends the source only when this page has not had THAT source:
         // the first time, or after register_plugin was given new code. Run it
-        // either way - register() ignores a copy it already has.
-        if (entry.source) {
+        // either way - register() ignores a copy it already has. Source uses
+        // its own seq watermark so a late initial cell still registers the
+        // plugin without letting an older cell overwrite a newer source.
+        if (entry.source && allowViewerFieldSeq('plugin:' + name + ':source', seq)) {
             try {
                 const el = document.createElement('script');
                 el.setAttribute('data-py2dmol-plugin', name);
@@ -2480,11 +2482,22 @@ function applyPluginBlock(block, seq) {
                 console.error('py2Dmol: plugin "' + name + '" could not be loaded:', err);
             }
         }
-        const data = { options: entry.options || {}, version: entry.version,
-            apiVersion: entry.apiVersion };
-        if (Array.isArray(entry.payloads)) data.payloads = entry.payloads;
-        // ...only the payloads added since the last send, after the first k
-        if (Number.isInteger(entry.payloads_from)) data.payloadsFrom = entry.payloads_from;
+        const hasPayloads = Array.isArray(entry.payloads);
+        if (!freshMeta && !hasPayloads) continue;
+        const data = {};
+        if (freshMeta) {
+            data.options = entry.options || {};
+            data.version = entry.version;
+            data.apiVersion = entry.apiVersion;
+        }
+        if (hasPayloads) {
+            data.payloads = entry.payloads;
+            if (Number.isInteger(entry.payloads_from) && entry.payloads_from >= 0) {
+                data.payloadsFrom = entry.payloads_from;
+            } else if (!freshMeta) {
+                data.payloadsFrom = 0;
+            }
+        }
         P.setPayload(renderer, name, data);
     }
 }

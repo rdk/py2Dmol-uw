@@ -295,7 +295,8 @@ function selectPayloads(st, e) {
     const out = [];
     const all = e.data.payloads;
     for (let i = 0; i < all.length; i++) {
-        const p = all[i] || {};
+        const p = all[i];
+        if (!p) continue;
         const obj = p.object == null ? null : p.object;
         if (obj !== null && names.indexOf(obj) < 0) continue;
         if (p.frame != null) {
@@ -772,12 +773,10 @@ P.errors = function (r) {
 
 // JS-side doors, for a host page that has no Python: hand a viewer a payload
 // (creating its entry), or change one option. Both redraw it.
-// `payloadsFrom: k` makes `payloads` a TAIL: the entry keeps its first k and
-// these follow them. It is how the live path sends one add_plugin without
-// re-sending every payload before it, and it is idempotent - a Colab reopen
-// replays the same delta onto a page that already has it, and gets the same
-// list. A page holding FEWER than k (a delta it never saw) keeps what it has
-// and says so: the tail is still drawn.
+// `payloadsFrom: k` makes `payloads` a positional TAIL written at indices
+// k..k+len-1: earlier holes stay null (skipped on draw and snapshot) and later
+// entries at higher indices are preserved, so out-of-order Colab replays past
+// the 800 ms replay window heal cleanly. A missing slot before k logs a warning.
 function widenForPlugins(r) {
     if (!r || !r.viewerState || !r.viewerState._wholeSceneSpan || !(r.viewerState.extent > 0)) return;
     const vs = r.viewerState;
@@ -810,14 +809,19 @@ function widenForPlugins(r) {
 P.setPayload = function (r, name, data) {
     const st = stateFor(r);
     let e = st.entries.get(name);
-    if (data && Number.isInteger(data.payloadsFrom) && Array.isArray(data.payloads)) {
+    if (data && Number.isInteger(data.payloadsFrom) && data.payloadsFrom >= 0 && Array.isArray(data.payloads)) {
         const k = data.payloadsFrom;
         const had = (e && Array.isArray(e.data.payloads)) ? e.data.payloads : [];
-        if (had.length < k) {
-            note(st, 'gap:' + name + ':' + k, 'plugin "' + name + '": ' + (k - had.length)
+        const merged = had.slice();
+        while (merged.length < k) merged.push(null);
+        for (let i = 0; i < data.payloads.length; i++) merged[k + i] = data.payloads[i];
+        let missing = 0;
+        for (let j = 0; j < k; j++) if (merged[j] == null) missing++;
+        if (missing > 0) {
+            note(st, 'gap:' + name + ':' + k, 'plugin "' + name + '": ' + missing
                 + ' earlier payload(s) never reached this page', 'warn');
         }
-        data = Object.assign({}, data, { payloads: had.slice(0, k).concat(data.payloads) });
+        data = Object.assign({}, data, { payloads: merged });
         delete data.payloadsFrom;
     }
     if (!e) e = addEntry(st, name, data || {});
@@ -844,7 +848,8 @@ P.snapshot = function (r) {
     const out = {};
     for (const e of st.entries.values()) {
         out[e.name] = JSON.parse(JSON.stringify({ version: e.data.version,
-            apiVersion: e.data.apiVersion, options: e.data.options, payloads: e.data.payloads }));
+            apiVersion: e.data.apiVersion, options: e.data.options,
+            payloads: e.data.payloads.filter((p) => p != null) }));
     }
     return out;
 };
@@ -882,7 +887,7 @@ P.restore = function (r, map, opts) {
             // viewer's, the way add_plugin merges options in Python
             const keep = !opts.replace && prev;
             const e = addEntry(st, name, Object.assign({}, d, {
-                payloads: keep ? prev.data.payloads.concat(payloads) : payloads,
+                payloads: keep ? prev.data.payloads.filter((p) => p != null).concat(payloads) : payloads,
                 options: keep ? Object.assign({}, prev.data.options, d.options || {}) : d.options }));
             if (prev) e.rev = prev.rev + 1;
             // ...and keeps the instance the plugin already has here, so the
