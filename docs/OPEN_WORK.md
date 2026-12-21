@@ -211,6 +211,33 @@ long either way, so what changes is where the run's ends are, not how many
 there are - but it is a change to the run merging rather than to a couple of
 expressions, and the tube style is a second, separate copy of the same idea.
 
+**Status (2026-12-21, fixed):** Both paths are now centred at interval
+midpoints without mutating `colors.halves` (preserving heteroatom element
+splits checked by `tests/element_halves.py`):
+
+  * **Tube style (2D and GPU):** `_tubeEndpointColors(colors)` in
+    `src/parts/colors.js` resolves near/far colours per segment with a
+    `WeakMap` cache. `_paintTubeSegments` (`src/core/mol.js`) splits
+    two-tone segments back-to-front at `(x1+x2)/2, (y1+y2)/2` with a 0.5 px
+    anti-seam overlap and round caps at outer ends only; the WebGL2 tube
+    shader (`VSTUBE`/`FSTUBE`, `TUBE_FLOATS = 18` with packed `aTColB`)
+    picks `vTCol` / `vTColB` at `tRaw < 0.5` for both fill and outline skirt,
+    and `colourKeyOf` mixes endpoint colours so terminal-only overrides
+    rebuild.
+  * **Legacy cartoon round-tube (`_loopStyle = 'tube'`):**
+    `_drEmitTubeInterval` and `_drFlushTubeRun` (`src/cartoon/geom.js`) emit
+    two half-intervals per step sharing midpoint joint key `M<i>`, merging
+    same-RGB halves across `R<i>` residues with no spurious cap at colour
+    boundaries.
+
+Measured by `tools/staged.sh python3 tests/colour_centre.py` on `1TIM.cif`:
+
+  * `cpu` (`richardson`): 405 sampled, mean `+0.232`, on 203 vs early 36 (`5.6x`)
+  * `gpu` (`richardson`): 400 sampled, mean `+0.180`, on 229 vs early 23 (`10.0x`)
+  * `tube_cpu`: 347 sampled, mean `-0.072`, on 210 vs early 14 (`15.0x`)
+  * `tube_gpu`: 316 sampled, mean `-0.111`, on 198 vs early 11 (`18.0x`)
+  * `loop_tube_cpu`: 401 sampled, mean `+0.172`, on 204 vs early 27 (`7.6x`)
+
 ## 6b. The first Style drag on a still structure still costs one build
 
 The station fast path is armed automatically only for a TRAJECTORY

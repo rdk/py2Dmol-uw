@@ -2814,4 +2814,40 @@ test('a contact reports the depth bias that is in its own points', () => {
     }
 });
 
+test('legacy round-tube splits colour boundaries at residue midpoints', () => {
+    const N = 6;
+    const coords = strand(N);
+    const segs = [];
+    for (let i = 0; i + 1 < N; i++) segs.push({ type: 'P', idx1: i, idx2: i + 1, origIndex: i });
+    const BASE = { r: 80, g: 120, b: 220 };
+    const HIT = { r: 230, g: 40, b: 40 };
+    const cols = segs.map((_, i) => (i === 2 ? HIT : BASE));
+    const r = mkRenderer(coords, segs, {
+        overlayState: { enabled: false },
+        residueNumbers: coords.map((_, i) => i + 1),
+        _loopStyle: 'tube',
+        viewerState: { extent: 30, zoom: 1, ortho: 1, focalLength: 1e6 },
+        _primProbe: null,
+    });
+    const { ctx } = mkCtx();
+    cartoon.render(r, ctx, 400, 400, cols);
+    const tubes = (r._primProbe || []).filter((p) => p.kind === 'tube');
+    const hitRun = tubes.find((p) => p.c && p.c.r === HIT.r && p.c.g === HIT.g && p.c.b === HIT.b);
+    if (!hitRun) throw new Error('missing highlighted tube run');
+    if (Math.abs(hitRun.gs0 - 1.5) > 1e-6) {
+        throw new Error(`expected highlighted run to start at midpoint 1.5, got ${hitRun.gs0}`);
+    }
+    if (!Array.isArray(hitRun.joints) || hitRun.joints[0] !== 'M1' || hitRun.joints[1] !== 'M2') {
+        throw new Error(`expected midpoint joints [M1, M2], got ${JSON.stringify(hitRun.joints)}`);
+    }
+    const prevRun = tubes.find((p) => p !== hitRun && p.joints && p.joints[1] === 'M1');
+    const nextRun = tubes.find((p) => p !== hitRun && p.joints && p.joints[0] === 'M2');
+    if (!prevRun || !nextRun) {
+        throw new Error(`neighbouring runs must share midpoint joints M1/M2: ${JSON.stringify(tubes.map((p) => p.joints))}`);
+    }
+    if (prevRun.c.r !== BASE.r || nextRun.c.r !== BASE.r) {
+        throw new Error('neighbouring runs must carry the base colour');
+    }
+});
+
 process.exit(failures ? 1 : 0);

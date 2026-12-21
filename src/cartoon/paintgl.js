@@ -8936,18 +8936,32 @@ function setKeyOf(set) {
  * hashing it per frame 9 ms of a 20 ms frame at 320,000 positions.
  */
 const colourDigests = new WeakMap();
-function colourKeyOf(colors) {
+function colourKeyOf(colors, renderer) {
     if (!colors || !colors.length) return 'nocol';
-    let d = colourDigests.get(colors);
+    const ends = (renderer && typeof renderer._tubeEndpointColors === 'function')
+        ? renderer._tubeEndpointColors(colors) : null;
+    const digestKey = ends || colors;
+    let d = colourDigests.get(digestKey);
     if (d === undefined) {
+        const halves = ends ? null : (colors.halves || null);
         let a = colors.length >>> 0;
+        const mixC = (c) => {
+            if (!c) { a = (a * 31 + 7) >>> 0; return; }
+            a = (Math.imul(a, 16777619) ^ (((c.r | 0) << 16) | ((c.g | 0) << 8) | (c.b | 0))) >>> 0;
+        };
         for (let i = 0; i < colors.length; i++) {
             const c = colors[i];
-            if (!c) { a = (a * 31 + 7) >>> 0; continue; }
-            a = (Math.imul(a, 16777619) ^ (((c.r | 0) << 16) | ((c.g | 0) << 8) | (c.b | 0))) >>> 0;
+            mixC(c);
+            if (ends) {
+                mixC(ends.near[i]);
+                mixC(ends.far[i]);
+            } else if (halves && halves[i]) {
+                mixC(halves[i].a);
+                mixC(halves[i].b);
+            }
         }
         d = 'c' + colors.length + ':' + a.toString(36);
-        colourDigests.set(colors, d);
+        colourDigests.set(digestKey, d);
     }
     return d;
 }
@@ -8961,7 +8975,7 @@ function tubeKeyOf(renderer, S) {
         // own colour, so a recolour is a rebuilt buffer either way and there is
         // no palette texture to repaint instead. By CONTENT (see colourKeyOf),
         // so coming back to a picture already built is an upload, not a build.
-        colourKeyOf(S.colors),
+        colourKeyOf(S.colors, renderer),
         // how many of the ordered segments are actually drawn
         S.count,
         // ...and whether this tube draws the plugins: alone it does, as one
@@ -9128,7 +9142,7 @@ function restoreTube(sig, renderer) {
 // ...the two before the residues are the ends' ball colours, and the two after
 // them are the POSITIONS the segment runs between - carried so the tube can be
 // ghosted the way the cartoon is. See uVis in VSTUBE.
-const TUBE_FLOATS = 17;
+const TUBE_FLOATS = 18;
 function buildTube(renderer, S, plug) {
     if (!gl) return false;
     const co = renderer.coords || [];
@@ -9198,7 +9212,11 @@ function buildTube(renderer, S, plug) {
     // be given one colour after the fact. Both are per k, and the emit skips
     // some segments, so the slot is not the loop index.
     const colOf = new Float64Array(cnt);
+    const colBOf = new Float64Array(cnt);
     const slotOf = new Int32Array(cnt).fill(-1);
+    const ends = (renderer && typeof renderer._tubeEndpointColors === 'function')
+        ? renderer._tubeEndpointColors(S.colors) : null;
+    const halves = ends ? null : (S.colors && S.colors.halves) || null;
     // REUSED. At 30,000 segments this is a 1.5 MB allocation, and it was being
     // made every frame to hold bytes that had not changed.
     const nPlug = plug ? plug.lines.length + plug.dots.length : 0;
@@ -9217,17 +9235,27 @@ function buildTube(renderer, S, plug) {
         if (i1 === undefined || i2 === undefined || i1 >= n || i2 >= n) continue;
         const base = S.colors && S.colors[idx];
         if (!base) continue;
+        const hv = halves && halves[idx];
+        const baseA = (ends && ends.near[idx]) || (hv && hv.a) || base;
+        const baseB = (ends && ends.far[idx]) || (hv && hv.b) || baseA;
         // THE LOOP'S OWN COLOUR, arrived at the same way: a contact stays bright
         // and flat, everything else is tinted toward white by the occlusion it
         // sits under and then multiplied down by it.
-        let r = base.r / 255;
-        let g = base.g / 255;
-        let b = base.b / 255;
+        let rA = baseA.r / 255;
+        let gA = baseA.g / 255;
+        let bA = baseA.b / 255;
+        let rB = baseB.r / 255;
+        let gB = baseB.g / 255;
+        let bB = baseB.b / 255;
         if (sg.type !== 'C' && S.renderShadows) {
             const tf = (0.50 * S.tints[idx]) / 3;
-            r += (1 - r) * tf; g += (1 - g) * tf; b += (1 - b) * tf;
             const sf = 0.20 + 0.80 * S.shadows[idx];
-            r *= sf; g *= sf; b *= sf;
+            rA = (rA + (1 - rA) * tf) * sf;
+            gA = (gA + (1 - gA) * tf) * sf;
+            bA = (bA + (1 - bA) * tf) * sf;
+            rB = (rB + (1 - rB) * tf) * sf;
+            gB = (gB + (1 - gB) * tf) * sf;
+            bB = (bB + (1 - bB) * tf) * sf;
         }
         const wm = renderer._calculateSegmentWidthMultiplier
             ? renderer._calculateSegmentWidthMultiplier(S.segData && S.segData[idx], sg) : 1;
@@ -9236,7 +9264,7 @@ function buildTube(renderer, S, plug) {
         data[o++] = a.x - cx; data[o++] = a.y - cy; data[o++] = a.z - cz;
         data[o++] = c2.x - cx; data[o++] = c2.y - cy; data[o++] = c2.z - cz;
         data[o++] = Math.max(0.02, lw * wm * 0.5);      // radius, Angstrom
-        data[o++] = r * 255; data[o++] = g * 255; data[o++] = b * 255;
+        data[o++] = rA * 255; data[o++] = gA * 255; data[o++] = bA * 255;
         // a free end gets a cap. Written out rather than through a closure
         // built per segment, which is what it was.
         // WHO CARRIES THE CAP AT A JOINT.
@@ -9280,17 +9308,21 @@ function buildTube(renderer, S, plug) {
         // has been worked out - the owner may be a segment this loop has not
         // reached yet, and its colour is not simply its palette entry: the
         // occlusion tint above is per segment.
-        const packed = (Math.round(r * 255) * 65536) + (Math.round(g * 255) * 256)
-            + Math.round(b * 255);
-        colOf[k] = packed;
+        const packedA = (Math.round(rA * 255) * 65536) + (Math.round(gA * 255) * 256)
+            + Math.round(bA * 255);
+        const packedB = (Math.round(rB * 255) * 65536) + (Math.round(gB * 255) * 256)
+            + Math.round(bB * 255);
+        colOf[k] = packedA;
+        colBOf[k] = packedB;
         slotOf[k] = count;
-        data[o++] = packed;
-        data[o++] = packed;
+        data[o++] = packedA;
+        data[o++] = packedB;
         // WHICH TWO RESIDUES THIS SEGMENT RUNS BETWEEN. Both, not one: a
         // segment spanning a ghosted residue and a solid one is half of each,
         // and taking a single end would snap it to whichever end was written.
         data[o++] = i1;
         data[o++] = i2;
+        data[o++] = packedB;
         count++;
         const dax = a.x - cx; const day = a.y - cy; const daz = a.z - cz;
         const da = dax * dax + day * day + daz * daz;
@@ -9311,8 +9343,16 @@ function buildTube(renderer, S, plug) {
         const at = slot * TUBE_FLOATS;
         const ownA = claim[sg2.idx1] - 1;
         const ownB = claim[sg2.idx2] - 1;
-        if (ownA >= 0 && slotOf[ownA] >= 0) data[at + 13] = colOf[ownA];
-        if (ownB >= 0 && slotOf[ownB] >= 0) data[at + 14] = colOf[ownB];
+        if (ownA >= 0 && slotOf[ownA] >= 0) {
+            data[at + 13] = colOf[ownA];
+            const ownSgA = S.segments[order[ownA]];
+            if (ownSgA && ownSgA.idx1 !== sg2.idx1) data[at + 13] = colBOf[ownA];
+        }
+        if (ownB >= 0 && slotOf[ownB] >= 0) {
+            data[at + 14] = colOf[ownB];
+            const ownSgB = S.segments[order[ownB]];
+            if (ownSgB && ownSgB.idx1 !== sg2.idx2) data[at + 14] = colBOf[ownB];
+        }
     }
     // A PLUGIN'S LINES AND BALLS ARE CAPSULES TOO (parts/plugins.js
     // collectModel): model-space endpoints - a ball's two coincide - a radius
@@ -9338,6 +9378,7 @@ function buildTube(renderer, S, plug) {
             const packed = (cc.r * 65536) + (cc.g * 256) + cc.b;
             data[o++] = packed; data[o++] = packed;
             data[o++] = -1; data[o++] = -1;
+            data[o++] = packed;
             count++;
         };
         for (const ln of plug.lines) put(ln.a, ln.b, ln.rad, ln.c, ln.ink);
@@ -9455,6 +9496,7 @@ function drawTube(cv, renderer, prm) {
         bind('aCapA', 1, 40); bind('aCapB', 1, 44); bind('aNoAO', 1, 48);
         bind('aJCol', 2, 52);
         bind('aResA', 1, 60); bind('aResB', 1, 64);
+        bind('aTColB', 1, 68);
     });
     const R = currentRot();
     gl.activeTexture(gl.TEXTURE0);

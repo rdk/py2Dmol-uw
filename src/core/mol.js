@@ -10665,6 +10665,8 @@ function initializePy2DmolViewer(containerElement, viewerId) {
         const focalLen = this.viewerState.focalLength;
         const outlineOn = this.outlineMode !== 'none';
         const fullOutlineOn = this.outlineMode === 'full';
+        const ends = (typeof this._tubeEndpointColors === 'function')
+            ? this._tubeEndpointColors(colors) : null;
         let lastFillStyle = null;
         for (let i = 0; i < numRendered; i++) {
             const idx = visibleOrder[i];
@@ -10732,72 +10734,166 @@ function initializePy2DmolViewer(containerElement, viewerId) {
 
             currentLineWidth = Math.max(0.5, currentLineWidth);
 
-            // Color Calculation
-            const cObj = colors[idx];
-            let r = cObj.r / 255;
-            let g = cObj.g / 255;
-            let b = cObj.b / 255;
+            // Color Calculation (split at midpoint when the two ends differ so
+            // residue colours sit centred on their residue rather than late)
+            const cObjA = (ends && ends.near[idx]) || colors[idx];
+            const cObjB = (ends && ends.far[idx]) || cObjA;
+            let rA = cObjA.r / 255;
+            let gA = cObjA.g / 255;
+            let bA = cObjA.b / 255;
+            let rB = cObjB.r / 255;
+            let gB = cObjB.g / 255;
+            let bB = cObjB.b / 255;
 
             // Skip shadows/tints/depth for contact segments - keep them bright and flat
             if (segInfo.type !== 'C' && renderShadows) {
                 const tintFactor = (0.50 * tints[idx]) / 3;
-                r = r + (1 - r) * tintFactor;
-                g = g + (1 - g) * tintFactor;
-                b = b + (1 - b) * tintFactor;
                 const shadowFactor = (0.20 + 0.80 * shadows[idx]);
-                r *= shadowFactor; g *= shadowFactor; b *= shadowFactor;
+                rA = (rA + (1 - rA) * tintFactor) * shadowFactor;
+                gA = (gA + (1 - gA) * tintFactor) * shadowFactor;
+                bA = (bA + (1 - bA) * tintFactor) * shadowFactor;
+                rB = (rB + (1 - rB) * tintFactor) * shadowFactor;
+                gB = (gB + (1 - gB) * tintFactor) * shadowFactor;
+                bB = (bB + (1 - bB) * tintFactor) * shadowFactor;
             }
 
             // --- 2. CONDITIONAL DRAWING ---
-            const r_int = r * 255 | 0;
-            const g_int = g * 255 | 0;
-            const b_int = b * 255 | 0;
+            const rA_int = rA * 255 | 0;
+            const gA_int = gA * 255 | 0;
+            const bA_int = bA * 255 | 0;
+            const rB_int = rB * 255 | 0;
+            const gB_int = gB * 255 | 0;
+            const bB_int = bB * 255 | 0;
+            const sameHalf = (idx1 === idx2)
+                || (rA_int === rB_int && gA_int === gB_int && bA_int === bB_int);
 
             // Use rgb for opacity
-            const color = `rgb(${r_int},${g_int},${b_int})`;
+            const color = `rgb(${rA_int},${gA_int},${bA_int})`;
 
-            if (outlineOn) {
-                // For gap filler (outline), also apply opacity
-                // Note: Gap filler is usually darker/lighter, here we just darken
-                const gapR = r_int * 0.7 | 0;
-                const gapG = g_int * 0.7 | 0;
-                const gapB = b_int * 0.7 | 0;
-                const outlineCol = `rgb(${gapR},${gapG},${gapB})`;
-                const totalOutlineWidth = currentLineWidth + outlineWidthPx;
+            if (sameHalf) {
+                if (outlineOn) {
+                    // For gap filler (outline), also apply opacity
+                    // Note: Gap filler is usually darker/lighter, here we just darken
+                    const gapR = rA_int * 0.7 | 0;
+                    const gapG = gA_int * 0.7 | 0;
+                    const gapB = bA_int * 0.7 | 0;
+                    const outlineCol = `rgb(${gapR},${gapG},${gapB})`;
+                    const totalOutlineWidth = currentLineWidth + outlineWidthPx;
 
-                // For zero-length segments, draw single outline circle
+                    // For zero-length segments, draw single outline circle
+                    if (idx1 === idx2) {
+                        const outlineRadius = totalOutlineWidth * 0.5;
+                        ctx.beginPath();
+                        ctx.arc(x1, y1, outlineRadius, 0, Math.PI * 2);
+                        if (outlineCol !== lastFillStyle) {
+                            ctx.fillStyle = outlineCol;
+                            lastFillStyle = outlineCol;
+                        }
+                        ctx.fill();
+                    } else {
+                        // Pass 1: Gap filler outline (butt caps)
+                        ctx.beginPath();
+                        ctx.moveTo(x1, y1);
+                        ctx.lineTo(x2, y2);
+                        setCanvasProps(outlineCol, totalOutlineWidth, 'butt');
+                        ctx.stroke();
+
+                        // Add rounded caps at outer endpoints if full outline mode
+                        if (fullOutlineOn) {
+                            const flags = segmentEndpointFlags[idx];
+                            if (flags !== 0) {
+                                const outlineRadius = totalOutlineWidth * 0.5;
+                                if (outlineCol !== lastFillStyle) {
+                                    ctx.fillStyle = outlineCol;
+                                    lastFillStyle = outlineCol;
+                                }
+                                if ((flags & 1) !== 0) {
+                                    ctx.beginPath();
+                                    ctx.arc(x1, y1, outlineRadius, 0, Math.PI * 2);
+                                    ctx.fill();
+                                }
+                                if ((flags & 2) !== 0) {
+                                    ctx.beginPath();
+                                    ctx.arc(x2, y2, outlineRadius, 0, Math.PI * 2);
+                                    ctx.fill();
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // --- MAIN DRAW (Always) ---
+                // Pass 2: Main colored line (always round caps)
+                // For zero-length segments, draw explicit circle instead of relying on stroke caps
                 if (idx1 === idx2) {
-                    const outlineRadius = totalOutlineWidth * 0.5;
+                    const radius = currentLineWidth * 0.5;
                     ctx.beginPath();
-                    ctx.arc(x1, y1, outlineRadius, 0, Math.PI * 2);
-                    if (outlineCol !== lastFillStyle) {
-                        ctx.fillStyle = outlineCol;
-                        lastFillStyle = outlineCol;
+                    ctx.arc(x1, y1, radius, 0, Math.PI * 2);
+                    if (color !== lastFillStyle) {
+                        ctx.fillStyle = color;
+                        lastFillStyle = color;
                     }
                     ctx.fill();
                 } else {
-                    // Pass 1: Gap filler outline (butt caps)
                     ctx.beginPath();
                     ctx.moveTo(x1, y1);
                     ctx.lineTo(x2, y2);
-                    setCanvasProps(outlineCol, totalOutlineWidth, 'butt');
+                    setCanvasProps(color, currentLineWidth, 'round');
+                    ctx.stroke();
+                }
+            } else {
+                const colorB = `rgb(${rB_int},${gB_int},${bB_int})`;
+                const mx = (x1 + x2) * 0.5;
+                const my = (y1 + y2) * 0.5;
+                const segLenPx = Math.hypot(x2 - x1, y2 - y1);
+                const ov = segLenPx > 1 ? 0.5 / segLenPx : 0;
+                const nearIsA = rotated[idx1].z > rotated[idx2].z;
+                const fx = nearIsA ? x2 : x1;
+                const fy = nearIsA ? y2 : y1;
+                const nx = nearIsA ? x1 : x2;
+                const ny = nearIsA ? y1 : y2;
+                const fCol = nearIsA ? colorB : color;
+                const nCol = nearIsA ? color : colorB;
+                const fOx = mx + (nx - mx) * (ov * 2);
+                const fOy = my + (ny - my) * (ov * 2);
+
+                if (outlineOn) {
+                    const outlineColA = `rgb(${rA_int * 0.7 | 0},${gA_int * 0.7 | 0},${bA_int * 0.7 | 0})`;
+                    const outlineColB = `rgb(${rB_int * 0.7 | 0},${gB_int * 0.7 | 0},${bB_int * 0.7 | 0})`;
+                    const fOut = nearIsA ? outlineColB : outlineColA;
+                    const nOut = nearIsA ? outlineColA : outlineColB;
+                    const totalOutlineWidth = currentLineWidth + outlineWidthPx;
+
+                    ctx.beginPath();
+                    ctx.moveTo(fx, fy);
+                    ctx.lineTo(fOx, fOy);
+                    setCanvasProps(fOut, totalOutlineWidth, 'butt');
                     ctx.stroke();
 
-                    // Add rounded caps at outer endpoints if full outline mode
+                    ctx.beginPath();
+                    ctx.moveTo(mx, my);
+                    ctx.lineTo(nx, ny);
+                    setCanvasProps(nOut, totalOutlineWidth, 'butt');
+                    ctx.stroke();
+
                     if (fullOutlineOn) {
                         const flags = segmentEndpointFlags[idx];
                         if (flags !== 0) {
                             const outlineRadius = totalOutlineWidth * 0.5;
-                            if (outlineCol !== lastFillStyle) {
-                                ctx.fillStyle = outlineCol;
-                                lastFillStyle = outlineCol;
-                            }
                             if ((flags & 1) !== 0) {
+                                if (outlineColA !== lastFillStyle) {
+                                    ctx.fillStyle = outlineColA;
+                                    lastFillStyle = outlineColA;
+                                }
                                 ctx.beginPath();
                                 ctx.arc(x1, y1, outlineRadius, 0, Math.PI * 2);
                                 ctx.fill();
                             }
                             if ((flags & 2) !== 0) {
+                                if (outlineColB !== lastFillStyle) {
+                                    ctx.fillStyle = outlineColB;
+                                    lastFillStyle = outlineColB;
+                                }
                                 ctx.beginPath();
                                 ctx.arc(x2, y2, outlineRadius, 0, Math.PI * 2);
                                 ctx.fill();
@@ -10805,25 +10901,34 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                         }
                     }
                 }
-            }
 
-            // --- MAIN DRAW (Always) ---
-            // Pass 2: Main colored line (always round caps)
-            // For zero-length segments, draw explicit circle instead of relying on stroke caps
-            if (idx1 === idx2) {
+                // Draw farther half first, then nearer half, with round caps only
+                // at segment ends so the midpoint seam stays crisp at 0.5.
                 const radius = currentLineWidth * 0.5;
-                ctx.beginPath();
-                ctx.arc(x1, y1, radius, 0, Math.PI * 2);
-                if (color !== lastFillStyle) {
-                    ctx.fillStyle = color;
-                    lastFillStyle = color;
+                if (fCol !== lastFillStyle) {
+                    ctx.fillStyle = fCol;
+                    lastFillStyle = fCol;
                 }
-                ctx.fill();
-            } else {
                 ctx.beginPath();
-                ctx.moveTo(x1, y1);
-                ctx.lineTo(x2, y2);
-                setCanvasProps(color, currentLineWidth, 'round');
+                ctx.arc(fx, fy, radius, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.moveTo(fx, fy);
+                ctx.lineTo(fOx, fOy);
+                setCanvasProps(fCol, currentLineWidth, 'butt');
+                ctx.stroke();
+
+                if (nCol !== lastFillStyle) {
+                    ctx.fillStyle = nCol;
+                    lastFillStyle = nCol;
+                }
+                ctx.beginPath();
+                ctx.arc(nx, ny, radius, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.moveTo(mx, my);
+                ctx.lineTo(nx, ny);
+                setCanvasProps(nCol, currentLineWidth, 'butt');
                 ctx.stroke();
             }
         }

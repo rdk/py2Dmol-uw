@@ -71,7 +71,7 @@ window.addEventListener('load', () => {
         h *= 60; if (h < 0) h += 360;
         return h;
       };
-      for (const gpu of [false, true]) {
+      const measure = async (gpu) => {
         r.useGPU = gpu;
         if (window.py2dmolCartoonGPU) window.py2dmolCartoonGPU.invalidate();
         r.invalidate && r.invalidate();
@@ -90,7 +90,7 @@ window.addEventListener('load', () => {
           const c = r.getAtomColor ? r.getAtomColor(i) : null;
           pal.push(c ? hueOf(c.r, c.g, c.b) : -1);
         }
-        // the ribbon's hue changes monotonically along a rainbow, so a
+        // the ribbon's or tube's hue changes monotonically along a rainbow, so a
         // half-residue shift is a measurable offset in WHICH residue's hue
         // the pixel at residue i carries.
         let sum = 0; let cnt = 0; const hist = {};
@@ -117,8 +117,23 @@ window.addEventListener('load', () => {
           sum += off; cnt++;
           hist[off] = (hist[off] || 0) + 1;
         }
-        R[gpu ? 'gpu' : 'cpu'] = {n: cnt, mean: +(sum / Math.max(1, cnt)).toFixed(3), hist};
-      }
+        return {n: cnt, mean: +(sum / Math.max(1, cnt)).toFixed(3), hist};
+      };
+      R.cpu = await measure(false);
+      R.gpu = await measure(true);
+      r.setStyle('tube');
+      if (cs) { cs.value = 'rainbow'; cs.dispatchEvent(new Event('change')); }
+      r.viewerState.rotationMatrix = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+      await settle();
+      R.tube_cpu = await measure(false);
+      R.tube_gpu = await measure(true);
+      r.setStyle('richardson');
+      if (cs) { cs.value = 'rainbow'; cs.dispatchEvent(new Event('change')); }
+      r._loopStyle = 'tube';
+      r.viewerState.rotationMatrix = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+      await settle();
+      R.loop_tube_cpu = await measure(false);
+      r._loopStyle = undefined;
     } catch (e) { R.error = String((e && e.stack) || e); }
     await fetch('/_result', {method: 'POST', body: JSON.stringify(R)});
   };
@@ -156,7 +171,7 @@ R = box[0] if box else {"error": "no result"}
 if R.get("error"): sys.exit("page error: " + R["error"])
 
 bad = []
-for k in ("cpu", "gpu"):
+for k in ("cpu", "gpu", "tube_cpu", "tube_gpu", "loop_tube_cpu"):
     d = R.get(k)
     if not d:
         bad.append(f"{k}: nothing measured")

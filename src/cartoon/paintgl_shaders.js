@@ -1258,7 +1258,8 @@ precision highp float;
 in vec3 aP0;            // the segment's two ends, MODEL space
 in vec3 aP1;
 in float aRad;          // its radius in ANGSTROM, so it follows zoom like the rest
-in vec3 aTCol;          // colour, already shaded, 0..255
+in vec3 aTCol;          // near-half colour, already shaded, 0..255
+in float aTColB;        // far-half colour, packed r*65536 + g*256 + b
 // 1 = this end is a free end of the chain, 0 = the next segment continues it
 in float aCapA, aCapB;
 // WHAT COLOUR THE BALL AT EACH END IS, packed as r*65536 + g*256 + b. At a
@@ -1299,7 +1300,7 @@ out float vRpx;         // the radius actually DRAWN, in device pixels
 // out at 0.7. The halo is a flat skirt around the TRUE tube, not a fatter tube.
 out float vRfill;
 out float vZA, vZB;     // view-space depth at each end
-out vec3 vTCol;
+out vec3 vTCol, vTColB;
 out vec3 vJColA, vJColB;
 out float vCapA, vCapB;
 out float vNoAO;
@@ -1361,13 +1362,20 @@ void main() {
   // cheap half of that idea: things further away are darker.
   float zMid = (a.z + b.z) * 0.5;
   float near01 = clamp((zMid - uZRange.x) / max(1e-6, uZRange.y - uZRange.x), 0.0, 1.0);
-  vTCol = (aTCol / 255.0) * (uDepthCue > 0.5 ? (0.74 + 0.26 * near01) : 1.0);
+  float cue = uDepthCue > 0.5 ? (0.74 + 0.26 * near01) : 1.0;
+  vTCol = (aTCol / 255.0) * cue;
+  vTColB = (vec3(floor(aTColB / 65536.0),
+      floor(mod(aTColB / 256.0, 256.0)), floor(mod(aTColB, 256.0))) / 255.0) * cue;
   if (uStateOn > 0.5 && aNoAO < 0.5) {
-    int stSeg = ((stA & stB & 1) != 0 ? 1 : 0) | ((stA | stB) & 6);
-    if (stSeg > 0) {
-      if ((stSeg & 1) != 0) vTCol = mix(vTCol, uDimTint.rgb, uDimTint.a);
-      if ((stSeg & 2) != 0) vTCol = mix(vTCol, uSelectTint.rgb, uSelectTint.a);
-      if ((stSeg & 4) != 0) vTCol = mix(vTCol, uHoverTint.rgb, uHoverTint.a);
+    if (stA > 0) {
+      if ((stA & 1) != 0) vTCol = mix(vTCol, uDimTint.rgb, uDimTint.a);
+      if ((stA & 2) != 0) vTCol = mix(vTCol, uSelectTint.rgb, uSelectTint.a);
+      if ((stA & 4) != 0) vTCol = mix(vTCol, uHoverTint.rgb, uHoverTint.a);
+    }
+    if (stB > 0) {
+      if ((stB & 1) != 0) vTColB = mix(vTColB, uDimTint.rgb, uDimTint.a);
+      if ((stB & 2) != 0) vTColB = mix(vTColB, uSelectTint.rgb, uSelectTint.a);
+      if ((stB & 4) != 0) vTColB = mix(vTColB, uHoverTint.rgb, uHoverTint.a);
     }
   }
   // THE RADIUS FOLLOWS THE PERSPECTIVE, averaged over the segment, which is
@@ -1568,7 +1576,7 @@ in float vFade;         // this segment's coverage - see VSTUBE
 in float vRpx;
 in float vRfill;
 in float vZA, vZB;
-in vec3 vTCol;
+in vec3 vTCol, vTColB;
 in vec3 vJColA, vJColB;
 in float vCapA, vCapB;
 in float vNoAO;
@@ -1803,7 +1811,7 @@ void main() {
   // there is no seam to place. The geometry is untouched - every fill, every
   // rim, every depth is exactly what it was - and the boundary is the ball's
   // own circle, which is the arc the 2D pass draws.
-  vec3 col = vTCol;
+  vec3 col = (tRaw < 0.5) ? vTCol : vTColB;
   if (!skirt) {
     // a free end (cap 1) keeps its own colour; a joint - owned (2, 3) or not
     // (0) - takes the ball's. Which end is decided by the half of the segment

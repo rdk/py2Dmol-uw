@@ -751,6 +751,72 @@
             return colors;
         },
 
+        // Resolve per-segment near/far endpoint colours for the tube style
+        // without mutating colors.halves (which the cartoon path reserves for
+        // heteroatom splits; see tests/element_halves.py).
+        _tubeEndpointColors(colors) {
+            const segs = this.segmentIndices || [];
+            const m = segs.length;
+            if (!colors || !m) return null;
+            if (!this._tubeEndsCache) this._tubeEndsCache = new WeakMap();
+            const cached = this._tubeEndsCache.get(colors);
+            if (cached && cached.segs === segs && cached.segLen === m) return cached;
+
+            const nCoords = (this.coords && this.coords.length) || 0;
+            const bbNext = new Int32Array(nCoords);
+            bbNext.fill(-1);
+            const hasScFn = typeof this._isSidechainSegment === 'function';
+            for (let k = 0; k < m; k++) {
+                const sg = segs[k];
+                if (!sg || sg.idx1 === sg.idx2) continue;
+                if (sg.type !== 'P' && sg.type !== 'D' && sg.type !== 'R') continue;
+                if (hasScFn && this._isSidechainSegment(sg)) continue;
+                if (sg.idx1 >= 0 && sg.idx1 < nCoords && bbNext[sg.idx1] < 0) {
+                    bbNext[sg.idx1] = k;
+                }
+            }
+
+            const near = new Array(m);
+            const far = new Array(m);
+            const halves = colors.halves || null;
+            const hasGetAtomColor = typeof this.getAtomColor === 'function';
+            for (let i = 0; i < m; i++) {
+                const sg = segs[i];
+                const base = colors[i];
+                if (!sg || !base || sg.type === 'C' || sg.idx1 === sg.idx2) {
+                    near[i] = base;
+                    far[i] = base;
+                    continue;
+                }
+                const hv = halves && halves[i];
+                if (hv && hv.a && hv.b) {
+                    near[i] = hv.a;
+                    far[i] = hv.b;
+                    continue;
+                }
+                near[i] = base;
+                const isSc = hasScFn && !!this._isSidechainSegment(sg);
+                if ((sg.type === 'P' || sg.type === 'D' || sg.type === 'R') && !isSc) {
+                    const nextIdx = (sg.idx2 >= 0 && sg.idx2 < nCoords) ? bbNext[sg.idx2] : -1;
+                    const nextSg = nextIdx >= 0 ? segs[nextIdx] : null;
+                    if (nextSg && nextSg.type === sg.type && nextSg.chainId === sg.chainId && colors[nextIdx]) {
+                        far[i] = colors[nextIdx];
+                    } else if (hasGetAtomColor) {
+                        far[i] = this.getAtomColor(sg.idx2) || base;
+                    } else {
+                        far[i] = base;
+                    }
+                } else if (sg.type === 'L' && !isSc && hasGetAtomColor) {
+                    far[i] = this.getAtomColor(sg.idx2) || base;
+                } else {
+                    far[i] = base;
+                }
+            }
+            const entry = { segs, segLen: m, near, far };
+            this._tubeEndsCache.set(colors, entry);
+            return entry;
+        },
+
         /**
          * Compares two rotation matrices for equality.
          * @param {Array} m1 - First rotation matrix

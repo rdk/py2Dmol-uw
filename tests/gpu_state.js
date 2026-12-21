@@ -1227,4 +1227,49 @@ function mkTestMesh(vertCount) {
     H.G.releaseOwner(v);
 }
 
+// OPEN_WORK #6: GPU tube two-half capsule layout (aTColB, 18 floats) and colourKeyOf invalidation
+{
+    const H = loadMockGL();
+    const segs = H.bbSegs(0, 5);
+    const B = H.mkRenderer(H.helix(6, 0.5), segs);
+    let termCol = { r: 10, g: 20, b: 240 };
+    const cols1 = segs.map(() => ({ r: 90, g: 150, b: 220 }));
+    const cols2 = segs.map(() => ({ r: 90, g: 150, b: 220 }));
+    const endsFor = (arr) => ({
+        segs,
+        segLen: segs.length,
+        near: arr.slice(),
+        far: arr.map((c, i) => (i === arr.length - 1 ? termCol : c)),
+    });
+    B._tubeEndpointColors = (arr) => {
+        if (!B._ec) B._ec = new WeakMap();
+        if (!B._ec.has(arr)) B._ec.set(arr, endsFor(arr));
+        return B._ec.get(arr);
+    };
+    const S1 = {
+        order: Int32Array.from(segs.map((_, i) => i)),
+        count: segs.length,
+        segments: segs,
+        segData: null,
+        colors: cols1,
+        outlineWidthPx: 0,
+        compose: null,
+        object: B.objectsData.obj,
+    };
+    H.win.__tubeBuilds = 0;
+    assert.strictEqual(H.G.renderTube(B, B.ctx, 400, 300, S1), true, '#6: two-half tube render must succeed');
+    assert.strictEqual(H.win.__tubeBuilds, 1, '#6: initial two-half tube build expected');
+    assert.strictEqual(B._lastTubeCacheKey ? true : false, true, '#6: tube cache key should be recorded');
+    // Same colors + same termCol should reuse without rebuilding
+    assert.strictEqual(H.G.renderTube(B, B.ctx, 400, 300, S1), true);
+    assert.strictEqual(H.win.__tubeBuilds, 1, '#6: unchanged two-half tube must reuse buffer');
+    // Changing ONLY the C-terminal far color must invalidate colourKeyOf and rebuild
+    termCol = { r: 240, g: 30, b: 20 };
+    const S2 = Object.assign({}, S1, { colors: cols2 });
+    assert.strictEqual(H.G.renderTube(B, B.ctx, 400, 300, S2), true);
+    assert.strictEqual(H.win.__tubeBuilds, 2, '#6: changing only C-terminal far colour must rebuild tube buffer');
+    assert.strictEqual(H.G.lastError ? H.G.lastError() : null, null, '#6: no GPU error after two-half tube render');
+    H.G.releaseOwner(B);
+}
+
 console.log('gpu_state: ALL PASSED');

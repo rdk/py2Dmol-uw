@@ -4160,8 +4160,8 @@ function _drFlushTubeRun(tubeRun, registerJoint, prims) {
                 c: tubeRun.c,
                 tubeA: tubeRun.tubeA,
             };
-            registerJoint(a0 === 0 ? `R${tubeRun.i0}` : `T${tubeRun.i0}_${a0}`, prim);
-            registerJoint(e0 === pts.length - 1 ? `R${tubeRun.i1}` : `T${tubeRun.i0}_${e0}`, prim);
+            registerJoint(a0 === 0 ? (tubeRun.startKey || `R${tubeRun.i0}`) : `T${tubeRun.i0}_${a0}`, prim);
+            registerJoint(e0 === pts.length - 1 ? (tubeRun.endKey || `R${tubeRun.i1}`) : `T${tubeRun.i0}_${e0}`, prim);
             prims.push(prim);
         }
     }
@@ -4657,42 +4657,57 @@ function _drEmit2DRibPrims(
 
 function _drEmitTubeInterval(
     tubeRun, i, iN, lo, hi, span, cyclic, isProt, widthScale,
-    at, project, q0, col, registerJoint, prims
+    at, project, q0, col, colFar, registerJoint, prims
 ) {
     const p0 = at(_drWrapIdx(i - 1, lo, hi, span, cyclic));
     const p1 = at(i);
     const p2 = at(iN);
     const p3 = at(_drWrapIdx(i + 2, lo, hi, span, cyclic));
     const sub = subFloor(isProt ? SUB : NA_SUB);
+    const halfSteps = Math.max(1, Math.round(sub / 2));
+    const totalSteps = halfSteps * 2;
     const tubeA = (isProt ? LOOP_TUBE_A : NA_TUBE_A) * widthScale;
-    const pts = [];
-    for (let k = -1; k <= sub + 1; k++) {
-        catmullV(p0, p1, p2, p3, k / sub, q0);
+    const ptsA = [];
+    const ptsB = [];
+    for (let k = 0; k <= totalSteps; k++) {
+        catmullV(p0, p1, p2, p3, k / totalSteps, q0);
         const A = project(q0[0], q0[1], q0[2]);
-        if (k < 0 || k > sub) continue;
         if (!A) continue;
-        pts.push(A);
+        if (k <= halfSteps) ptsA.push(A);
+        if (k >= halfSteps) ptsB.push(A);
     }
-    if (pts.length >= 2) {
-        if (tubeRun && (tubeRun.c !== col || tubeRun.tubeA !== tubeA || tubeRun.i1 !== i)) {
+    const appendHalf = (halfPts, halfCol, u0, u1, startKey, endKey) => {
+        if (halfPts.length < 2) {
+            if (tubeRun) tubeRun = _drFlushTubeRun(tubeRun, registerJoint, prims);
+            return;
+        }
+        const sameCol = tubeRun && tubeRun.c && halfCol
+            && tubeRun.c.r === halfCol.r && tubeRun.c.g === halfCol.g && tubeRun.c.b === halfCol.b;
+        if (tubeRun && (!sameCol || tubeRun.tubeA !== tubeA || tubeRun.endKey !== startKey)) {
             tubeRun = _drFlushTubeRun(tubeRun, registerJoint, prims);
         }
         if (!tubeRun) {
-            tubeRun = { pts: [], ext: [], zSum: 0, peSum: 0, c: col, tubeA, i0: i, i1: i };
+            tubeRun = {
+                pts: [], ext: [], zSum: 0, peSum: 0,
+                c: halfCol, tubeA, i0: u0, i1: u0,
+                startKey, endKey: startKey,
+            };
         } else {
-            pts.shift();
+            halfPts = halfPts.slice(1);
         }
-        for (let pi = 0; pi < pts.length; pi++) {
-            const A = pts[pi];
+        for (let pi = 0; pi < halfPts.length; pi++) {
+            const A = halfPts[pi];
             tubeRun.pts.push(A);
             tubeRun.zSum += A[2];
             tubeRun.peSum += A[3];
         }
-        tubeRun.i1 = iN;
+        tubeRun.i1 = u1;
+        tubeRun.endKey = endKey;
         tubeRun.ext = null;
-    } else if (tubeRun) {
-        tubeRun = _drFlushTubeRun(tubeRun, registerJoint, prims);
-    }
+    };
+    const midKey = `M${i}`;
+    appendHalf(ptsA, col, i, i + 0.5, `R${i}`, midKey);
+    appendHalf(ptsB, colFar || col, i + 0.5, iN, midKey, `R${iN}`);
     return tubeRun;
 }
 
@@ -5257,7 +5272,7 @@ function drawRun(runIdx, ctx) {
             } else {
                 tubeRun = _drEmitTubeInterval(
                     tubeRun, i, iN, lo, hi, span, cyclic, isProt, widthScale,
-                    at, project, q0, col, registerJoint, prims
+                    at, project, q0, col, colFar, registerJoint, prims
                 );
             }
         }
