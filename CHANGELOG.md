@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.3.7 (2026-12-21)
+
+Resolves `docs/OPEN_WORK.md` `#6` (round-tube and `tube`-style half-residue colour centering) and `#14` (Colab late-replay plugin payload gaps), plus the 9 low-value audit residual fixes from `3f23282` (`PY-9`, `PY-12`, `PY-23`, `GL-17`/`N13`, `HOST-6`/`N18`, `VIEW-3`/`R8`, `VIEW-6`, `TEST-1`, `TEST-2`).
+
+### Fixed & Improved
+
+- **Round-tube and `tube`-style half-residue colour centering (`src/parts/colors.js`, `src/cartoon/paintgl_shaders.js`, `src/cartoon/paintgl.js`, `src/core/mol.js`, `src/cartoon/geom.js`, `OPEN_WORK #6`).** Adds `_tubeEndpointColors(colors)` (cached via `WeakMap` without mutating `colors.halves`), splits two-tone `tube` segments at their midpoint in both the 2D painter (back-to-front with a 0.5 px anti-seam overlap) and WebGL2 `VSTUBE`/`FSTUBE` (`TUBE_FLOATS = 18` with packed `aTColB`, colouring both fill and outline skirt at `tRaw < 0.5` and mixing endpoints into `colourKeyOf`), and splits `_drEmitTubeInterval` / `_drFlushTubeRun` at shared `M<i>` midpoint joints under `_loopStyle = 'tube'`. Extended `tests/colour_centre.py` passes all 5 modes (`cpu` `5.6x`, `gpu` `10.0x`, `tube_cpu` `15.0x`, `tube_gpu` `18.0x`, `loop_tube_cpu` `7.6x`).
+- **Positional plugin payload tails across late Colab replays (`src/parts/plugins.js`, `src/parts/ui.js`, `OPEN_WORK #14`).** Writes `payloadsFrom: k` items into exact indices `k..k+len-1` (leaving `null` holes skipped by `selectPayloads`, `snapshot`, and `restore` until earlier cells arrive), splits `plugin:<name>:source` and `plugin:<name>` watermarks from positional payload delivery in `applyPluginBlock`, and adds regression coverage in `tests/plugin_seam.js`, `tests/python_core.py`, and `tests/colab.py` (`plugin-late-past-window`).
+- **Post-`v3.3.6` residual audit fixes (`3f23282`, `PY-9`, `PY-12`, `PY-23`, `GL-17`/`N13`, `HOST-6`/`N18`, `VIEW-3`/`R8`, `VIEW-6`, `TEST-1`, `TEST-2`).** Normalizes numpy keys/scalars/arrays across remaining Python JSON paths (`PY-12`), isolates per-object `latest_replace_handles` (`PY-9`), clamps GPU ZIP/preview exports and rejects oversized `renderApp`/`renderTubeApp` before growing `appCv` (`GL-17`/`N13`), preserves `syncCameras` membership across live remounts and disposes sole-survivor groups (`HOST-6`/`N18`), guards post-dispose `clearContacts`/`clearAllObjects` and forwards `skipRender` (`VIEW-3`/`R8`, `VIEW-6`), kills all 6 surviving `TEST-1` mutations (`13/13`), adds `keepHeavyAtoms` parity (`TEST-2`), and updates replay/bundle docs (`PY-23`).
+
 ## 3.3.6 (2026-12-20)
 
 Post-`v3.3.5` 110-issue audit remediation release: closes all remaining actionable findings from the `521b866` verification sweep (`LIFE-1`, `PARSE-12`, `WORKER-6`, `SURF-2`, `SURF-11`, `VIEW-10`, `HOST-3`, `HOST-5`, `PY-1`, `PY-10`, `PY-16`, plus regressions `R1`-`R5`/`R9` and new items `N1`, `N2`, `N5`, `N15`).
