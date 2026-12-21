@@ -104,7 +104,7 @@ for (const name of ['getHydrophobicityColor', 'getAllValidColorModes',
 // wrote the extent and the aspect itself would be a second convention, which
 // is the thing setViewSpan exists to make impossible.
 for (const name of ['selectionBandFor', 'ligandGroupsForFrame',
-    'objectStateAbsent', 'setViewSpan']) {
+    'objectStateAbsent', 'setViewSpan', '_maxRasterDimOf']) {
     eval('global.' + name + ' = '
         + L.topFunction(name).replace('function ' + name, 'function'));
 }
@@ -3955,7 +3955,7 @@ t('Capture draws on the GPU too, at the size it is exporting', () => {
     // over the limit is CLAMPED silently, so the blit would scale a small
     // drawing up; measured headless, a 7,475 px export came back as 5,760.
     if (!/function bufferFits\(w, h\)/.test(gpu)
-        || (gpu.match(/if \(!bufferFits\((?:w, h|activeW, activeH)\)\) return false;/g) || []).length < 2) {
+        || (gpu.match(/if \(!bufferFits\((?:w, h|activeW, activeH)\)\)\s*(?:\{[^}]*return false;|return false;)/g) || []).length < 2) {
         throw new Error('an oversized export is not handed back to the 2D path');
     }
     // AND THE INK IS A NUMBER OF PIXELS. The mesh is captured at the export's
@@ -5649,7 +5649,7 @@ t('a recorded frame is rendered once, at the size it is recorded', () => {
     const sink = (() => {
         const at = src.indexOf('        _makeVideoSink(opts) {');
         if (at < 0) throw new Error('_makeVideoSink is gone');
-        let d = 0; let k = src.indexOf('{', at);
+        let d = 0; let k = src.indexOf('{', src.indexOf(')', at));
         const start = k;
         for (; k < src.length; k++) {
             if (src[k] === '{') d++; else if (src[k] === '}' && !--d) break;
@@ -5671,7 +5671,7 @@ t('a recorded frame is rendered once, at the size it is recorded', () => {
     // ...and no recorder renders beside it
     for (const name of ['saveRotationVideo', 'saveDrawingVideo']) {
         const at = src.indexOf('        ' + name + '(opts) {');
-        let d = 0; let k = src.indexOf('{', at);
+        let d = 0; let k = src.indexOf('{', src.indexOf(')', at));
         const start = k;
         for (; k < src.length; k++) {
             if (src[k] === '{') d++; else if (src[k] === '}' && !--d) break;
@@ -9004,12 +9004,13 @@ t('every write to the mask is filed under the objects it describes', () => {
         ['_switchToObject', /savedState/],                          // record -> live
         ['_editOneObject', /_maskForObject\(editing\)/],            // one object, scoped
         ['_resetPositionKeyedState', /object\.visibilityState = \{/], // resets record + live together
+        ['replaceFrame', /object\.visibilityState = prevVisState/], // mid-flight rollback restores live + object mask
         ['clearAllObjects', /this\.objectsData = (?:Object\.create\(null\)|\{\})/], // clears all objects + live mask
     ];
     for (const [name, probe] of allowed) {
         const at = src.indexOf('        ' + name + '(');
         if (at < 0) throw new Error(name + ' is gone');
-        let d = 0; let k = src.indexOf('{', at);
+        let d = 0; let k = src.indexOf('{', src.indexOf(')', at));
         for (; k < src.length; k++) {
             if (src[k] === '{') d++;
             else if (src[k] === '}' && !--d) break;
@@ -9128,7 +9129,7 @@ t('what the coordinate array is, said once', () => {
     const lift = (name) => {
         const at = src.indexOf('        ' + name + '() {');
         if (at < 0) throw new Error(name + ' not found in core/mol.js');
-        let d = 0; let k = src.indexOf('{', at);
+        let d = 0; let k = src.indexOf('{', src.indexOf(')', at));
         for (; k < src.length; k++) {
             if (src[k] === '{') d++;
             else if (src[k] === '}' && !--d) break;
