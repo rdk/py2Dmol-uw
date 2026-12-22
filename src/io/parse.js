@@ -333,342 +333,589 @@ const CIF_LOOPS_READ = [
 // the cheapest option that still yields at all.
 const PARSE_SLICE_BYTES = 12 << 20;
 
-const _CODE_PRO = (80 << 16) | (82 << 8) | 79;
-const _CODE_HOH = (72 << 16) | (79 << 8) | 72;
-const _WATER_3CODE = new Set(
-    ['HOH', 'DOD', 'WAT', 'SOL', 'TIP', 'T3P', 'T4P', 'SPC', 'H2O', 'OH2', 'D2O']
-        .map((s) => (s.charCodeAt(0) << 16) | (s.charCodeAt(1) << 8) | s.charCodeAt(2))
-);
-function _isWaterCode4(s, a) {
-    const c0 = s.charCodeAt(a), c1 = s.charCodeAt(a + 1), c2 = s.charCodeAt(a + 2), c3 = s.charCodeAt(a + 3);
-    // TIP3 / TIP4
-    if (c0 === 84 && c1 === 73 && c2 === 80 && (c3 === 51 || c3 === 52)) return true;
-    // SPCE
-    if (c0 === 83 && c1 === 80 && c2 === 67 && c3 === 69) return true;
-    return false;
-}
-const _STD_AA_3CODE = new Set([
-    'ALA', 'ARG', 'ASN', 'ASP', 'CYS', 'GLU', 'GLN', 'GLY', 'HIS', 'ILE',
-    'LEU', 'LYS', 'MET', 'PHE', 'PRO', 'SER', 'THR', 'TRP', 'TYR', 'VAL'
-].map((s) => (s.charCodeAt(0) << 16) | (s.charCodeAt(1) << 8) | s.charCodeAt(2)));
-
-const _PRE_S = new Int32Array(32);
-const _PRE_E = new Int32Array(32);
-const _POW10 = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000];
-const _ASCII1 = Array.from({ length: 128 }, (_, i) => String.fromCharCode(i));
-const _I2 = new Array(9216);
-const _I3_K = new Int32Array(4096);
-const _I3_V = new Array(4096);
-
-function _parseNumSpan(s, a, b) {
-    let i = a;
-    if (i >= b) return NaN;
-    let c = s.charCodeAt(i);
-    if (b - a === 1 && (c === 46 || c === 63)) return NaN;
-    let neg = false;
-    if (c === 45) { neg = true; i++; }
-    else if (c === 43) { i++; }
-    const d0 = i;
-    let intPart = 0;
-    while (i < b) {
-        const ch = s.charCodeAt(i);
-        if (ch >= 48 && ch <= 57) { intPart = intPart * 10 + (ch - 48); i++; }
-        else { c = ch; break; }
+// Shared zero-closure CIF token/atom/metadata scanner used by both
+// main-thread src/io/parse.js and Blob Web Workers in src/io/worker_pool.js.
+function _py2dmolInitCifScanner() {
+    'use strict';
+    const WATER_RESNAMES = new Set([
+        'HOH', 'DOD', 'WAT', 'SOL', 'TIP', 'TIP3', 'TIP4', 'T3P', 'T4P', 'SPC', 'SPCE', 'H2O', 'OH2', 'D2O',
+    ]);
+    function isWaterResName(rn) {
+        return !!rn && WATER_RESNAMES.has(rn);
     }
-    if (i >= b) return i > d0 ? (neg ? -intPart : intPart) : (+s.slice(a, b));
-    if (c !== 46) return +s.slice(a, b);
-    i++;
-    const f0 = i;
-    const fracLen = b - f0;
-    if (fracLen > 9) return +s.slice(a, b);
-    let frac = 0;
-    while (i < b) {
-        const ch = s.charCodeAt(i);
-        if (ch >= 48 && ch <= 57) { frac = frac * 10 + (ch - 48); i++; }
-        else return +s.slice(a, b);
+    const _CODE_PRO = (80 << 16) | (82 << 8) | 79;
+    const _CODE_HOH = (72 << 16) | (79 << 8) | 72;
+    const _WATER_3CODE = new Set(
+        ['HOH', 'DOD', 'WAT', 'SOL', 'TIP', 'T3P', 'T4P', 'SPC', 'H2O', 'OH2', 'D2O']
+            .map((s) => (s.charCodeAt(0) << 16) | (s.charCodeAt(1) << 8) | s.charCodeAt(2))
+    );
+    function _isWaterCode4(s, a) {
+        const c0 = s.charCodeAt(a), c1 = s.charCodeAt(a + 1), c2 = s.charCodeAt(a + 2), c3 = s.charCodeAt(a + 3);
+        // TIP3 / TIP4
+        if (c0 === 84 && c1 === 73 && c2 === 80 && (c3 === 51 || c3 === 52)) return true;
+        // SPCE
+        if (c0 === 83 && c1 === 80 && c2 === 67 && c3 === 69) return true;
+        return false;
     }
-    if (i === d0 + 1 && fracLen === 0) return NaN;
-    const p = _POW10[fracLen];
-    const val = (intPart * p + frac) / p;
-    return neg ? -val : val;
-}
+    const _STD_AA_3CODE = new Set([
+        'ALA', 'ARG', 'ASN', 'ASP', 'CYS', 'GLU', 'GLN', 'GLY', 'HIS', 'ILE',
+        'LEU', 'LYS', 'MET', 'PHE', 'PRO', 'SER', 'THR', 'TRP', 'TYR', 'VAL'
+    ].map((s) => (s.charCodeAt(0) << 16) | (s.charCodeAt(1) << 8) | s.charCodeAt(2)));
 
-function _readStrTok(s, a, b, isQuoted, col, idxRecord) {
-    const len = b - a;
-    if (len <= 0) return '';
-    const c0 = s.charCodeAt(a);
-    if (len === 1) {
-        if (!isQuoted && (c0 === 46 || c0 === 63)) return '';
-        return c0 < 128 ? _ASCII1[c0] : s.slice(a, b);
-    }
-    if (len === 2) {
-        const c1 = s.charCodeAt(a + 1);
-        if (c0 >= 32 && c0 < 128 && c1 >= 32 && c1 < 128) {
-            const idx2 = (c0 - 32) * 96 + (c1 - 32);
-            let st = _I2[idx2];
-            if (st === undefined) {
-                st = s.slice(a, b);
-                _I2[idx2] = st;
-            }
-            return st;
+    const _PRE_S = new Int32Array(32);
+    const _PRE_E = new Int32Array(32);
+    const _POW10 = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000];
+    const _ASCII1 = Array.from({ length: 128 }, (_, i) => String.fromCharCode(i));
+    const _I2 = new Array(9216);
+    const _I3_K = new Int32Array(4096);
+    const _I3_V = new Array(4096);
+
+    function _parseNumSpan(s, a, b) {
+        let i = a;
+        if (i >= b) return NaN;
+        let c = s.charCodeAt(i);
+        if (b - a === 1 && (c === 46 || c === 63)) return NaN;
+        let neg = false;
+        if (c === 45) { neg = true; i++; }
+        else if (c === 43) { i++; }
+        const d0 = i;
+        let intPart = 0;
+        while (i < b) {
+            const ch = s.charCodeAt(i);
+            if (ch >= 48 && ch <= 57) { intPart = intPart * 10 + (ch - 48); i++; }
+            else { c = ch; break; }
         }
-    } else if (len === 3) {
-        const c1 = s.charCodeAt(a + 1), c2 = s.charCodeAt(a + 2);
-        if (c0 < 128 && c1 < 128 && c2 < 128) {
-            const k3 = (c0 << 16) | (c1 << 8) | c2;
-            if (k3 > 0) {
-                const slot = Math.imul(k3, 2654435761) >>> 20;
-                if (_I3_K[slot] === k3) return _I3_V[slot];
-                const st = s.slice(a, b);
-                if (_I3_K[slot] === 0) {
-                    _I3_K[slot] = k3;
-                    _I3_V[slot] = st;
+        if (i >= b) return i > d0 ? (neg ? -intPart : intPart) : (+s.slice(a, b));
+        if (c !== 46) return +s.slice(a, b);
+        i++;
+        const f0 = i;
+        const fracLen = b - f0;
+        if (fracLen > 9) return +s.slice(a, b);
+        let frac = 0;
+        while (i < b) {
+            const ch = s.charCodeAt(i);
+            if (ch >= 48 && ch <= 57) { frac = frac * 10 + (ch - 48); i++; }
+            else return +s.slice(a, b);
+        }
+        if (i === d0 + 1 && fracLen === 0) return NaN;
+        const p = _POW10[fracLen];
+        const val = (intPart * p + frac) / p;
+        return neg ? -val : val;
+    }
+
+    function _readStrTok(s, a, b, isQuoted, col, idxRecord) {
+        const len = b - a;
+        if (len <= 0) return '';
+        const c0 = s.charCodeAt(a);
+        if (len === 1) {
+            if (!isQuoted && (c0 === 46 || c0 === 63)) return '';
+            return c0 < 128 ? _ASCII1[c0] : s.slice(a, b);
+        }
+        if (len === 2) {
+            const c1 = s.charCodeAt(a + 1);
+            if (c0 >= 32 && c0 < 128 && c1 >= 32 && c1 < 128) {
+                const idx2 = (c0 - 32) * 96 + (c1 - 32);
+                let st = _I2[idx2];
+                if (st === undefined) {
+                    st = s.slice(a, b);
+                    _I2[idx2] = st;
                 }
                 return st;
             }
-        }
-    } else if (col === idxRecord) {
-        if (len === 4 && c0 === 65 && s.charCodeAt(a + 1) === 84 && s.charCodeAt(a + 2) === 79 && s.charCodeAt(a + 3) === 77) return 'ATOM';
-        if (len === 6 && c0 === 72 && s.charCodeAt(a + 1) === 69 && s.charCodeAt(a + 2) === 84 && s.charCodeAt(a + 3) === 65 && s.charCodeAt(a + 4) === 84 && s.charCodeAt(a + 5) === 77) return 'HETATM';
-    }
-    return s.slice(a, b);
-}
-
-// Phase-split _atom_site row parser: Phase 1 filters water/backbone N/C/O up to dropAfter; Phase 2 extracts remaining wanted columns directly without deferSlices bookkeeping.
-function _readCIFAtomFast(
-    s, from, n, wantMask, out, numOut,
-    dropAfter, idxRecord, idxAtomName, idxResName, idxEntity, smallEntities, st
-) {
-    const maxCol = wantMask.length;
-    const hasSmall = !!(smallEntities && smallEntities.size > 0);
-    const dropLimit = (dropAfter >= 0 && dropAfter <= 32) ? (dropAfter < maxCol ? dropAfter : maxCol) : 0;
-    let i = from;
-    let col = 0;
-    let dropMask = 0;
-    let resCode3 = 0;
-    st._authA = 0;
-    st._authB = 0;
-
-    while (i < n && col < dropLimit) {
-        while (i < n && s.charCodeAt(i) <= 32) i++;
-        if (i >= n) break;
-        const c = s.charCodeAt(i);
-        let tokS, tokE, nextI;
-        if (c === 39 || c === 34) {
-            tokS = ++i;
-            while (i < n && s.charCodeAt(i) !== c) i++;
-            tokE = -i - 1;
-            nextI = i < n ? i + 1 : n;
-        } else {
-            tokS = i;
-            while (i < n && s.charCodeAt(i) > 32) i++;
-            tokE = i;
-            nextI = i;
-        }
-        if (col === idxAtomName) {
-            const al = i - tokS;
-            if (al === 1) {
-                const ac = s.charCodeAt(tokS);
-                if (ac === 78) dropMask = 1;
-                else if (ac === 67 || ac === 79) dropMask = 2;
-            } else if (al === 3 && s.charCodeAt(tokS) === 79 && s.charCodeAt(tokS + 1) === 88 && s.charCodeAt(tokS + 2) === 84) {
-                dropMask = 2;
+        } else if (len === 3) {
+            const c1 = s.charCodeAt(a + 1), c2 = s.charCodeAt(a + 2);
+            if (c0 < 128 && c1 < 128 && c2 < 128) {
+                const k3 = (c0 << 16) | (c1 << 8) | c2;
+                if (k3 > 0) {
+                    const slot = Math.imul(k3, 2654435761) >>> 20;
+                    if (_I3_K[slot] === k3) return _I3_V[slot];
+                    const st = s.slice(a, b);
+                    if (_I3_K[slot] === 0) {
+                        _I3_K[slot] = k3;
+                        _I3_V[slot] = st;
+                    }
+                    return st;
+                }
             }
-        } else if (col === idxResName) {
-            const rl = i - tokS;
-            if (rl === 3) {
-                resCode3 = (s.charCodeAt(tokS) << 16) | (s.charCodeAt(tokS + 1) << 8) | s.charCodeAt(tokS + 2);
-                if (_WATER_3CODE.has(resCode3)) return -1;
-            } else if (rl === 4 && _isWaterCode4(s, tokS)) {
-                return -1;
-            }
+        } else if (col === idxRecord) {
+            if (len === 4 && c0 === 65 && s.charCodeAt(a + 1) === 84 && s.charCodeAt(a + 2) === 79 && s.charCodeAt(a + 3) === 77) return 'ATOM';
+            if (len === 6 && c0 === 72 && s.charCodeAt(a + 1) === 69 && s.charCodeAt(a + 2) === 84 && s.charCodeAt(a + 3) === 65 && s.charCodeAt(a + 4) === 84 && s.charCodeAt(a + 5) === 77) return 'HETATM';
         }
-        _PRE_S[col] = tokS;
-        _PRE_E[col] = tokE;
-        i = nextI;
-        col++;
+        return s.slice(a, b);
     }
 
-    if (dropLimit > 0) {
-        if (col === dropAfter) {
-            if (resCode3 !== 0 && _WATER_3CODE.has(resCode3)) return -1;
-            if (dropMask !== 0 && resCode3 !== 0 && _STD_AA_3CODE.has(resCode3) && !(dropMask === 1 && resCode3 === _CODE_PRO)) {
-                if (idxEntity < 0 || !hasSmall) return -1;
-                const eb = _PRE_E[idxEntity];
+    // Phase-split _atom_site row parser: Phase 1 filters water/backbone N/C/O up to dropAfter; Phase 2 extracts remaining wanted columns directly without deferSlices bookkeeping.
+    function _readCIFAtomFast(
+        s, from, n, wantMask, out, numOut,
+        dropAfter, idxRecord, idxAtomName, idxResName, idxEntity, smallEntities, st
+    ) {
+        const maxCol = wantMask.length;
+        const hasSmall = !!(smallEntities && smallEntities.size > 0);
+        const dropLimit = (dropAfter >= 0 && dropAfter <= 32) ? (dropAfter < maxCol ? dropAfter : maxCol) : 0;
+        let i = from;
+        let col = 0;
+        let dropMask = 0;
+        let resCode3 = 0;
+        if (st) { st._authA = 0; st._authB = 0; }
+
+        while (i < n && col < dropLimit) {
+            while (i < n && s.charCodeAt(i) <= 32) i++;
+            if (i >= n) break;
+            const c = s.charCodeAt(i);
+            let tokS, tokE, nextI;
+            if (c === 39 || c === 34) {
+                tokS = ++i;
+                while (i < n && s.charCodeAt(i) !== c) i++;
+                tokE = -i - 1;
+                nextI = i < n ? i + 1 : n;
+            } else {
+                tokS = i;
+                while (i < n && s.charCodeAt(i) > 32) i++;
+                tokE = i;
+                nextI = i;
+            }
+            if (col === idxAtomName) {
+                const al = i - tokS;
+                if (al === 1) {
+                    const ac = s.charCodeAt(tokS);
+                    if (ac === 78) dropMask = 1;
+                    else if (ac === 67 || ac === 79) dropMask = 2;
+                } else if (al === 3 && s.charCodeAt(tokS) === 79 && s.charCodeAt(tokS + 1) === 88 && s.charCodeAt(tokS + 2) === 84) {
+                    dropMask = 2;
+                }
+            } else if (col === idxResName) {
+                const rl = i - tokS;
+                if (rl === 3) {
+                    resCode3 = (s.charCodeAt(tokS) << 16) | (s.charCodeAt(tokS + 1) << 8) | s.charCodeAt(tokS + 2);
+                    if (_WATER_3CODE.has(resCode3)) return -1;
+                } else if (rl === 4 && _isWaterCode4(s, tokS)) {
+                    return -1;
+                }
+            }
+            _PRE_S[col] = tokS;
+            _PRE_E[col] = tokE;
+            i = nextI;
+            col++;
+        }
+
+        if (dropLimit > 0) {
+            if (col === dropAfter) {
+                if (resCode3 !== 0 && _WATER_3CODE.has(resCode3)) return -1;
+                if (dropMask !== 0 && resCode3 !== 0 && _STD_AA_3CODE.has(resCode3) && !(dropMask === 1 && resCode3 === _CODE_PRO)) {
+                    if (idxEntity < 0 || !hasSmall) return -1;
+                    const eb = _PRE_E[idxEntity];
+                    const q = eb < 0;
+                    const ent = _readStrTok(s, _PRE_S[idxEntity], q ? (-eb - 1) : eb, q, idxEntity, idxRecord);
+                    if (!smallEntities.has(ent)) return -1;
+                }
+            }
+            for (let k = 0; k < col; k++) {
+                const wm = wantMask[k];
+                if (wm === 0) continue;
+                const a = _PRE_S[k], eb = _PRE_E[k];
                 const q = eb < 0;
-                const ent = _readStrTok(s, _PRE_S[idxEntity], q ? (-eb - 1) : eb, q, idxEntity, idxRecord);
-                if (!smallEntities.has(ent)) return -1;
+                const b = q ? (-eb - 1) : eb;
+                if (wm === 1) out[k] = _readStrTok(s, a, b, q, k, idxRecord);
+                else if (wm === 2) numOut[k] = _parseNumSpan(s, a, b);
+                else if (st) { st._authA = a; st._authB = b; }
             }
         }
-        for (let k = 0; k < col; k++) {
-            const wm = wantMask[k];
-            if (wm === 0) continue;
-            const a = _PRE_S[k], eb = _PRE_E[k];
-            const q = eb < 0;
-            const b = q ? (-eb - 1) : eb;
-            if (wm === 1) out[k] = _readStrTok(s, a, b, q, k, idxRecord);
-            else if (wm === 2) numOut[k] = _parseNumSpan(s, a, b);
-            else { st._authA = a; st._authB = b; }
+
+        while (i < n && col < maxCol) {
+            while (i < n && s.charCodeAt(i) <= 32) i++;
+            if (i >= n) break;
+            const c = s.charCodeAt(i);
+            const wm = wantMask[col];
+            let tokS, tokE, isQ = false;
+            if (c === 39 || c === 34) {
+                isQ = true;
+                tokS = ++i;
+                while (i < n && s.charCodeAt(i) !== c) i++;
+                tokE = i;
+                if (i < n) i++;
+            } else {
+                tokS = i;
+                while (i < n && s.charCodeAt(i) > 32) i++;
+                tokE = i;
+            }
+            if (wm !== 0) {
+                if (wm === 2) numOut[col] = _parseNumSpan(s, tokS, tokE);
+                else if (wm === 1) out[col] = _readStrTok(s, tokS, tokE, isQ, col, idxRecord);
+                else if (st) { st._authA = tokS; st._authB = tokE; }
+            }
+            col++;
         }
+        return col;
     }
 
-    while (i < n && col < maxCol) {
-        while (i < n && s.charCodeAt(i) <= 32) i++;
-        if (i >= n) break;
-        const c = s.charCodeAt(i);
-        const wm = wantMask[col];
-        let tokS, tokE, isQ = false;
-        if (c === 39 || c === 34) {
-            isQ = true;
-            tokS = ++i;
-            while (i < n && s.charCodeAt(i) !== c) i++;
-            tokE = i;
-            if (i < n) i++;
-        } else {
-            tokS = i;
-            while (i < n && s.charCodeAt(i) > 32) i++;
-            tokE = i;
+    function _extractCifLoopMetadata(loops, structConn, chemCompBondMap, chemCompMap, smallEntities) {
+        const getLoop = (name) => loops.find(([cols]) => cols.includes(name));
+
+        const structConnL = loops.find(([cols]) => cols.length && cols[0].startsWith('_struct_conn.'));
+        if (structConnL) {
+            const scCols = structConnL[0], scRows = structConnL[1];
+            const ccol_ptnr1_label_asym_id = scCols.indexOf('_struct_conn.ptnr1_label_asym_id');
+            const ccol_ptnr1_auth_asym_id = scCols.indexOf('_struct_conn.ptnr1_auth_asym_id');
+            const ccol_ptnr1_label_seq_id = scCols.indexOf('_struct_conn.ptnr1_label_seq_id');
+            const ccol_ptnr1_auth_seq_id = scCols.indexOf('_struct_conn.ptnr1_auth_seq_id');
+            const ccol_ptnr1_label_atom_id = scCols.indexOf('_struct_conn.ptnr1_label_atom_id');
+
+            const ccol_ptnr2_label_asym_id = scCols.indexOf('_struct_conn.ptnr2_label_asym_id');
+            const ccol_ptnr2_auth_asym_id = scCols.indexOf('_struct_conn.ptnr2_auth_asym_id');
+            const ccol_ptnr2_label_seq_id = scCols.indexOf('_struct_conn.ptnr2_label_seq_id');
+            const ccol_ptnr2_auth_seq_id = scCols.indexOf('_struct_conn.ptnr2_auth_seq_id');
+            const ccol_ptnr2_label_atom_id = scCols.indexOf('_struct_conn.ptnr2_label_atom_id');
+
+            const ccol_conn_type_id = scCols.indexOf('_struct_conn.conn_type_id');
+
+            const getCol = (row, labelIdx, authIdx) => {
+                if (labelIdx >= 0 && row[labelIdx] && row[labelIdx] !== '?' && row[labelIdx] !== '.') return row[labelIdx];
+                if (authIdx >= 0 && row[authIdx] && row[authIdx] !== '?' && row[authIdx] !== '.') return row[authIdx];
+                return null;
+            };
+
+            for (const row of scRows) {
+                const type = ccol_conn_type_id >= 0 ? row[ccol_conn_type_id] : 'covale';
+                if (type && (type === 'covale' || type === 'disulf')) {
+                    const chain1 = getCol(row, ccol_ptnr1_label_asym_id, ccol_ptnr1_auth_asym_id);
+                    const seq1 = getCol(row, ccol_ptnr1_label_seq_id, ccol_ptnr1_auth_seq_id);
+                    const atom1 = row[ccol_ptnr1_label_atom_id];
+
+                    const chain2 = getCol(row, ccol_ptnr2_label_asym_id, ccol_ptnr2_auth_asym_id);
+                    const seq2 = getCol(row, ccol_ptnr2_label_seq_id, ccol_ptnr2_auth_seq_id);
+                    const atom2 = row[ccol_ptnr2_label_atom_id];
+
+                    if (chain1 && atom1 && chain2 && atom2) {
+                        structConn.push({
+                            chain1, seq1: parseInt(seq1), atom1,
+                            chain2, seq2: parseInt(seq2), atom2,
+                            type
+                        });
+                    }
+                }
+            }
         }
-        if (wm !== 0) {
-            if (wm === 2) numOut[col] = _parseNumSpan(s, tokS, tokE);
-            else if (wm === 1) out[col] = _readStrTok(s, tokS, tokE, isQ, col, idxRecord);
-            else { st._authA = tokS; st._authB = tokE; }
-        }
-        col++;
-    }
-    return col;
-}
 
-function _extractCifLoopMetadata(loops, structConn, chemCompBondMap, chemCompMap, smallEntities) {
-    const getLoop = (name) => loops.find(([cols]) => cols.includes(name));
+        const chemCompBondL = loops.find(([cols]) => cols.length && cols[0].startsWith('_chem_comp_bond.'));
+        if (chemCompBondL) {
+            const ccbCols = chemCompBondL[0], ccbRows = chemCompBondL[1];
+            const ccol_comp_id = ccbCols.indexOf('_chem_comp_bond.comp_id');
+            const ccol_atom_id_1 = ccbCols.indexOf('_chem_comp_bond.atom_id_1');
+            const ccol_atom_id_2 = ccbCols.indexOf('_chem_comp_bond.atom_id_2');
+            const ccol_value_order = ccbCols.indexOf('_chem_comp_bond.value_order');
+            const ccol_pdbx_value_order = ccbCols.indexOf('_chem_comp_bond.pdbx_value_order');
 
-    const structConnL = getLoop('_struct_conn.id');
-    if (structConnL) {
-        const scCols = structConnL[0], scRows = structConnL[1];
-        const ccol_ptnr1_label_asym_id = scCols.indexOf('_struct_conn.ptnr1_label_asym_id');
-        const ccol_ptnr1_auth_asym_id = scCols.indexOf('_struct_conn.ptnr1_auth_asym_id');
-        const ccol_ptnr1_label_seq_id = scCols.indexOf('_struct_conn.ptnr1_label_seq_id');
-        const ccol_ptnr1_auth_seq_id = scCols.indexOf('_struct_conn.ptnr1_auth_seq_id');
-        const ccol_ptnr1_label_atom_id = scCols.indexOf('_struct_conn.ptnr1_label_atom_id');
+            for (const row of ccbRows) {
+                const compId = row[ccol_comp_id];
+                const atom1 = row[ccol_atom_id_1];
+                const atom2 = row[ccol_atom_id_2];
 
-        const ccol_ptnr2_label_asym_id = scCols.indexOf('_struct_conn.ptnr2_label_asym_id');
-        const ccol_ptnr2_auth_asym_id = scCols.indexOf('_struct_conn.ptnr2_auth_asym_id');
-        const ccol_ptnr2_label_seq_id = scCols.indexOf('_struct_conn.ptnr2_label_seq_id');
-        const ccol_ptnr2_auth_seq_id = scCols.indexOf('_struct_conn.ptnr2_auth_seq_id');
-        const ccol_ptnr2_label_atom_id = scCols.indexOf('_struct_conn.ptnr2_label_atom_id');
+                const orderStr = (ccol_pdbx_value_order >= 0 && row[ccol_pdbx_value_order] && row[ccol_pdbx_value_order] !== '?')
+                    ? row[ccol_pdbx_value_order]
+                    : (ccol_value_order >= 0 ? row[ccol_value_order] : 'SING');
 
-        const ccol_conn_type_id = scCols.indexOf('_struct_conn.conn_type_id');
+                if (compId && atom1 && atom2) {
+                    if (!chemCompBondMap.has(compId)) {
+                        chemCompBondMap.set(compId, []);
+                    }
+                    let order = 1;
+                    const orderUpper = String(orderStr).toUpperCase();
+                    if (orderUpper.includes('DOUB')) order = 2;
+                    else if (orderUpper.includes('TRIP')) order = 3;
+                    else if (orderUpper.includes('AROM')) order = 1;
 
-        const getCol = (row, labelIdx, authIdx) => {
-            if (labelIdx >= 0 && row[labelIdx] && row[labelIdx] !== '?' && row[labelIdx] !== '.') return row[labelIdx];
-            if (authIdx >= 0 && row[authIdx] && row[authIdx] !== '?' && row[authIdx] !== '.') return row[authIdx];
-            return null;
-        };
-
-        for (const row of scRows) {
-            const type = ccol_conn_type_id >= 0 ? row[ccol_conn_type_id] : 'covale';
-            if (type && (type === 'covale' || type === 'disulf')) {
-                const chain1 = getCol(row, ccol_ptnr1_label_asym_id, ccol_ptnr1_auth_asym_id);
-                const seq1 = getCol(row, ccol_ptnr1_label_seq_id, ccol_ptnr1_auth_seq_id);
-                const atom1 = row[ccol_ptnr1_label_atom_id];
-
-                const chain2 = getCol(row, ccol_ptnr2_label_asym_id, ccol_ptnr2_auth_asym_id);
-                const seq2 = getCol(row, ccol_ptnr2_label_seq_id, ccol_ptnr2_auth_seq_id);
-                const atom2 = row[ccol_ptnr2_label_atom_id];
-
-                if (chain1 && atom1 && chain2 && atom2) {
-                    structConn.push({
-                        chain1, seq1: parseInt(seq1), atom1,
-                        chain2, seq2: parseInt(seq2), atom2,
-                        type
+                    chemCompBondMap.get(compId).push({
+                        atom1,
+                        atom2,
+                        order
                     });
                 }
             }
         }
-    }
 
-    const chemCompBondL = getLoop('_chem_comp_bond.comp_id');
-    if (chemCompBondL) {
-        const ccbCols = chemCompBondL[0], ccbRows = chemCompBondL[1];
-        const ccol_comp_id = ccbCols.indexOf('_chem_comp_bond.comp_id');
-        const ccol_atom_id_1 = ccbCols.indexOf('_chem_comp_bond.atom_id_1');
-        const ccol_atom_id_2 = ccbCols.indexOf('_chem_comp_bond.atom_id_2');
-        const ccol_value_order = ccbCols.indexOf('_chem_comp_bond.value_order');
-        const ccol_pdbx_value_order = ccbCols.indexOf('_chem_comp_bond.pdbx_value_order');
+        const chemCompL = loops.find(([cols]) => cols.length && cols[0].startsWith('_chem_comp.'));
+        if (chemCompL) {
+            const chemCompCols = chemCompL[0], chemCompRows = chemCompL[1];
+            const ccol_id = chemCompCols.indexOf('_chem_comp.id');
+            const ccol_type = chemCompCols.indexOf('_chem_comp.type');
+            const ccol_mon_nstd = chemCompCols.indexOf('_chem_comp.mon_nstd_flag');
 
-        for (const row of ccbRows) {
-            const compId = row[ccol_comp_id];
-            const atom1 = row[ccol_atom_id_1];
-            const atom2 = row[ccol_atom_id_2];
+            if (ccol_id >= 0 && ccol_type >= 0) {
+                for (const row of chemCompRows) {
+                    const resName = row[ccol_id]?.trim();
+                    const type = row[ccol_type]?.trim();
+                    const mon_nstd = ccol_mon_nstd >= 0 ? row[ccol_mon_nstd]?.trim() : null;
 
-            const orderStr = (ccol_pdbx_value_order >= 0 && row[ccol_pdbx_value_order] && row[ccol_pdbx_value_order] !== '?')
-                ? row[ccol_pdbx_value_order]
-                : (ccol_value_order >= 0 ? row[ccol_value_order] : 'SING');
+                    if (resName && type) {
+                        let mappedType = null;
+                        if (type.includes('RNA linking')) {
+                            mappedType = 'R';
+                        } else if (type.includes('DNA linking')) {
+                            mappedType = 'D';
+                        } else if (type.includes('peptide linking') || type.includes('L-peptide linking')) {
+                            mappedType = 'P';
+                        }
 
-            if (compId && atom1 && atom2) {
-                if (!chemCompBondMap.has(compId)) {
-                    chemCompBondMap.set(compId, []);
-                }
-                let order = 1;
-                const orderUpper = String(orderStr).toUpperCase();
-                if (orderUpper.includes('DOUB')) order = 2;
-                else if (orderUpper.includes('TRIP')) order = 3;
-                else if (orderUpper.includes('AROM')) order = 1;
-
-                chemCompBondMap.get(compId).push({
-                    atom1,
-                    atom2,
-                    order
-                });
-            }
-        }
-    }
-
-    const chemCompL = getLoop('_chem_comp.id');
-    if (chemCompL) {
-        const chemCompCols = chemCompL[0], chemCompRows = chemCompL[1];
-        const ccol_id = chemCompCols.indexOf('_chem_comp.id');
-        const ccol_type = chemCompCols.indexOf('_chem_comp.type');
-        const ccol_mon_nstd = chemCompCols.indexOf('_chem_comp.mon_nstd_flag');
-
-        if (ccol_id >= 0 && ccol_type >= 0) {
-            for (const row of chemCompRows) {
-                const resName = row[ccol_id]?.trim();
-                const type = row[ccol_type]?.trim();
-                const mon_nstd = ccol_mon_nstd >= 0 ? row[ccol_mon_nstd]?.trim() : null;
-
-                if (resName && type) {
-                    let mappedType = null;
-                    if (type.includes('RNA linking')) {
-                        mappedType = 'R';
-                    } else if (type.includes('DNA linking')) {
-                        mappedType = 'D';
-                    } else if (type.includes('peptide linking') || type.includes('L-peptide linking')) {
-                        mappedType = 'P';
+                        const isModified = mon_nstd === 'n' || mon_nstd === 'y' || mon_nstd === 'Y';
+                        chemCompMap.set(resName, { type: mappedType, isModified, originalType: type });
                     }
-
-                    const isModified = mon_nstd === 'n' || mon_nstd === 'y' || mon_nstd === 'Y';
-                    chemCompMap.set(resName, { type: mappedType, isModified, originalType: type });
                 }
             }
         }
-    }
 
-    const SMALL_ENTITY_MONOMERS = 8;
-    const epsL = getLoop('_entity_poly_seq.entity_id');
-    if (epsL) {
-        const c = epsL[0], rows = epsL[1];
-        const ei = c.indexOf('_entity_poly_seq.entity_id');
-        const per = new Map();
-        if (ei >= 0) {
-            for (const r of rows) {
-                const id = r[ei];
-                if (id !== undefined) per.set(id, (per.get(id) || 0) + 1);
+        const SMALL_ENTITY_MONOMERS = 8;
+        const epsL = loops.find(([cols]) => cols.length && cols[0].startsWith('_entity_poly_seq.'));
+        if (epsL) {
+            const c = epsL[0], rows = epsL[1];
+            const ei = c.indexOf('_entity_poly_seq.entity_id');
+            const per = new Map();
+            if (ei >= 0) {
+                for (const r of rows) {
+                    const id = r[ei];
+                    if (id !== undefined) per.set(id, (per.get(id) || 0) + 1);
+                }
+            }
+            for (const [id, n] of per) if (n <= SMALL_ENTITY_MONOMERS) smallEntities.add(id);
+        }
+    }
+    function tokenizeRange(s, from, n) {
+        const toks = [];
+        let i = from;
+        while (i < n) {
+            let c = 0;
+            while (i < n && ((c = s.charCodeAt(i)) === 32 || c === 9 || c === 13 || c === 10)) i++;
+            if (i >= n) break;
+            if (c === 39 || c === 34) {
+                let j = ++i;
+                while (j < n && s.charCodeAt(j) !== c) j++;
+                toks.push(s.slice(i, j));
+                i = j < n ? j + 1 : n;
+            } else {
+                let j = i;
+                while (j < n && (c = s.charCodeAt(j)) !== 32 && c !== 9 && c !== 13 && c !== 10) j++;
+                const t = s.slice(i, j);
+                toks.push((t === '.' || t === '?') ? '' : t);
+                i = j;
             }
         }
-        for (const [id, n] of per) if (n <= SMALL_ENTITY_MONOMERS) smallEntities.add(id);
+        return toks;
     }
+
+    function readItemBlock(text, hit, seenHdrs) {
+        const n = text.length;
+        let e0 = text.indexOf('\n', hit); if (e0 < 0) e0 = n;
+        if (e0 > hit && text.charCodeAt(e0 - 1) === 13) e0--;
+        let hf = hit;
+        while (hf < e0 && (text.charCodeAt(hf) === 32 || text.charCodeAt(hf) === 9)) hf++;
+        if (hf >= e0 || text.charCodeAt(hf) !== 95) return null;
+        const dotPos = text.indexOf('.', hf);
+        if (dotPos <= hf) return null;
+        const catPfx = text.slice(hf, dotPos + 1);
+        let catStart = hit;
+        while (catStart > 0) {
+            const prevEol = text.lastIndexOf('\n', catStart - 2);
+            const above = prevEol < 0 ? 0 : prevEol + 1;
+            let ae = text.indexOf('\n', above); if (ae < 0) ae = n;
+            if (ae > above && text.charCodeAt(ae - 1) === 13) ae--;
+            let q = above;
+            while (q < ae && (text.charCodeAt(q) === 32 || text.charCodeAt(q) === 9)) q++;
+            if (q >= ae || !text.startsWith(catPfx, q)) break;
+            catStart = above;
+        }
+        if (seenHdrs.has(catStart)) return null;
+        seenHdrs.add(catStart);
+        const cols = [], row = [];
+        let cur = catStart;
+        while (cur < n) {
+            let eol = text.indexOf('\n', cur); if (eol < 0) eol = n;
+            const end = (eol > cur && text.charCodeAt(eol - 1) === 13) ? eol - 1 : eol;
+            let q = cur;
+            while (q < end && (text.charCodeAt(q) === 32 || text.charCodeAt(q) === 9)) q++;
+            if (q === end) { cur = eol + 1; continue; }
+            if (!text.startsWith(catPfx, q)) break;
+            seenHdrs.add(cur);
+            let te = q;
+            while (te < end && text.charCodeAt(te) > 32) te++;
+            const tag = text.slice(q, te);
+            cur = eol + 1;
+            let val = '';
+            let rq = te;
+            while (rq < end && (text.charCodeAt(rq) === 32 || text.charCodeAt(rq) === 9)) rq++;
+            if (rq < end) {
+                const toks = tokenizeRange(text, rq, end);
+                if (toks.length) val = toks[0];
+            } else {
+                while (cur < n) {
+                    let e2 = text.indexOf('\n', cur); if (e2 < 0) e2 = n;
+                    const end2 = (e2 > cur && text.charCodeAt(e2 - 1) === 13) ? e2 - 1 : e2;
+                    if (cur < end2 && text.charCodeAt(cur) === 59) {
+                        const parts = [text.slice(cur + 1, end2)];
+                        cur = e2 + 1;
+                        while (cur < n) {
+                            const l3 = cur;
+                            let e3 = text.indexOf('\n', cur); if (e3 < 0) e3 = n;
+                            const end3 = (e3 > l3 && text.charCodeAt(e3 - 1) === 13) ? e3 - 1 : e3;
+                            cur = e3 + 1;
+                            if (l3 < end3 && text.charCodeAt(l3) === 59) break;
+                            parts.push(text.slice(l3, end3));
+                        }
+                        val = parts.join('\n').trim();
+                        break;
+                    }
+                    let vq = cur;
+                    while (vq < end2 && (text.charCodeAt(vq) === 32 || text.charCodeAt(vq) === 9)) vq++;
+                    if (vq === end2) { cur = e2 + 1; continue; }
+                    const vc = text.charCodeAt(vq);
+                    if (vc === 35 || vc === 95 || text.startsWith('loop_', vq) || text.startsWith('data_', vq)) break;
+                    const toks = tokenizeRange(text, vq, end2);
+                    if (toks.length) val = toks[0];
+                    cur = e2 + 1;
+                    break;
+                }
+            }
+            cols.push(tag);
+            row.push(val);
+        }
+        return cols.length ? { loop: [cols, [row]], nextPos: cur } : null;
+    }
+
+    function parseLoopsLight(text, prefixes, maxScanPos) {
+        const n = text.length;
+        const limit = (maxScanPos !== undefined && maxScanPos < n) ? maxScanPos : n;
+        const loops = [];
+        const seenHdrs = new Set();
+        for (const pref of prefixes) {
+            let p = 0;
+            while (p < limit) {
+                let hit = text.indexOf(pref, p);
+                if (hit < 0 || hit >= limit) break;
+                if (hit > 0 && text.charCodeAt(hit - 1) !== 10) {
+                    let k = hit - 1, ls = 0;
+                    while (k >= 0) {
+                        const c = text.charCodeAt(k);
+                        if (c === 10) { ls = k + 1; break; }
+                        if (c !== 32 && c !== 9) { ls = -1; break; }
+                        k--;
+                    }
+                    if (ls < 0) {
+                        const nl = text.indexOf('\n', hit);
+                        p = nl < 0 ? limit : nl + 1;
+                        continue;
+                    }
+                    hit = ls;
+                }
+                if (seenHdrs.has(hit)) {
+                    const nl = text.indexOf('\n', hit);
+                    p = nl < 0 ? limit : nl + 1;
+                    continue;
+                }
+                let blkStart = hit;
+                while (blkStart > 0) {
+                    const prevEol = text.lastIndexOf('\n', blkStart - 2);
+                    const ls = prevEol < 0 ? 0 : prevEol + 1;
+                    let le = text.indexOf('\n', ls); if (le < 0) le = n;
+                    let end = (le > ls && text.charCodeAt(le - 1) === 13) ? le - 1 : le;
+                    let q = ls;
+                    while (q < end && (text.charCodeAt(q) === 32 || text.charCodeAt(q) === 9)) q++;
+                    if (q < end && text.charCodeAt(q) === 95) { blkStart = ls; continue; }
+                    break;
+                }
+                let isLoop = false;
+                if (blkStart > 0) {
+                    const prevEol = text.lastIndexOf('\n', blkStart - 2);
+                    const loopLs = prevEol < 0 ? 0 : prevEol + 1;
+                    if (text.startsWith('loop_', loopLs) || /^\s*loop_\s*$/i.test(text.slice(loopLs, blkStart))) isLoop = true;
+                }
+                if (!isLoop) {
+                    const itemRes = readItemBlock(text, hit, seenHdrs);
+                    if (itemRes) {
+                        if (prefixes.some((px) => itemRes.loop[0][0].startsWith(px))) loops.push(itemRes.loop);
+                        p = itemRes.nextPos;
+                    } else {
+                        const nl = text.indexOf('\n', hit);
+                        p = nl < 0 ? limit : nl + 1;
+                    }
+                    continue;
+                }
+                if (seenHdrs.has(blkStart)) {
+                    const nl = text.indexOf('\n', hit);
+                    p = nl < 0 ? limit : nl + 1;
+                    continue;
+                }
+                seenHdrs.add(blkStart);
+                const cols = [];
+                let cur = blkStart;
+                while (cur < n) {
+                    let eol = text.indexOf('\n', cur); if (eol < 0) eol = n;
+                    let end = (eol > cur && text.charCodeAt(eol - 1) === 13) ? eol - 1 : eol;
+                    let q = cur;
+                    while (q < end && (text.charCodeAt(q) === 32 || text.charCodeAt(q) === 9)) q++;
+                    if (q < end && text.charCodeAt(q) === 95) {
+                        while (end > q && text.charCodeAt(end - 1) <= 32) end--;
+                        cols.push(text.slice(q, end));
+                        cur = eol + 1;
+                    } else break;
+                }
+                if (!cols.length || !prefixes.some((px) => cols[0].startsWith(px))) { p = cur; continue; }
+                const rows = [];
+                let row = [];
+                while (cur < n) {
+                    let eol = text.indexOf('\n', cur); if (eol < 0) eol = n;
+                    let end = (eol > cur && text.charCodeAt(eol - 1) === 13) ? eol - 1 : eol;
+                    const first = cur < end ? text.charCodeAt(cur) : 0;
+                    if (first === 59) {
+                        const parts = [text.slice(cur + 1, end)];
+                        cur = eol + 1;
+                        while (cur < n) {
+                            let e2 = text.indexOf('\n', cur); if (e2 < 0) e2 = n;
+                            const end2 = (e2 > cur && text.charCodeAt(e2 - 1) === 13) ? e2 - 1 : e2;
+                            if (cur < end2 && text.charCodeAt(cur) === 59) { cur = e2 + 1; break; }
+                            parts.push(text.slice(cur, end2));
+                            cur = e2 + 1;
+                        }
+                        row.push(parts.join('\n').trim());
+                        if (row.length >= cols.length) { rows.push(row); row = []; }
+                        continue;
+                    }
+                    let q = cur;
+                    while (q < end && (text.charCodeAt(q) === 32 || text.charCodeAt(q) === 9)) q++;
+                    if (q === end) { cur = eol + 1; continue; }
+                    const qc = text.charCodeAt(q);
+                    if (qc === 35 || qc === 95 || text.startsWith('loop_', q) || text.startsWith('data_', q)) {
+                        if (qc === 35) { cur = eol + 1; break; }
+                        break;
+                    }
+                    const vals = tokenizeRange(text, q, end);
+                    for (let k = 0; k < vals.length; k++) {
+                        row.push(vals[k]);
+                        if (row.length >= cols.length) { rows.push(row); row = []; }
+                    }
+                    cur = eol + 1;
+                }
+                if (row.length > 0 && row.length < cols.length) rows.push(row);
+                loops.push([cols, rows]);
+                p = cur;
+            }
+        }
+        return loops;
+    }
+    return {
+        isWaterCode4: _isWaterCode4,
+        isWaterResName,
+        parseNumSpan: _parseNumSpan,
+        readStrTok: _readStrTok,
+        readCIFAtomFast: _readCIFAtomFast,
+        extractCifLoopMetadata: _extractCifLoopMetadata,
+        tokenizeRange,
+        readItemBlock,
+        parseLoopsLight,
+    };
 }
+const _cifScanner = _py2dmolInitCifScanner();
+const _parseNumSpan = _cifScanner.parseNumSpan;
+const _readStrTok = _cifScanner.readStrTok;
+const _readCIFAtomFast = _cifScanner.readCIFAtomFast;
+const _extractCifLoopMetadata = _cifScanner.extractCifLoopMetadata;
 
 let _CIF_TOK_S = new Int32Array(64);
 let _CIF_TOK_E = new Int32Array(64);
