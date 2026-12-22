@@ -25,8 +25,8 @@ from probe_js import HELPERS  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROBE = os.path.join(ROOT, "_seqconn.html")
-PORT = 9815
-DEBUG_PORT = 9816
+PORT = 0
+DEBUG_PORT = 0
 DIFF = "_traj_diffusion_3chy.pdb"
 CALM = "_traj_1tim.pdb"
 
@@ -121,6 +121,7 @@ for f, args in ((DIFF, ["3CHY.cif", "--diffusion", "--models=16"]),
 
 socketserver.TCPServer.allow_reuse_address = True
 httpd = socketserver.TCPServer(("127.0.0.1", PORT), H)
+PORT = httpd.server_address[1]
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 profile_dir = "/tmp/py2dmol-seqconn"
 chrome, ws = cdp.launch(DEBUG_PORT, profile_dir)

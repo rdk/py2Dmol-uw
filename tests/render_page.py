@@ -37,8 +37,8 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import cdp  # noqa: E402
 
-PORT = 8946
-CDP_PORT = 9346
+PORT = 0
+CDP_PORT = 0
 fails = []
 
 
@@ -119,11 +119,12 @@ IMAGE = """
 def main():
     profile = '/tmp/py2dmol-render-page-%d' % os.getpid()
     httpd = serve(PORT)
+    port = httpd.server_address[1]
     proc, ws = cdp.launch(CDP_PORT, profile)
     try:
         ws.call('Runtime.enable')
         ws.call('Page.enable')
-        ws.call('Page.navigate', url='http://127.0.0.1:%d/render.html' % PORT)
+        ws.call('Page.navigate', url='http://127.0.0.1:%d/render.html' % port)
         cdp.wait_for(ws, "!!(window.py2dmolBatch && window.py2Dmol && "
                          'document.getElementById(\'go\'))', 40,
                      'the page never finished loading')

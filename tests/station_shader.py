@@ -35,8 +35,8 @@ from probe_js import HELPERS  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROBE = os.path.join(ROOT, "_stationshader.html")
-PORT = 9795
-DEBUG_PORT = 9796
+PORT = 0
+DEBUG_PORT = 0
 
 SETUP = """
 window.__ready = false;
@@ -75,6 +75,7 @@ class H(http.server.SimpleHTTPRequestHandler):
 
 socketserver.TCPServer.allow_reuse_address = True
 httpd = socketserver.TCPServer(("127.0.0.1", PORT), H)
+PORT = httpd.server_address[1]
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 profile_dir = "/tmp/py2dmol-stationshader"
 chrome, ws = cdp.launch(DEBUG_PORT, profile_dir)

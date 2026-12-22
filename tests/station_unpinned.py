@@ -38,8 +38,8 @@ from probe_js import HELPERS_BLIT  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROBE = os.path.join(ROOT, "_stationunpinned.html")
-PORT = 9825
-DEBUG_PORT = 9826
+PORT = 0
+DEBUG_PORT = 0
 FILES = sys.argv[1:] or [f for f in ("_traj_1tim.pdb", "_traj_unfold.pdb",
                                      "_traj_1ehz.pdb")
                          if os.path.exists(os.path.join(ROOT, f))]
@@ -141,6 +141,7 @@ class H(http.server.SimpleHTTPRequestHandler):
 
 socketserver.TCPServer.allow_reuse_address = True
 httpd = socketserver.TCPServer(("127.0.0.1", PORT), H)
+PORT = httpd.server_address[1]
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 profile_dir = "/tmp/py2dmol-stationunpinned"
 chrome, ws = cdp.launch(DEBUG_PORT, profile_dir)

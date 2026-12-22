@@ -169,12 +169,11 @@ def main():
     dpr = 1 if backend == "swiftshader" else 2
 
     httpd, http_port = start_server()
-    cdp_port = free_port()
     profile = tempfile.mkdtemp(prefix="py2dmol_showcase_")
     proc = None
     ws = None
     try:
-        proc, ws = cdp.launch(cdp_port, profile, extra_args=extra_args)
+        proc, ws = cdp.launch(0, profile, extra_args=extra_args)
         ws.call("Page.enable")
         ws.call("Runtime.enable")
         ws.call("Page.addScriptToEvaluateOnNewDocument", source=ERROR_TRAP_JS)

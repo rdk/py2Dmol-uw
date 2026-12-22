@@ -32,8 +32,8 @@ from probe_js import HELPERS_BLIT  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROBE = os.path.join(ROOT, "_stationcontrols.html")
-PORT = 9809
-DEBUG_PORT = 9810
+PORT = 0
+DEBUG_PORT = 0
 FILE = sys.argv[1] if len(sys.argv) > 1 else "1UBQ.cif"
 
 # name, property, the value to build at, the value to move to
@@ -173,6 +173,7 @@ class H(http.server.SimpleHTTPRequestHandler):
 
 socketserver.TCPServer.allow_reuse_address = True
 httpd = socketserver.TCPServer(("127.0.0.1", PORT), H)
+PORT = httpd.server_address[1]
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 profile_dir = "/tmp/py2dmol-stationcontrols"
 chrome, ws = cdp.launch(DEBUG_PORT, profile_dir)

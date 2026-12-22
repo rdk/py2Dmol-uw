@@ -7,7 +7,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import cdp
 from probe_js import HELPERS
-PROBE = os.path.join(ROOT, "_scaleindep.html"); PORT = 9871; DEBUG_PORT = 9872
+PROBE = os.path.join(ROOT, "_scaleindep.html"); PORT = 0; DEBUG_PORT = 0
 FILE = sys.argv[1] if len(sys.argv) > 1 else "4HHB.cif"
 SETUP = """
 window.__ready = false;
@@ -74,6 +74,7 @@ class H(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
 socketserver.TCPServer.allow_reuse_address = True
 httpd = socketserver.TCPServer(("127.0.0.1", PORT), H)
+PORT = httpd.server_address[1]
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 prof = "/tmp/py2dmol-scaleindep"
 chrome, ws = cdp.launch(DEBUG_PORT, prof)

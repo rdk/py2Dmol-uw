@@ -24,8 +24,8 @@ import cdp  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROBE = os.path.join(ROOT, "_ssevery.html")
-PORT = 9959
-DEBUG_PORT = 9960
+PORT = 0
+DEBUG_PORT = 0
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"></head><body>
 <div id="v" style="width:360px;height:300px"></div>
@@ -77,6 +77,7 @@ class H(http.server.SimpleHTTPRequestHandler):
 
 socketserver.TCPServer.allow_reuse_address = True
 httpd = socketserver.TCPServer(("127.0.0.1", PORT), H)
+PORT = httpd.server_address[1]
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 profile_dir = "/tmp/py2dmol-ssevery"
 chrome, ws = cdp.launch(DEBUG_PORT, profile_dir)

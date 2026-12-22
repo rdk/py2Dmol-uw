@@ -339,9 +339,10 @@ class H(http.server.SimpleHTTPRequestHandler):
 # taken by another probe is an "Address already in use" for whichever starts
 # second - which the runner reports as FAILED, indistinguishable from a real
 # one. 9787 was tests/style_per_object.py's.
-httpd = socketserver.ThreadingTCPServer(("127.0.0.1", 9799), H)
+httpd = socketserver.ThreadingTCPServer(("127.0.0.1", 0), H)
+_port = httpd.server_address[1]
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
-p, _cdp_prof = cdp.launch_url("http://127.0.0.1:9799/_msapaired.html?f=" + FILE, '/tmp/py2dmol-msapaired', extra_args=['--window-size=1200,900'])
+p, _cdp_prof = cdp.launch_url(f"http://127.0.0.1:{_port}/_msapaired.html?f=" + FILE, '/tmp/py2dmol-msapaired', extra_args=['--window-size=1200,900'])
 end = time.time() + 60
 while not box and time.time() < end:
     time.sleep(0.5)

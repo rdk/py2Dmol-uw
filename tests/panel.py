@@ -33,7 +33,7 @@ from probe_js import HELPERS, DEADLINE, check_js  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import cdp  # noqa: E402
 PROBE = os.path.join(ROOT, '_panel.html')
-PORT = 9726
+PORT = 0
 
 JS = """
 <script>
@@ -147,9 +147,10 @@ class H(http.server.SimpleHTTPRequestHandler):
 socketserver.ThreadingTCPServer.allow_reuse_address = True
 socketserver.ThreadingTCPServer.request_queue_size = 128
 httpd = socketserver.ThreadingTCPServer(("127.0.0.1", PORT), H)
+port = httpd.server_address[1]
 httpd.daemon_threads = True
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
-proc, _cdp_prof = cdp.launch_url(f"http://127.0.0.1:{PORT}/_panel.html", '/tmp/py2dmol-panel', extra_args=['--window-size=1500,1000'])
+proc, _cdp_prof = cdp.launch_url(f"http://127.0.0.1:{port}/_panel.html", '/tmp/py2dmol-panel', extra_args=['--window-size=1500,1000'])
 end = time.time() + DEADLINE
 while not box and time.time() < end:
     time.sleep(0.5)

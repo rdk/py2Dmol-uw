@@ -37,7 +37,7 @@ import cdp  # noqa: E402
 from probe_js import HELPERS_BLIT  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PORT, DEBUG_PORT = 9975, 9976
+PORT, DEBUG_PORT = 0, 0
 PROBE = os.path.join(ROOT, "_stationstickfaces.html")
 TRAJ = "_traj_3ptb.pdb"
 
@@ -128,6 +128,7 @@ http.server.SimpleHTTPRequestHandler.log_message = lambda *a: None
 socketserver.TCPServer.allow_reuse_address = True
 httpd = socketserver.TCPServer(("127.0.0.1", PORT),
                                functools.partial(http.server.SimpleHTTPRequestHandler, directory=ROOT))
+PORT = httpd.server_address[1]
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 chrome = None
 try:

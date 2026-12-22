@@ -40,7 +40,7 @@ from probe_js import HELPERS_BLIT, DEADLINE, check_js  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import cdp  # noqa: E402
-PORT = 9803          # ...its own, see the note in tests/msa_paired_ui.py
+PORT = 0
 
 # viewer.py imports IPython at module scope and the suite's python has none -
 # the same stub tests/minimal_input.py carries, and for the same reason: this
@@ -322,10 +322,11 @@ def serve_and_measure(page_html, tag):
 
     socketserver.ThreadingTCPServer.allow_reuse_address = True
     httpd = socketserver.ThreadingTCPServer(('127.0.0.1', PORT), H)
+    port = httpd.server_address[1]
     httpd.daemon_threads = True
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     prof = '/tmp/py2dmol-selshell-' + tag
-    p, prof = cdp.launch_url(f'http://127.0.0.1:{PORT}/_selshell.html', prof, extra_args=['--window-size=1000,900'])
+    p, prof = cdp.launch_url(f'http://127.0.0.1:{port}/_selshell.html', prof, extra_args=['--window-size=1000,900'])
     end = time.time() + DEADLINE
     while not box and time.time() < end:
         time.sleep(0.4)

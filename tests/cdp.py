@@ -64,6 +64,12 @@ class WS:
             if fin: break
         return json.loads(payload) if payload else {}
 
+    def close(self):
+        try:
+            self.s.close()
+        except Exception:
+            pass
+
     def call(self, method, **params):
         self.id += 1
         mid = self.id
@@ -151,7 +157,7 @@ def _prepare_profile(resolved):
     shutil.rmtree(resolved, ignore_errors=True)
 
 
-def launch(port, profile, extra_args=None):
+def launch(port=0, profile=None, extra_args=None):
     # AN ORPHAN CHROME FROM A CRASHED RUN SQUATS THE DEBUGGING PORT, AND
     # WHAT IT SERVES YOU IS ITS OWN WARM CACHE.
     #
@@ -164,19 +170,35 @@ def launch(port, profile, extra_args=None):
     #
     # The profile directory is unique per probe, so matching on it kills this
     # probe's leftovers and never another lane's browser or the developer's.
+    if profile is None:
+        import tempfile
+        profile = tempfile.mkdtemp(prefix="py2dmol-cdp-")
     resolved, cmd = chrome_args(profile, extra_args=extra_args)
     _prepare_profile(resolved)
     # Insert remote-debugging-port before any trailing caller flags, then open about:blank.
     cmd.insert(cmd.index("--hide-scrollbars") + 1, "--remote-debugging-port=%d" % port)
     cmd.append("about:blank")
     p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    active_port = port
+    active_file = os.path.join(resolved, "DevToolsActivePort")
     end = time.time() + 25
     while time.time() < end:
-        try:
-            js = json.load(urllib.request.urlopen("http://127.0.0.1:%d/json/list" % port))
-            for t in js:
-                if t.get("type") == "page": return p, WS(t["webSocketDebuggerUrl"])
-        except Exception: time.sleep(0.3)
+        if port == 0:
+            try:
+                if os.path.isfile(active_file):
+                    first = open(active_file, encoding="utf-8").readline().strip()
+                    if first.isdigit():
+                        active_port = int(first)
+            except OSError:
+                pass
+        if active_port:
+            try:
+                js = json.load(urllib.request.urlopen("http://127.0.0.1:%d/json/list" % active_port))
+                for t in js:
+                    if t.get("type") == "page": return p, WS(t["webSocketDebuggerUrl"])
+            except Exception:
+                pass
+        time.sleep(0.2)
     p.kill(); raise RuntimeError("no CDP target")
 
 

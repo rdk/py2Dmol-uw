@@ -22,8 +22,8 @@ from probe_js import HELPERS_BLIT  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROBE = os.path.join(ROOT, "_stationintegrated.html")
-PORT = 9805
-DEBUG_PORT = 9806
+PORT = 0
+DEBUG_PORT = 0
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 # 🔴 TWO TRAJECTORIES, AND THE SECOND ONE IS WHY THIS FILE MISSED A REAL BUG.
 # _traj_1tim.pdb BREATHES: it moves every atom a little and its concavities
@@ -201,6 +201,7 @@ if not os.path.exists(os.path.join(ROOT, FILE)):
 
 socketserver.TCPServer.allow_reuse_address = True
 httpd = socketserver.TCPServer(("127.0.0.1", PORT), H)
+PORT = httpd.server_address[1]
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 profile_dir = "/tmp/py2dmol-stationintegrated"
 chrome, ws = cdp.launch(DEBUG_PORT, profile_dir)

@@ -538,10 +538,11 @@ class H(http.server.SimpleHTTPRequestHandler):
 
 
 socketserver.ThreadingTCPServer.allow_reuse_address = True
-httpd = socketserver.ThreadingTCPServer(("127.0.0.1", 9765), H)
+httpd = socketserver.ThreadingTCPServer(("127.0.0.1", 0), H)
+_port = httpd.server_address[1]
 httpd.daemon_threads = True
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
-p, _cdp_prof = cdp.launch_url("http://127.0.0.1:9765/_focusmode.html?f=" + FILE, '/tmp/py2dmol-focusmode', extra_args=['--window-size=1100,900'])
+p, _cdp_prof = cdp.launch_url(f"http://127.0.0.1:{_port}/_focusmode.html?f=" + FILE, '/tmp/py2dmol-focusmode', extra_args=['--window-size=1100,900'])
 # ...WITH ITS OWN BUDGET. Six legs, two structures and a dozen camera flights
 # to wait out: 15 s alone against the shared 30, which the parallel UI lane
 # doubles often enough to fail as "no result posted" - a timeout wearing a

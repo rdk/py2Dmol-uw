@@ -51,8 +51,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import cdp
 from probe_js import HELPERS_BLIT
 PROBE = os.path.join(ROOT, "_diffusionconn.html")
-PORT = 9817
-DEBUG_PORT = 9818
+PORT = 0
+DEBUG_PORT = 0
 FILE = sys.argv[1] if len(sys.argv) > 1 else "_traj_diffusion_3chy.pdb"
 SETUP = """
 window.__ready = false;
@@ -129,6 +129,7 @@ if not os.path.exists(os.path.join(ROOT, FILE)):
 
 socketserver.TCPServer.allow_reuse_address=True
 httpd=socketserver.TCPServer(("127.0.0.1",PORT),H)
+PORT = httpd.server_address[1]
 threading.Thread(target=httpd.serve_forever,daemon=True).start()
 pd="/tmp/py2dmol-diffusionconn"; chrome,ws=cdp.launch(DEBUG_PORT,pd)
 ws.call("Page.enable"); ws.call("Runtime.enable")

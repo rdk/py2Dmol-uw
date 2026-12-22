@@ -21,8 +21,8 @@ from probe_js import HELPERS  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROBE = os.path.join(ROOT, "_animprof.html")
-PORT = 9783
-DEBUG_PORT = 9784
+PORT = 0
+DEBUG_PORT = 0
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 FILE = ARGS[0] if ARGS else "_traj_1tim.pdb"
 STEPS = int(ARGS[1]) if len(ARGS) > 1 else 120
@@ -107,6 +107,7 @@ class H(http.server.SimpleHTTPRequestHandler):
 
 socketserver.TCPServer.allow_reuse_address = True
 httpd = socketserver.TCPServer(("127.0.0.1", PORT), H)
+PORT = httpd.server_address[1]
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
 profile_dir = "/tmp/py2dmol-animprof"

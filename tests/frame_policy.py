@@ -304,10 +304,11 @@ class H(http.server.SimpleHTTPRequestHandler):
 
 
 socketserver.ThreadingTCPServer.allow_reuse_address = True
-httpd = socketserver.ThreadingTCPServer(("127.0.0.1", 9784), H)
+httpd = socketserver.ThreadingTCPServer(("127.0.0.1", 0), H)
+_port = httpd.server_address[1]
 httpd.daemon_threads = True
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
-p, _cdp_prof = cdp.launch_url("http://127.0.0.1:9784/_framepolicy.html", '/tmp/py2dmol-framepolicy', extra_args=['--window-size=900,700'])
+p, _cdp_prof = cdp.launch_url(f"http://127.0.0.1:{_port}/_framepolicy.html", '/tmp/py2dmol-framepolicy', extra_args=['--window-size=900,700'])
 end = time.time() + DEADLINE
 while not box and time.time() < end:
     time.sleep(0.5)

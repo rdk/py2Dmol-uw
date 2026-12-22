@@ -52,7 +52,7 @@ sys.path.insert(0, ROOT)
 import numpy as np  # noqa: E402
 import py2Dmol  # noqa: E402
 
-PORT, DEBUG_PORT = 9975, 9976
+PORT, DEBUG_PORT = 0, 0
 OUT = os.path.join(ROOT, "_livestream")
 os.makedirs(OUT, exist_ok=True)
 
@@ -160,6 +160,7 @@ class H(http.server.SimpleHTTPRequestHandler):
 
 socketserver.TCPServer.allow_reuse_address = True
 srv = socketserver.TCPServer(("127.0.0.1", PORT), H)
+PORT = srv.server_address[1]
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 profile = "/tmp/py2dmol-livestream-prof"
 chrome, ws = cdp.launch(DEBUG_PORT, profile)

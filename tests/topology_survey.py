@@ -32,8 +32,8 @@ from probe_js import HELPERS_BLIT  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROBE = os.path.join(ROOT, "_toposurvey.html")
-PORT = 9807
-DEBUG_PORT = 9808
+PORT = 0
+DEBUG_PORT = 0
 FILE = sys.argv[1] if len(sys.argv) > 1 else "1UBQ.cif"
 
 # name, renderer property, values to sweep, and whether the topological
@@ -152,6 +152,7 @@ class H(http.server.SimpleHTTPRequestHandler):
 
 socketserver.TCPServer.allow_reuse_address = True
 httpd = socketserver.TCPServer(("127.0.0.1", PORT), H)
+PORT = httpd.server_address[1]
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 profile_dir = "/tmp/py2dmol-toposurvey"
 chrome, ws = cdp.launch(DEBUG_PORT, profile_dir)

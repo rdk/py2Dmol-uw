@@ -40,7 +40,7 @@ from probe_js import HELPERS_BLIT  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROBE = os.path.join(ROOT, "_stationtail.html")
-PORT, DEBUG_PORT = 9877, 9878
+PORT, DEBUG_PORT = 0, 0
 TRAJ = "_traj_1tim.pdb"
 
 if not os.path.exists(os.path.join(ROOT, TRAJ)):
@@ -124,6 +124,7 @@ class H(http.server.SimpleHTTPRequestHandler):
 
 socketserver.ThreadingTCPServer.allow_reuse_address = True
 httpd = socketserver.ThreadingTCPServer(('127.0.0.1', PORT), H)
+PORT = httpd.server_address[1]
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 proc = ws = None
 R = {}

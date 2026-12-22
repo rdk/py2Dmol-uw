@@ -20,7 +20,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 
-HELPERS = frozenset({"cdp", "probe_js", "draw_diff", "build", "inventory", "run"})
+HELPERS = frozenset({"cdp", "harness", "probe_js", "draw_diff", "build", "inventory", "run"})
 
 # All legacy Node tests have been fixed or moved to TOOL_SPECS with BUILD_HINTS.
 LEGACY_NODE_NOTES = {}
