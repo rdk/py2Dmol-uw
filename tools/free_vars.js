@@ -615,6 +615,295 @@ if (process.argv.includes('--bundles')) {
     process.exit(0);
 }
 
+function scanRangeAst(acorn, absPath, relFile, fromLine, toLine) {
+    const text = fs.readFileSync(absPath, 'utf8');
+    const ast = acorn.parse(text, {
+        ecmaVersion: 'latest',
+        sourceType: 'script',
+        locations: true,
+    });
+    const inRange = (node) => !!(node && node.loc
+        && node.loc.start.line >= fromLine
+        && node.loc.start.line <= toLine);
+    const overlapsRange = (node) => !!(node && node.loc
+        && node.loc.end.line >= fromLine
+        && node.loc.start.line <= toLine);
+
+    const used = new Set();
+    const declaredInRange = new Set();
+    const declaredOutside = new Set();
+    const windowExports = new Set();
+    collectWindowExports(ast, windowExports);
+
+    const rootScope = new Set();
+    collectVarDecls(ast.body, rootScope);
+    collectLexDecls(ast.body, rootScope);
+
+    // Track per-binding origin: 'in' if declared inside [fromLine, toLine], else 'out'.
+    const makeScope = (names, declNode, fallbackIn) => {
+        const m = new Map();
+        const isIn = fallbackIn !== undefined ? fallbackIn : inRange(declNode);
+        for (const nm of names) m.set(nm, isIn ? 'in' : 'out');
+        return m;
+    };
+
+    const scopeHas = (chain, name) => {
+        for (let i = chain.length - 1; i >= 0; i--) {
+            if (chain[i].has(name)) return chain[i].get(name);
+        }
+        return null;
+    };
+
+    function bindDecls(map, names, isIn) {
+        for (const nm of names) {
+            map.set(nm, isIn ? 'in' : 'out');
+            if (isIn) declaredInRange.add(nm);
+            else declaredOutside.add(nm);
+        }
+    }
+
+    function collectVarDeclsWithOrigin(node, map) {
+        if (!node || typeof node !== 'object') return;
+        if (Array.isArray(node)) {
+            for (const c of node) collectVarDeclsWithOrigin(c, map);
+            return;
+        }
+        if (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression'
+            || node.type === 'ArrowFunctionExpression' || node.type === 'StaticBlock') {
+            return;
+        }
+        if (node.type === 'VariableDeclaration' && node.kind === 'var') {
+            const names = new Set();
+            for (const d of node.declarations) collectPattern(d.id, names);
+            bindDecls(map, names, inRange(node));
+        }
+        for (const k of Object.keys(node)) {
+            if (k === 'type' || k === 'start' || k === 'end' || k === 'loc') continue;
+            collectVarDeclsWithOrigin(node[k], map);
+        }
+    }
+
+    function collectLexDeclsWithOrigin(stmts, map) {
+        if (!Array.isArray(stmts)) return;
+        for (const s of stmts) {
+            if (!s) continue;
+            if (s.type === 'VariableDeclaration' && s.kind !== 'var') {
+                const names = new Set();
+                for (const d of s.declarations) collectPattern(d.id, names);
+                bindDecls(map, names, inRange(s));
+            } else if ((s.type === 'FunctionDeclaration' || s.type === 'ClassDeclaration') && s.id) {
+                bindDecls(map, [s.id.name], inRange(s));
+            }
+        }
+    }
+
+    function recordRef(name, chain, guarded) {
+        if (guarded.has(name) || BUILTINS.has(name) || EXTERNAL_GLOBALS.has(name)) return;
+        const origin = scopeHas(chain, name);
+        if (origin === 'in') return;
+        used.add(name);
+    }
+
+    function walkParamDefaults(pat, chain, guarded, inside) {
+        if (!pat) return;
+        switch (pat.type) {
+            case 'AssignmentPattern':
+                walk(pat.right, chain, guarded, inside);
+                walkParamDefaults(pat.left, chain, guarded, inside);
+                return;
+            case 'ObjectPattern':
+                for (const p of pat.properties) {
+                    if (p.type === 'RestElement') walkParamDefaults(p.argument, chain, guarded, inside);
+                    else {
+                        if (p.computed) walk(p.key, chain, guarded, inside);
+                        walkParamDefaults(p.value, chain, guarded, inside);
+                    }
+                }
+                return;
+            case 'ArrayPattern':
+                for (const e of pat.elements) if (e) walkParamDefaults(e, chain, guarded, inside);
+                return;
+            case 'RestElement':
+                walkParamDefaults(pat.argument, chain, guarded, inside);
+                return;
+        }
+    }
+
+    function walk(node, chain, guarded) {
+        if (!node || typeof node !== 'object') return;
+        if (Array.isArray(node)) {
+            for (const c of node) walk(c, chain, guarded);
+            return;
+        }
+        const inside = inRange(node);
+        // Fast skip for subtrees strictly outside [fromLine, toLine], after
+        // outer scopes have already registered their declarations.
+        if (!overlapsRange(node)) return;
+
+        switch (node.type) {
+            case 'Identifier':
+                if (inside) recordRef(node.name, chain, guarded);
+                return;
+            case 'UnaryExpression':
+                if (node.operator === 'typeof' && node.argument.type === 'Identifier') {
+                    if (inside) guarded.add(node.argument.name);
+                    return;
+                }
+                walk(node.argument, chain, guarded);
+                return;
+            case 'MemberExpression':
+                walk(node.object, chain, guarded);
+                if (node.computed) walk(node.property, chain, guarded);
+                return;
+            case 'Property':
+                if (node.computed) walk(node.key, chain, guarded);
+                walk(node.value, chain, guarded);
+                return;
+            case 'MethodDefinition':
+            case 'PropertyDefinition':
+                if (node.computed) walk(node.key, chain, guarded);
+                walk(node.value, chain, guarded);
+                return;
+            case 'LabeledStatement':
+                walk(node.body, chain, guarded);
+                return;
+            case 'BreakStatement':
+            case 'ContinueStatement':
+            case 'DebuggerStatement':
+            case 'EmptyStatement':
+            case 'Literal':
+            case 'ThisExpression':
+            case 'Super':
+            case 'MetaProperty':
+            case 'PrivateIdentifier':
+                return;
+            case 'VariableDeclaration':
+                for (const d of node.declarations) walk(d.init, chain, guarded);
+                return;
+            case 'FunctionDeclaration':
+            case 'FunctionExpression':
+            case 'ArrowFunctionExpression': {
+                const fnScope = new Map();
+                const fnIn = inRange(node);
+                if (node.type === 'FunctionExpression' && node.id) {
+                    bindDecls(fnScope, [node.id.name], fnIn);
+                }
+                const paramNames = new Set();
+                for (const p of node.params) collectPattern(p, paramNames);
+                bindDecls(fnScope, paramNames, fnIn);
+                const nextChain = [...chain, fnScope];
+                const fnGuarded = new Set(guarded);
+                for (const p of node.params) walkParamDefaults(p, nextChain, fnGuarded, fnIn);
+                collectVarDeclsWithOrigin(node.body, fnScope);
+                if (node.body.type === 'BlockStatement') {
+                    collectLexDeclsWithOrigin(node.body.body, fnScope);
+                    for (const stmt of node.body.body) walk(stmt, nextChain, fnGuarded);
+                } else {
+                    walk(node.body, nextChain, fnGuarded);
+                }
+                return;
+            }
+            case 'BlockStatement': {
+                const blk = new Map();
+                collectLexDeclsWithOrigin(node.body, blk);
+                const nextChain = [...chain, blk];
+                for (const stmt of node.body) walk(stmt, nextChain, guarded);
+                return;
+            }
+            case 'StaticBlock': {
+                const sb = new Map();
+                collectVarDeclsWithOrigin(node.body, sb);
+                collectLexDeclsWithOrigin(node.body, sb);
+                const nextChain = [...chain, sb];
+                const sbGuarded = new Set(guarded);
+                for (const stmt of node.body) walk(stmt, nextChain, sbGuarded);
+                return;
+            }
+            case 'SwitchStatement': {
+                walk(node.discriminant, chain, guarded);
+                const swScope = new Map();
+                for (const c of node.cases) collectLexDeclsWithOrigin(c.consequent, swScope);
+                const nextChain = [...chain, swScope];
+                for (const c of node.cases) {
+                    walk(c.test, nextChain, guarded);
+                    walk(c.consequent, nextChain, guarded);
+                }
+                return;
+            }
+            case 'ForStatement': {
+                const fsScope = new Map();
+                if (node.init && node.init.type === 'VariableDeclaration' && node.init.kind !== 'var') {
+                    const names = new Set();
+                    for (const d of node.init.declarations) collectPattern(d.id, names);
+                    bindDecls(fsScope, names, inRange(node.init));
+                }
+                const nextChain = [...chain, fsScope];
+                walk(node.init, nextChain, guarded);
+                walk(node.test, nextChain, guarded);
+                walk(node.update, nextChain, guarded);
+                walk(node.body, nextChain, guarded);
+                return;
+            }
+            case 'ForInStatement':
+            case 'ForOfStatement': {
+                const fsScope = new Map();
+                if (node.left.type === 'VariableDeclaration') {
+                    if (node.left.kind !== 'var') {
+                        const names = new Set();
+                        for (const d of node.left.declarations) collectPattern(d.id, names);
+                        bindDecls(fsScope, names, inRange(node.left));
+                    }
+                } else {
+                    walk(node.left, chain, guarded);
+                }
+                walk(node.right, chain, guarded);
+                walk(node.body, [...chain, fsScope], guarded);
+                return;
+            }
+            case 'CatchClause': {
+                const cScope = new Map();
+                if (node.param) {
+                    const names = new Set();
+                    collectPattern(node.param, names);
+                    bindDecls(cScope, names, inRange(node));
+                }
+                if (node.body && node.body.body) collectLexDeclsWithOrigin(node.body.body, cScope);
+                const nextChain = [...chain, cScope];
+                for (const stmt of node.body.body) walk(stmt, nextChain, guarded);
+                return;
+            }
+            case 'ClassDeclaration':
+            case 'ClassExpression': {
+                const cScope = new Map();
+                if (node.type === 'ClassExpression' && node.id) {
+                    bindDecls(cScope, [node.id.name], inRange(node));
+                }
+                walk(node.superClass, chain, guarded);
+                walk(node.body, [...chain, cScope], guarded);
+                return;
+            }
+            default:
+                for (const k of Object.keys(node)) {
+                    if (k === 'type' || k === 'start' || k === 'end' || k === 'loc') continue;
+                    walk(node[k], chain, guarded);
+                }
+        }
+    }
+
+    const topScope = new Map();
+    collectVarDeclsWithOrigin(ast.body, topScope);
+    collectLexDeclsWithOrigin(ast.body, topScope);
+    walk(ast, [topScope], new Set());
+
+    const glob = globals();
+    for (const w of windowExports) glob.add(w);
+    const free = [...used].sort();
+    const asGlobal = free.filter((n) => glob.has(n));
+    const asEnclosing = free.filter((n) => !glob.has(n) && declaredOutside.has(n));
+    const unknown = free.filter((n) => !glob.has(n) && !declaredOutside.has(n));
+    return { asEnclosing, asGlobal, unknown };
+}
+
 const file = process.argv[2];
 const from = +process.argv[3];
 const to = +process.argv[4];
@@ -624,25 +913,35 @@ if (!file || !from || !to) {
     process.exit(2);
 }
 
-const lines = fs.readFileSync(path.join(ROOT, file), 'utf8').split('\n');
+const absFile = path.join(ROOT, file);
+const lines = fs.readFileSync(absFile, 'utf8').split('\n');
 if (to > lines.length) {
     console.error(`${file} has ${lines.length} lines; asked for ${to}`);
     process.exit(2);
 }
-const range = strip(lines.slice(from - 1, to).join('\n'));
-// everything OUTSIDE the range, which is what the range could be closing over
-const outside = strip(lines.slice(0, from - 1).concat(lines.slice(to)).join('\n'));
 
-const used = idents(range);
-const here = declared(range);
-const there = declared(outside);
-const glob = globals();
-
-const free = [...used]
-    .filter((n) => !here.has(n) && !KEYWORDS.has(n) && !BUILTINS.has(n)).sort();
-const asGlobal = free.filter((n) => glob.has(n));
-const asEnclosing = free.filter((n) => !glob.has(n) && there.has(n));
-const unknown = free.filter((n) => !glob.has(n) && !there.has(n));
+let asEnclosing, asGlobal, unknown;
+let acornMod = null;
+try {
+    acornMod = require('acorn');
+} catch (_) {
+    acornMod = null;
+}
+if (acornMod) {
+    ({ asEnclosing, asGlobal, unknown } = scanRangeAst(acornMod, absFile, file, from, to));
+} else {
+    const range = strip(lines.slice(from - 1, to).join('\n'));
+    const outside = strip(lines.slice(0, from - 1).concat(lines.slice(to)).join('\n'));
+    const used = idents(range);
+    const here = declared(range);
+    const there = declared(outside);
+    const glob = globals();
+    const free = [...used]
+        .filter((n) => !here.has(n) && !KEYWORDS.has(n) && !BUILTINS.has(n)).sort();
+    asGlobal = free.filter((n) => glob.has(n));
+    asEnclosing = free.filter((n) => !glob.has(n) && there.has(n));
+    unknown = free.filter((n) => !glob.has(n) && !there.has(n));
+}
 
 const wrap = (a) => (a.length ? a.join(', ').replace(/(.{76}[^,]*, )/g, '$1\n  ') : '(none)');
 console.log(`range ${file}:${from}-${to}  (${to - from + 1} lines)\n`);

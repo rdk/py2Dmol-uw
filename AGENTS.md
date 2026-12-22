@@ -60,6 +60,12 @@ python3 tools/bundle.py dev
 python3 tools/bundle.py release
 python3 tools/bundle.py verify
 
+# Navigate symbols, files, tests, and bundle targets deterministically
+node tools/where.js symbol setVisibility
+node tools/where.js file src/core/mol.js
+node tools/where.js test interaction
+node tools/where.js bundle embed
+
 # Extract methods from src/core/mol.js into src/parts/<name>.js (using free_vars.js as pre-flight & bundle gate)
 node tools/free_vars.js src/core/mol.js <fromLine> <toLine>
 python3 tools/extract_part.py <name> <startLine> <endLine> --title "<TITLE>" --allow-free <N>
