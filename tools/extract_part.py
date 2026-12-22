@@ -15,11 +15,11 @@ range can go anywhere. This script refuses a range whose free variables it has
 not been told about, because a clean extraction that throws ReferenceError on
 first use is worse than no extraction.
 
-After it runs, four things still need doing, and tools/bundle.py names all of
-them: add the module to MODULES, add the tag to index.html, add the
-inline read to viewer.py (AFTER core/mol.js's, because those reads prepend),
-and add the file to setup.py. Then add the path to tests/lift.js SOURCES so the
-node tests follow the methods.
+After it runs, update the manifest and test lift list: add the module to
+MODULES and BUNDLES in tools/bundle.py, add the path to tests/lift.js SOURCES
+so the node tests follow the methods, and run `python3 tools/bundle.py dev` to
+regenerate dev.html. Do not commit py2Dmol/resources/bundles/ on a feature
+branch (decision Q2).
 """
 import argparse
 import os
@@ -153,5 +153,5 @@ open(os.path.join(ROOT, path), 'w').write(header + body + footer)
 open(SRC, 'w').write('\n'.join(lines[:a - 1] + lines[b:]))
 print(f'{path}: {len(block)} lines, {n_methods} methods, {n_statics} statics'
       f' ({n_free} free, {n_unres} unresolved)')
-print('now: tools/bundle.py MODULES, the two HTML tags, viewer.py, setup.py,'
-      ' tests/lift.js SOURCES')
+print('now: tools/bundle.py MODULES + BUNDLES, tests/lift.js SOURCES,'
+      ' python3 tools/bundle.py dev')

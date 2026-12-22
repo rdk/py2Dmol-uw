@@ -12,10 +12,10 @@
 //
 //   MUST HANDLE - declared somewhere in this file OUTSIDE the range, and not at
 //     column zero. For core/mol.js that means a local of
-//     `initializePy2DmolViewer`, which is the 16,000-line closure everything
-//     lives in: Vec3, hexToRgb, DEFAULT_CONFIG, every colour table. A mixin
-//     file at module scope cannot see any of them, so each one has to be
-//     hoisted, passed, or recomputed before the range can move.
+//     `initializePy2DmolViewer`, the factory closure enclosing Pseudo3DRenderer
+//     (Vec3, hexToRgb, DEFAULT_CONFIG, colour tables). A mixin file at module
+//     scope cannot see any of them, so each one has to be hoisted, passed, or
+//     recomputed before the range can move.
 //
 //   fine - declared at column zero in one of the manifest's files, so it is a
 //     real global and survives the move. tools/bundle.py is asked which files

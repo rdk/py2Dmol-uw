@@ -78,6 +78,9 @@ const SOURCES = [
     'src/parts/object_api.js',
     'src/parts/colors.js',
     'src/parts/halo.js',
+    'src/parts/focus.js',
+    'src/parts/labels.js',
+    'src/parts/shapes.js',
     'src/core/mol.js',
 ];
 

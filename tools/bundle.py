@@ -47,23 +47,18 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 class Mod:
     """One JavaScript file, and everything that decides who gets it.
 
-    `targets` is which HTML entry points load it. `inlined` is whether
-    viewer.py reads it into the notebook's HTML - which is a different question,
-    because the notebook has no <script src> at all. `minified` follows from
-    `inlined`: a .min.js exists to be inlined and for no other reason.
-
-    `standalone` marks a file that must NEVER be concatenated or inlined.
+    `targets` is which HTML entry points load it. `standalone` marks a file
+    that must NEVER be concatenated or inlined.
     align/align.js is the only one: it starts its Worker by having the worker
     importScripts *itself*, found through document.currentScript.src. With no
     URL of its own that lookup returns '' and it silently runs TM-align on the
     main thread instead - seconds of frozen page, no error.
     """
 
-    def __init__(self, name, path, targets, inlined=False, standalone=False):
+    def __init__(self, name, path, targets, standalone=False):
         self.name = name
         self.path = path
         self.targets = set(targets)
-        self.inlined = inlined
         self.standalone = standalone
 
     @property
@@ -192,6 +187,28 @@ MODULES = [
 #
 # `standalone` modules are never in a bundle: align/align.js starts its Worker
 # by importing its own URL, which a concatenation does not have.
+# Shared named module groups composed into BUNDLES (bundle_paths() emits in
+# MODULES order, so group ordering never changes concatenation output).
+_CORE_COMMON = [
+    'debug', 'math', 'sidechains', 'bonds', 'objstate', 'viewport', 'shadow',
+    'clip', 'focus', 'mol-sidechains', 'capture', 'savepanel', 'multi', 'panel',
+    'selpanel', 'orient', 'camera', 'interaction', 'labels', 'slots',
+    'recording', 'edit', 'object-api', 'colors', 'halo', 'ui', 'plugins', 'mol',
+    'geom-ss', 'geom-sticks', 'geom', 'heatmap', 'plddt',
+]
+_IO_PARSE = ['bcif', 'parse', 'parse-bcif', 'workerpool']
+_GPU_PAINTER = [
+    'paintgl-shaders', 'paintgl-pack', 'paintgl-mesh', 'paintgl-direct',
+    'paintgl',
+]
+_GPU_LAYERS = [
+    'colormaps', 'surface-mesher', 'surface', 'pointcloud', 'shapes',
+    'paintgl-layers-aux', 'paintgl-layers-shaders', 'paintgl-shapes',
+    'paintgl-layers-surface', 'paintgl-layers-points', 'paintgl-layers',
+]
+_APP_MODULES = ['app', 'app-objects', 'app-fetch', 'app-scatter', 'app-session']
+_WEB_EXTRAS = ['gif', 'svg', 'mol-align', 'paint2d', 'scatter', 'seq', 'msa']
+
 BUNDLES = {
     # The notebook: everything a Jupyter cell can reach, panels included.
     #
@@ -210,9 +227,7 @@ BUNDLES = {
     # Worth removing even though it is small, because the notebook bundle is
     # INLINED INTO THE .ipynb, uncompressed, once per show() cell. Bytes here
     # are paid again for every viewer in the document.
-    'notebook': ['debug', 'math', 'sidechains', 'bonds', 'svg', 'objstate', 'viewport', 'shadow', 'clip', 'focus',
-                 'mol-sidechains', 'capture', 'savepanel', 'multi', 'panel', 'selpanel',
-                 'orient', 'camera', 'interaction', 'labels', 'slots', 'recording', 'edit', 'object-api', 'colors', 'halo', 'ui', 'plugins', 'mol', 'geom-ss', 'geom-sticks', 'geom', 'paintgl-shaders', 'paintgl-pack', 'paintgl-mesh', 'paintgl-direct', 'paintgl', 'paint2d', 'heatmap', 'plddt', 'scatter'],
+    'notebook': _CORE_COMMON + ['svg', 'paint2d', 'scatter'] + _GPU_PAINTER,
     # ONE NOTEBOOK BUNDLE, WITH BOTH PAINTERS. There were three - GPU, 2D, and
     # a tube-only one without the cartoon geometry - and they existed for one
     # reason: this file is inlined into the .ipynb, uncompressed, ONCE PER
@@ -234,11 +249,7 @@ BUNDLES = {
     # And a notebook that mixes the two stops paying twice: one gpu=True viewer
     # and one gpu=False used to carry 429 + 384 KB of two different libraries,
     # neither of which could serve the other.
-    'web': ['debug', 'math', 'sidechains', 'bonds', 'bcif', 'parse', 'parse-bcif', 'surface-mesher', 'workerpool', 'gif', 'svg', 'objstate', 'viewport', 'shadow', 'clip', 'focus',
-            'mol-sidechains', 'capture', 'savepanel', 'mol-align', 'multi', 'panel', 'selpanel', 'orient', 'camera', 'interaction', 'colormaps', 'surface', 'pointcloud', 'shapes', 'labels', 'slots', 'recording', 'edit', 'object-api', 'colors', 'halo', 'ui', 'plugins', 'mol',
-            'geom-ss', 'geom-sticks', 'geom', 'paint2d', 'paintgl-shaders', 'paintgl-pack', 'paintgl-mesh', 'paintgl-direct', 'paintgl', 'paintgl-layers-aux', 'paintgl-layers-shaders', 'paintgl-shapes', 'paintgl-layers-surface', 'paintgl-layers-points', 'paintgl-layers', 'heatmap', 'plddt', 'scatter', 'seq', 'msa',
-            'app', 'app-objects', 'app-fetch', 'app-scatter',
-            'app-session'],
+    'web': _CORE_COMMON + _IO_PARSE + _GPU_PAINTER + _GPU_LAYERS + _WEB_EXTRAS + _APP_MODULES,
     # ONE PAINTER PER BUNDLE, AND OUTSIDE THE WEBSITE IT IS THE GPU.
     #
     # The website keeps both and a toggle; everything else picks one and has no
@@ -286,9 +297,7 @@ BUNDLES = {
     # a capability in the bundle no interface reaches.
     # 15 KB minified, 6 KB gzipped over the wire, and it registers a global and
     # does nothing at all until a host page provides #heatmapContainer.
-    'embed': ['debug', 'math', 'sidechains', 'bonds', 'bcif', 'parse', 'parse-bcif', 'surface-mesher', 'workerpool', 'objstate', 'viewport', 'shadow', 'clip', 'focus',
-              'mol-sidechains', 'capture', 'savepanel', 'multi', 'panel', 'selpanel',
-              'orient', 'camera', 'interaction', 'colormaps', 'surface', 'pointcloud', 'shapes', 'labels', 'slots', 'recording', 'edit', 'object-api', 'colors', 'halo', 'ui', 'embed', 'plugins', 'mol', 'geom-ss', 'geom-sticks', 'geom', 'paintgl-shaders', 'paintgl-pack', 'paintgl-mesh', 'paintgl-direct', 'paintgl', 'paintgl-layers-aux', 'paintgl-layers-shaders', 'paintgl-shapes', 'paintgl-layers-surface', 'paintgl-layers-points', 'paintgl-layers', 'heatmap', 'plddt'],
+    'embed': _CORE_COMMON + _IO_PARSE + _GPU_PAINTER + _GPU_LAYERS + ['embed'],
     # ...and the same embed drawn on the CPU. THE SECOND ARTEFACT THAT EARNS ITS
     # KEEP, where embed-tube did not: it draws the same picture from the same
     # geometry - one geometry, two painters - so nothing is given up but speed on
@@ -299,10 +308,7 @@ BUNDLES = {
     #
     # NOT A FALLBACK. Neither bundle has anything behind it; parts/embed.js asks
     # which painter is present and refuses a request for the other one.
-    'embed.cpu': ['debug', 'math', 'sidechains', 'bonds', 'bcif', 'parse', 'parse-bcif', 'workerpool', 'objstate', 'svg', 'viewport', 'shadow',
-                  'clip', 'focus', 'mol-sidechains', 'capture', 'savepanel', 'multi',
-                  'panel', 'selpanel', 'orient', 'camera', 'interaction', 'labels', 'slots', 'recording', 'edit', 'object-api', 'colors', 'halo', 'ui', 'embed', 'plugins', 'mol', 'geom-ss', 'geom-sticks', 'geom', 'paint2d',
-                  'heatmap', 'plddt'],
+    'embed.cpu': _CORE_COMMON + _IO_PARSE + ['svg', 'paint2d', 'embed'],
     # THE WEBSITE, PLUS THE EMBED API. Set-for-set this is exactly `web` plus
     # ONE module - parts/embed.js - so a page gets the whole app (the panels,
     # the sessions, the ingestion) AND can call py2Dmol.show / frameFromText /
@@ -343,11 +349,7 @@ BUNDLES = {
     # method mol-align adds throws until that second script is loaded. This is
     # the one bundle whose page needs two <script> tags, and it is the same two
     # index.html has.
-    'full': ['debug', 'math', 'sidechains', 'bonds', 'bcif', 'parse', 'parse-bcif', 'surface-mesher', 'workerpool', 'gif', 'svg', 'objstate', 'viewport', 'shadow', 'clip', 'focus',
-             'mol-sidechains', 'capture', 'savepanel', 'mol-align', 'multi', 'panel', 'selpanel', 'orient', 'camera', 'interaction', 'colormaps', 'surface', 'pointcloud', 'shapes', 'labels', 'slots', 'recording', 'edit', 'object-api', 'colors', 'halo', 'ui', 'embed', 'plugins', 'mol',
-             'geom-ss', 'geom-sticks', 'geom', 'paint2d', 'paintgl-shaders', 'paintgl-pack', 'paintgl-mesh', 'paintgl-direct', 'paintgl', 'paintgl-layers-aux', 'paintgl-layers-shaders', 'paintgl-shapes', 'paintgl-layers-surface', 'paintgl-layers-points', 'paintgl-layers', 'heatmap', 'plddt', 'scatter', 'seq', 'msa',
-             'app', 'app-objects', 'app-fetch', 'app-scatter',
-             'app-session'],
+    'full': _CORE_COMMON + _IO_PARSE + _GPU_PAINTER + _GPU_LAYERS + _WEB_EXTRAS + _APP_MODULES + ['embed'],
 }
 
 BUNDLE_DIR = 'py2Dmol/resources/bundles'
@@ -489,21 +491,6 @@ def inlined_by_viewer():
     """
     src = open(os.path.join(ROOT, 'py2Dmol', 'viewer.py')).read()
     return sorted(set(re.findall(r"""["'](bundles/[^"']+\.min\.js)["']""", src)))
-
-
-def minified_by_runsh():
-    """What tests/run.sh minifies: a list of its own, or None if it delegates.
-
-    None is the right answer and the one this repo gives - run.sh calls
-    `tools/bundle.py minify`, so there is no second list to disagree with. The
-    literal-list branch stays because that is what it used to do, and a revert
-    to it should be caught rather than silently accepted.
-    """
-    src = open(os.path.join(ROOT, 'tests', 'run.sh')).read()
-    if re.search(r'bundle\.py\s+minify', src):
-        return None
-    m = re.search(r'for f in ((?:py2Dmol|src)/[\s\S]*?); do\n\s*npx terser', src)
-    return re.findall(r'(?:py2Dmol|src)/\S+\.js', m.group(1)) if m else []
 
 
 # --- building -----------------------------------------------------------
@@ -1094,6 +1081,29 @@ def check():
             if extra:
                 bad.append(f"tests/lift.js's UTILS names {extra}, which the manifest"
                            " does not have")
+        ms = re.search(r'const SOURCES = \[(.*?)\];', lift, re.S)
+        src_listed = set(re.findall(r"'(src/[\w./-]+\.js)'", ms.group(1) if ms else ''))
+        part_re = re.compile(r'window\.py2dmolMolParts\s*=\s*window\.py2dmolMolParts\s*\|\|\s*\[\]\s*\)\.push\(')
+        want_parts = set()
+        for mod in MODULES:
+            p = os.path.join(ROOT, mod.path)
+            if os.path.isfile(p) and part_re.search(open(p, encoding='utf-8').read()):
+                want_parts.add(mod.path)
+        if not ms:
+            bad.append("tests/lift.js has no SOURCES list where this expects one")
+        else:
+            miss_parts = sorted(want_parts - src_listed)
+            if miss_parts:
+                bad.append(f"tests/lift.js's SOURCES is missing py2dmolMolParts file(s): {miss_parts}")
+        ma = re.search(r'const APP = \[(.*?)\];', lift, re.S)
+        app_listed = set(re.findall(r"'(src/[\w./-]+\.js)'", ma.group(1) if ma else ''))
+        want_app = {mod.path for mod in MODULES if mod.path.startswith('src/app/')}
+        if not ma:
+            bad.append("tests/lift.js has no APP list where this expects one")
+        else:
+            miss_app = sorted(want_app - app_listed)
+            if miss_app:
+                bad.append(f"tests/lift.js's APP is missing src/app file(s): {miss_app}")
 
     # ...every module is in at least one bundle, or is loose, or is standalone,
     # or is web-app-only. A file nobody ships is a file nobody notices rotting.
@@ -1143,15 +1153,9 @@ def check():
     return 1 if bad else 0
 
 
-def minify():
-    """Kept as a name people type; building the bundles is the same job now."""
-    return release()
-
-
 def show():
     for m in MODULES:
-        flags = ' '.join(filter(None, [
-            'inlined' if m.inlined else '', 'standalone' if m.standalone else '']))
+        flags = 'standalone' if m.standalone else ''
         print(f"  {m.name:<12} {m.path:<42} {','.join(sorted(m.targets)):<9} {flags}")
     return 0
 
@@ -1172,4 +1176,4 @@ if __name__ == '__main__':
         if cmd == 'release':
             sys.exit(release(workers))
         sys.exit(verify(fast='--fast' in args, workers=workers))
-    sys.exit({'check': check, 'minify': minify, 'show': show}[cmd]())
+    sys.exit({'check': check, 'show': show}[cmd]())

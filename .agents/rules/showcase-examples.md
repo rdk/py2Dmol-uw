@@ -8,7 +8,7 @@ description: >-
 
 # Showcase Example HTML Rules (`examples/*.html`)
 
-Follow these rules for every multi-control showcase example HTML file in `/mnt/ssd2/uniweave/py2Dmol-uw/examples/`:
+Follow these rules for every multi-control showcase example HTML file in `examples/`:
 
 1. **Theme, Palette Restraint & Rationale**:
    - Start in **Light** theme (`<body class="light">`, white canvas `#ffffff`) with a header Dark/Light toggle (`#btnThemeToggle`).
