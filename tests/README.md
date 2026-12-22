@@ -127,6 +127,7 @@ scripts and the by-hand demonstrations; on anything else it is a question.
 | `cyclic_bench.py` | tool | Build the cyclic-peptide secondary-structure benchmark. |
 | `cyclic_partner.js` | node | A CYCLIC PEPTIDE BOUND TO SOMETHING ELSE MUST NOT LOSE ITS STRANDS. |
 | `default_object.py` | gpu | Which object a viewer opens on when several arrive together. |
+| `dev_loose_load.js` | node | Check dev.html loose-script loading order so top-level exports never fire |
 | `dev_rebuild_light.py` | gpu | The dev page says when the cartoon mesh was rebuilt, and only then. |
 | `diffusion_connectivity.py` | gpu | A SAMPLER TRAJECTORY IS NOT A MOLECULE YET, AND THE DISTANCE TEST KNOWS IT. |
 | `disulfides.py` | gpu | A disulfide comes from the file, and lands on two cysteines. |

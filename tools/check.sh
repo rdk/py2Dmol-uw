@@ -170,43 +170,19 @@ fi
 echo "[5/8] BinaryCIF decoder: the committed file is the recorded one"
 python3 tools/sync_bcif_lite.py verify
 
-echo "[6/8] Packaging & Python core checks"
-python3 tests/packaging.py
-python3 tests/python_core.py
+echo "[6/8] Inventory & test index checks"
+python3 tests/inventory.py --check
+python3 tests/index.py --check
 
-echo "[7/8] Node unit & parity tests"
-node tests/bundles.js
-node tests/surface_mesher.js
-node tests/worker_pool.js
-node tests/camera_state.js
-node tests/host_interface.js
-node tests/viewer_state.js
-node tests/gpu_state.js
-node tests/smoke.js
-node tests/bcif.js
-node tests/parsing_parity.js
-if [ "$FAST" -eq 1 ]; then node tests/loaders.js --fast; else node tests/loaders.js; fi
-
-if [ "$FAST" -eq 0 ]; then
-  echo "[8/8] Headless WebGL2 browser, UI probes & Python live stream checks"
-  python3 tools/ensure_fixtures.py --traj --dest "$ROOT"
-  python3 tests/layers_browser.py
-  python3 tests/showcase_sync_browser.py
-  python3 tests/lifetime_browser.py
-  python3 tests/clip_sync_draws_browser.py
-  python3 tests/live_python.py
-  python3 tests/render_page.py
-  python3 tests/panel.py
-  python3 tests/focus_mode.py
-  python3 tests/station_integrated.py _traj_1tim.pdb
-  if python3 -c "import gemmi" >/dev/null 2>&1; then
-    python3 tests/selection_shells.py
-    python3 tests/python_page.py
-  else
-    echo "  note: skipping selection_shells.py and python_page.py (gemmi not installed in $(command -v python3))"
-  fi
-else
+if [ "$FAST" -eq 1 ]; then
+  echo "[7/8] Gate-fast suite (tests/inventory.py via tests/run.py)"
+  python3 tests/run.py gate-fast --strict
   echo "[8/8] Headless WebGL2 browser & Python live stream checks (skipped via --fast)"
+else
+  echo "[7/8] Preparing trajectory fixtures"
+  python3 tools/ensure_fixtures.py --traj --dest "$ROOT"
+  echo "[8/8] Full gate suite (tests/inventory.py via tests/run.py)"
+  python3 tests/run.py gate --strict --allow-missing-optional gemmi
 fi
 
 if [ "$BENCH" -eq 1 ]; then

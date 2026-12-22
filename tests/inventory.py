@@ -281,20 +281,35 @@ OWNER_GROUPS = {
         "against_baseline",
     },
     "workflow": {
-        "index", "paths", "lift",
+        "index", "paths", "lift", "dev_loose_load",
     },
 }
 
-GATE_ALL = frozenset({
-    "bundles", "surface_mesher", "worker_pool", "camera_state", "host_interface", "viewer_state",
-    "gpu_state", "smoke", "bcif", "parsing_parity", "loaders", "packaging", "python_core",
-    "layers_browser", "showcase_sync_browser", "lifetime_browser", "clip_sync_draws_browser",
-    "live_python", "render_page", "panel", "focus_mode", "selection_shells", "python_page",
-    "station_integrated",
-})
 GATE_FAST = frozenset({
-    "bundles", "surface_mesher", "worker_pool", "camera_state", "host_interface", "smoke", "bcif",
-    "loaders", "packaging",
+    "bundles", "surface_mesher", "worker_pool", "camera_state", "host_interface",
+    "viewer_state", "gpu_state", "smoke", "bcif", "parsing_parity", "loaders",
+    "packaging", "python_core", "interaction", "config", "plugin_seam", "math",
+    "sequence", "copy_selection", "heatmap_resolve", "msa_paired",
+    "cyclic_partner", "dev_loose_load",
+})
+GATE_ALL = GATE_FAST | frozenset({
+    "layers_browser", "showcase_sync_browser", "lifetime_browser",
+    "clip_sync_draws_browser", "live_python", "render_page", "panel",
+    "focus_mode", "selection_shells", "python_page", "station_integrated",
+})
+GATE_FAST_ARGS = {
+    "loaders": ("--fast",),
+}
+# Source-only tests that never read py2Dmol/resources/bundles/.
+NO_BUNDLES_IDS = frozenset({
+    "interaction", "smoke", "sequence", "copy_selection", "sidechain_chain",
+    "covalent_links", "short_peptide", "chain_order", "unknown_nucleotides",
+    "align", "cartoon_station", "station_faces", "math", "config",
+    "msa_paired", "heatmap_resolve", "cyclic_partner", "plugin_seam",
+    "surface_mesher", "camera_state", "bcif", "worker_pool",
+    "gpu_state", "dev_loose_load", "paths", "index", "config_reads",
+    "contacts_forms", "heatmap_auto", "plugin_state", "state_roundtrip",
+    "parse_ligand",
 })
 
 NODE_JS_IDS = (
@@ -304,6 +319,7 @@ NODE_JS_IDS = (
     "math", "config", "msa_paired", "heatmap_resolve", "cyclic_partner",
     "plugin_seam", "surface_mesher", "camera_state", "host_interface", "bcif",
     "worker_pool", "bundles", "loaders", "gpu_state", "parsing_parity", "viewer_state",
+    "dev_loose_load",
 )
 
 NODE_PY_IDS = (
@@ -418,6 +434,7 @@ def _make_entry(tid, filename, lane, command, runtime, extra_args=None):
         "timeout": TIMEOUT_OVERRIDES.get(tid, default_timeout),
         "gate": tid in GATE_ALL,
         "gate_fast": tid in GATE_FAST,
+        "needs_bundles": tid not in NO_BUNDLES_IDS,
         "build_hint": BUILD_HINTS.get(tid),
         "legacy_note": LEGACY_NODE_NOTES.get(tid),
     }
@@ -449,7 +466,10 @@ def _build_tests():
             cmd.extend(["1BBH.cif", "1EHZ.cif"])
         out.append(_make_entry(tid, f"{tid}.py", "ui", cmd, "browser-ui"))
     for tid in GPU_IDS:
-        out.append(_make_entry(tid, f"{tid}.py", "gpu", ["python3", f"tests/{tid}.py"], "browser-gpu"))
+        cmd = ["python3", f"tests/{tid}.py"]
+        if tid == "station_integrated":
+            cmd.append("_traj_1tim.pdb")
+        out.append(_make_entry(tid, f"{tid}.py", "gpu", cmd, "browser-gpu"))
     # Parameterized variants from the serial GPU lane.
     out.append(_make_entry(
         "resize_reuse_1ehz", "resize_reuse.py", "gpu",

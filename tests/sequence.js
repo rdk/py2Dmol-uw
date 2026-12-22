@@ -126,7 +126,14 @@ global.document = {
     dispatchEvent: () => {},
 };
 global.CustomEvent = function CustomEvent(name) { this.name = name; };
-global.requestAnimationFrame = (fn) => { fn(); return 1; };
+// Schedule at most one synchronous frame; nested rAF calls wait for a real tick.
+let _inRaf = false;
+global.requestAnimationFrame = (fn) => {
+    if (_inRaf) return 1;
+    _inRaf = true;
+    try { fn(); } finally { _inRaf = false; }
+    return 1;
+};
 
 eval(fs.readFileSync(path.join(ROOT, 'src/core/debug.js'), 'utf8'));
 eval(fs.readFileSync(path.join(ROOT, 'src/panels/seq.js'), 'utf8'));

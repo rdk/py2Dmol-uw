@@ -32,24 +32,29 @@ def _has_chrome():
         return False, str(e)
 
 
-def _check_prereqs(entry, chrome_ok, chrome_err, node_ok):
-    """Return None when all prerequisites exist, or (reason, rerun_cmd)."""
+def _check_prereqs(entry, chrome_ok, chrome_err, node_ok, allow_missing_optional=()):
+    """Return None when all prerequisites exist, or (reason, rerun_cmd, is_optional_skip)."""
     cmd = entry["command"]
     if not cmd:
-        return ("library module (not directly runnable)", None)
+        return ("library module (not directly runnable)", None, False)
 
     req = entry["restrictions"]["requires"]
     missing = []
+    optional_only = True
     rerun_hint = entry["restrictions"].get("build_hint")
     cmd_str = " ".join(cmd)
 
     if "node" in req and not node_ok:
         missing.append("missing executable: node")
+        optional_only = False
     for mod in ("numpy", "gemmi", "playwright"):
         if mod in req and importlib.util.find_spec(mod) is None:
             missing.append(f"missing python module: {mod}")
+            if mod not in allow_missing_optional:
+                optional_only = False
     if "chrome" in req and not chrome_ok:
         missing.append(f"missing Chrome binary ({chrome_err})")
+        optional_only = False
 
     missing_files = [
         f for f in entry["fixtures"]
@@ -57,18 +62,23 @@ def _check_prereqs(entry, chrome_ok, chrome_err, node_ok):
     ]
     if missing_files:
         missing.append("missing fixture(s): " + ", ".join(missing_files))
+        optional_only = False
 
     if not missing:
         return None
 
     rerun = rerun_hint or cmd_str
-    return "; ".join(missing), rerun
+    return "; ".join(missing), rerun, optional_only
 
 
-def _resolved_command(cmd):
-    resolved = list(cmd)
+def _resolved_command(entry, lane):
+    resolved = list(entry["command"])
     if resolved[0] == "python3":
         resolved[0] = sys.executable
+    if lane == "gate-fast":
+        extra = inventory.GATE_FAST_ARGS.get(entry["id"])
+        if extra:
+            resolved.extend(extra)
     return resolved
 
 
@@ -81,9 +91,9 @@ def _extract_failure_line(out):
     return (lines[-1][:180] if lines else "non-zero exit with no output")
 
 
-def _run_one(entry):
+def _run_one(entry, lane="all"):
     t0 = time.time()
-    cmd = _resolved_command(entry["command"])
+    cmd = _resolved_command(entry, lane)
     timeout = entry["restrictions"]["timeout"]
     try:
         proc = subprocess.run(
@@ -140,13 +150,18 @@ def main(argv=None):
                     help="Test lane to run (default: all)")
     ap.add_argument("--owner", help="Filter by subsystem owner (e.g. loaders, surface, python)")
     ap.add_argument("--only", help="Comma-separated test IDs to run")
+    ap.add_argument("--id", dest="only", help="Alias for --only")
     ap.add_argument("-j", "--jobs", type=int, default=int(os.environ.get("JOBS", "2")),
                     help="Max parallel workers for non-serial tests (default: JOBS env or 2)")
     ap.add_argument("--list", action="store_true", help="List selected tests without running")
+    ap.add_argument("--print-needs-bundles", action="store_true",
+                    help="Print 1 if any selected test reads built bundles, else 0")
     ap.add_argument("--skip-legacy", action="store_true",
                     help="Exclude entries with a documented legacy_note")
     ap.add_argument("--strict", action="store_true",
                     help="Exit non-zero if any selected test is unavailable")
+    ap.add_argument("--allow-missing-optional", default="",
+                    help="Comma-separated optional python modules allowed to skip under --strict (e.g. gemmi)")
     args = ap.parse_args(argv)
 
     inv_errors = inventory.validate()
@@ -156,24 +171,34 @@ def main(argv=None):
         return 2
 
     entries = _select_entries(args)
+    if args.print_needs_bundles:
+        print("1" if any(e["restrictions"].get("needs_bundles", True) for e in entries) else "0")
+        return 0
     if args.list:
         for e in entries:
             mode = "serial" if e["restrictions"]["serial"] else "parallel"
             fix = (" fixtures=" + ",".join(e["fixtures"])) if e["fixtures"] else ""
-            print(f"{e['id']:28s} lane={e['lane']:4s} owner={e['owner']:9s} {mode}{fix}")
+            bnd = "" if e["restrictions"].get("needs_bundles", True) else " no-bundles"
+            print(f"{e['id']:28s} lane={e['lane']:4s} owner={e['owner']:9s} {mode}{bnd}{fix}")
         return 0
 
+    allow_opt = tuple(x.strip() for x in args.allow_missing_optional.split(",") if x.strip())
     node_ok = shutil.which("node") is not None
     need_chrome = any("chrome" in e["restrictions"]["requires"] for e in entries)
     chrome_ok, chrome_err = _has_chrome() if need_chrome else (True, None)
 
     runnable = []
     unavailable = []
+    skipped_optional = []
     for e in entries:
-        blocked = _check_prereqs(e, chrome_ok, chrome_err, node_ok)
+        blocked = _check_prereqs(e, chrome_ok, chrome_err, node_ok, allow_opt)
         if blocked is not None:
-            reason, rerun = blocked
-            unavailable.append((e, reason, rerun))
+            reason, rerun, is_opt = blocked
+            if is_opt and allow_opt:
+                skipped_optional.append((e, reason))
+                print(f"SKIP {e['lane']} {e['id']} (missing optional: {reason})", flush=True)
+            else:
+                unavailable.append((e, reason, rerun))
         else:
             runnable.append(e)
 
@@ -189,7 +214,7 @@ def main(argv=None):
         if all(e["runtime"] in ("node", "python") for e in parallel):
             workers = max(workers, min(4, len(parallel)))
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            futs = [pool.submit(_run_one, e) for e in parallel]
+            futs = [pool.submit(_run_one, e, args.lane) for e in parallel]
             for fut in as_completed(futs):
                 res = fut.result()
                 e = res["entry"]
@@ -202,7 +227,7 @@ def main(argv=None):
 
     # Serial tests (all GPU probes plus colab) run strictly one at a time.
     for e in serial:
-        res = _run_one(e)
+        res = _run_one(e, args.lane)
         if res["ok"]:
             passed.append(res)
             print(f"PASS {e['lane']} {e['id']} ({res['elapsed']:.2f}s)", flush=True)
@@ -212,8 +237,9 @@ def main(argv=None):
 
     total_s = time.time() - t_start
     print()
+    opt_msg = f" skipped_optional={len(skipped_optional)}" if skipped_optional else ""
     print(f"=== SUMMARY ({args.lane}, {total_s:.1f}s): "
-          f"passed={len(passed)} failed={len(failed)} unavailable={len(unavailable)} ===")
+          f"passed={len(passed)} failed={len(failed)} unavailable={len(unavailable)}{opt_msg} ===")
 
     if passed:
         print(f"\nPASSED ({len(passed)}):")
@@ -235,6 +261,11 @@ def main(argv=None):
             print(f"  - {e['id']} [{e['lane']}/{e['owner']}]: {reason}")
             if rerun:
                 print(f"    rerun: {rerun}")
+
+    if skipped_optional:
+        print(f"\nSKIPPED OPTIONAL ({len(skipped_optional)}):")
+        for e, reason in sorted(skipped_optional, key=lambda x: x[0]["id"]):
+            print(f"  - {e['id']} [{e['lane']}/{e['owner']}]: {reason}")
 
     if failed or (args.strict and unavailable):
         return 1
