@@ -62,6 +62,7 @@ HISTORICAL_EM_DASH_ALLOWLIST = {
     "docs/archive/GPU3D_HANDOFF.md",
     "docs/archive/GPU3D_NOTES.md",
     "docs/archive/PERF_NOTES.md",
+    "docs/archive/TEST_HARNESS_NOTES.md",
     "tests/README.md",
     "tests/gpu3d_lab.html",
     "tests/gpu3d_view.html",
