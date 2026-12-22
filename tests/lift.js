@@ -58,6 +58,7 @@ const SOURCES = [
     // parts of Pseudo3DRenderer that live in sibling files - the tests lift
     // their methods exactly as if they were still in the class
     'src/parts/shadow.js',
+    'src/parts/ui_sync.js',
     'src/parts/ui.js',
     'src/parts/multi.js',
     'src/parts/align.js',

@@ -145,6 +145,7 @@ MODULES = [
     Mod('residue-sets', 'src/parts/residue_sets.js', ['web']),
     Mod('frames',     'src/parts/frames.js',     ['web']),
     Mod('style',      'src/parts/style.js',      ['web']),
+    Mod('ui-sync',    'src/parts/ui_sync.js',   ['web']),
     Mod('ui',         'src/parts/ui.js',        ['web']),
     # ...the other wirer. Not on the website, which has the panel; core/mol.js
     # picks between the two on config.embed.
@@ -206,7 +207,7 @@ _CORE_COMMON = [
     'debug', 'math', 'sidechains', 'bonds', 'objstate', 'viewport', 'shadow',
     'clip', 'focus', 'mol-sidechains', 'capture', 'savepanel', 'multi', 'panel',
     'selpanel', 'orient', 'camera', 'interaction', 'labels', 'slots',
-    'recording', 'edit', 'object-api', 'colors', 'halo', 'visibility', 'playback', 'picking', 'controls', 'residue-sets', 'frames', 'style', 'ui', 'plugins', 'mol',
+    'recording', 'edit', 'object-api', 'colors', 'halo', 'visibility', 'playback', 'picking', 'controls', 'residue-sets', 'frames', 'style', 'ui-sync', 'ui', 'plugins', 'mol',
     'geom-ss', 'geom-sticks', 'geom', 'heatmap', 'plddt',
 ]
 _IO_PARSE = ['bcif', 'parse-pdb', 'parse-cif', 'parse', 'parse-bcif', 'workerpool']

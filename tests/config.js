@@ -316,7 +316,8 @@ if (sb.normalizeConfig({ gpu: false }).rendering.gpu !== false) {
 // frame lists above are. `frame_colors` is the one exception BY NAME: it is
 // authoritative rather than a patch and is applied by walking the frames.
 {
-    const uiSrc = fs.readFileSync('src/parts/ui.js', 'utf8');
+    const uiSrc = fs.readFileSync('src/parts/ui.js', 'utf8')
+        + '\n' + fs.readFileSync('src/parts/ui_sync.js', 'utf8');
     const applier = uiSrc.slice(uiSrc.indexOf('const applyMetadataToObject'),
         uiSrc.indexOf('const handleIncrementalStateUpdate'));
     if (!applier) {
@@ -460,7 +461,8 @@ for (const [key, value] of [['shown_objects', ['a', 'b']],
     for (const m of live.matchAll(/viewer_block(?:\["(\w+)"\]|\s*=\s*\{"(\w+)")/g)) {
         pyKeys.add(m[1] || m[2]);
     }
-    const applier = fs.readFileSync('src/parts/ui.js', 'utf8');
+    const applier = fs.readFileSync('src/parts/ui.js', 'utf8')
+        + '\n' + fs.readFileSync('src/parts/ui_sync.js', 'utf8');
     const jsKeys = new Set();
     for (const m of applier.matchAll(/viewerBlock (?:&& '(\w+)' in viewerBlock|&& viewerBlock\.(\w+))/g)) {
         jsKeys.add(m[1] || m[2]);

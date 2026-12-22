@@ -2176,10 +2176,10 @@ t('a CIF text field in an assembly loop is one value', () => {
 });
 
 t('processMailbox forwards viewer block and routes single-frame replace payloads', () => {
-    const ui = L.read('src/parts/ui.js');
+    const ui = L.read('src/parts/ui_sync.js');
     const at = ui.indexOf('const processMailbox = () => {');
-    if (at < 0) throw new Error('processMailbox not found in parts/ui.js');
-    const body = ui.slice(at, ui.indexOf('\n};', at) + 3);
+    if (at < 0) throw new Error('processMailbox not found in parts/ui_sync.js');
+    const body = ui.slice(at, ui.indexOf('\n    };', at) + 7);
     if (!/handleIncrementalStateUpdate\(frames,\s*meta,\s*seq,\s*payload\.viewer\s*\|\|\s*null\)/.test(body)) {
         throw new Error('processMailbox drops payload.viewer when calling handleIncrementalStateUpdate');
     }
