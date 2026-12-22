@@ -583,8 +583,8 @@ t('one translation per selector verb, not one per surface', () => {
     //             could draw a side chain and a notebook could not ask at all,
     //             with view(sidechains=True) carrying the atoms for nothing.
     //             view.show_sidechains() is the door that needed it.
-    const OWNERS = ['src/core/mol.js', 'src/parts/colors.js', 'src/parts/embed.js',
-                    'src/parts/clip.js', 'src/parts/orient.js',
+    const OWNERS = ['src/core/mol.js', 'src/parts/colors.js', 'src/parts/picking.js',
+                    'src/parts/embed.js', 'src/parts/clip.js', 'src/parts/orient.js',
                     'src/parts/focus.js', 'src/parts/sidechains.js'];
     const listed = require('child_process')
         .execSync('python3 tools/bundle.py show', {encoding: 'utf8'});
