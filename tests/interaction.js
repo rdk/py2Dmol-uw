@@ -122,7 +122,7 @@ global.OBJECT_STATE = new Function(
 // orient's rotation solver, scored as shipped
 eval(L.utils.match(
   /function bestViewTargetRotation_relaxed_AUTO[\s\S]*?\n\}\n/)[0]);
-const names=['_inertiaAllowed','_frameOverBudget','smoothAnimationOk','_scheduleSettle','_materialiseSidechains','pickGroupAt','selectionInk','_remapSidechains','_colorPositionFor','_sidechainColorOf','_colorSegmentPosition','_colorForMode','setSidechainColor','_calculatePlddtColors','_segmentElementColor','_calculateSegmentColors','_syncSaveButtonMode','hasBasesFor','setBasesFor','captureOpts','videoFormats','videoFormatOf','videoSizes','_makeVideoSink','hasElementsFor','setElementsFor','forcedSseFor','assignedSseFor','sidechainOwners','elementOwners','elementAt','_elementOwnerOf','_segmentElementHalves','_paintSelectionHalo','_paintOverlays','_paintHoverReadout','hoverSet','_snapshotCleanFrame','clipSlabDefault','clipViewExtent','setClipSlab','clipSlabOn','clipAccepts','clipCoverage','clipFadeWidth','setClipFade','_clipReach','clipSlabForSelection','_applyLookDefaults','autoClip','_autoClipDepth','_autoClipHalf','_refreshAutoClip','residuesWithin','_atomsOfResidues','_isSidechainSegment','backboneHiddenSet','backboneHiddenAt','setBackboneHiddenFor','framingPositions','showAll','resetVisibility','_repaintOverlays','setHover','_calculateSegmentWidthMultiplier','sidechainOwners','hasSidechainsFor','_shadowPairExcluded','_resolveContactToIndices','pickResidueAt','_pickable','beginSelectionPreview','updateSelectionPreview','endSelectionPreview','_invalidateSelectionPreview','_ensurePickProjection','_projectForPicking','_rotateCoords','_computeViewCentre','_gpuWillDraw','_tubeGPUWillTake','_gpuWillTake','_ensureRotated','drawnObjects','_timelineLength','_frameForObject','_drawnStatsKey','_mergedStatsOfFrames','_resolvePlddtData','_resolvedFrame','_transformedFrame','_parkedFrameIndex','setAlignTransform','clearAlignments','anyAlignment','_reapplyAfterAlign','_mergeObjects','_mergeSidechainTables','_hasPlddtData','sourceGroups','shownSidechainSet','sourceOffsetOf','setShownObjects','_applyShownObjects','drawnStats','_mergedStats','_applyMergedVisibility','_applyRecordVisibility','_composeAndApplyMask','_visibleForObject','_syncModelToMask','withSidechainAtoms','_baseCount','ownerOf','mergedObjectSet','writeGroups','localRangeOf','addressesObject','objectPositions','_writeTargets','_positionCount','mergedLigandGroups','ligandGroupsOf','_autoColorFor','chainKeyAt','chainKeyFor','_buildChainIndexMap','selectionForObject','_maskForObject','_saveVisibilityToObjects','_dropMergeState','_selectionAsOwners','_restoreSelectionFromOwners','objectsInSelection','_perObjectEdit','_editOneObject','addObject',];
+const names=['_inertiaAllowed','_frameOverBudget','smoothAnimationOk','_scheduleSettle','_materialiseSidechains','pickGroupAt','selectionInk','_remapSidechains','_colorPositionFor','_sidechainColorOf','_colorSegmentPosition','_colorForMode','setSidechainColor','_calculatePlddtColors','_segmentElementColor','_calculateSegmentColors','_syncSaveButtonMode','hasBasesFor','setBasesFor','captureOpts','videoFormats','videoFormatOf','videoSizes','_makeVideoSink','hasElementsFor','setElementsFor','forcedSseFor','assignedSseFor','sidechainOwners','elementOwners','elementAt','_elementOwnerOf','_segmentElementHalves','_paintSelectionHalo','_paintOverlays','_paintHoverReadout','hoverSet','_snapshotCleanFrame','clipSlabDefault','clipViewExtent','setClipSlab','clipSlabOn','clipAccepts','clipCoverage','clipFadeWidth','setClipFade','_clipReach','clipSlabForSelection','_applyLookDefaults','autoClip','_autoClipDepth','_autoClipHalf','_refreshAutoClip','residuesWithin','_atomsOfResidues','_isSidechainSegment','backboneHiddenSet','backboneHiddenAt','setBackboneHiddenFor','framingPositions','showAll','resetVisibility','_repaintOverlays','setHover','_calculateSegmentWidthMultiplier','hasSidechainsFor','_shadowPairExcluded','_resolveContactToIndices','pickResidueAt','_pickable','beginSelectionPreview','updateSelectionPreview','endSelectionPreview','_invalidateSelectionPreview','_ensurePickProjection','_projectForPicking','_rotateCoords','_computeViewCentre','_gpuWillDraw','_tubeGPUWillTake','_gpuWillTake','_ensureRotated','drawnObjects','_timelineLength','_frameForObject','_drawnStatsKey','_mergedStatsOfFrames','_resolvePlddtData','_resolvedFrame','_transformedFrame','_parkedFrameIndex','setAlignTransform','clearAlignments','anyAlignment','_reapplyAfterAlign','_mergeObjects','_mergeSidechainTables','_hasPlddtData','sourceGroups','shownSidechainSet','sourceOffsetOf','setShownObjects','_applyShownObjects','drawnStats','_mergedStats','_applyMergedVisibility','_applyRecordVisibility','_composeAndApplyMask','_visibleForObject','_syncModelToMask','withSidechainAtoms','_baseCount','ownerOf','mergedObjectSet','writeGroups','localRangeOf','addressesObject','objectPositions','_writeTargets','_positionCount','mergedLigandGroups','ligandGroupsOf','_autoColorFor','chainKeyAt','chainKeyFor','_buildChainIndexMap','selectionForObject','_maskForObject','_saveVisibilityToObjects','_dropMergeState','_selectionAsOwners','_restoreSelectionFromOwners','objectsInSelection','_perObjectEdit','_editOneObject','addObject',];
 const body={};
 for(const nm of names) body[nm]=L.method(nm);
 // ...and the STATICS the lifted methods reach through this.constructor. Only
@@ -9008,14 +9008,8 @@ t('every write to the mask is filed under the objects it describes', () => {
         ['clearAllObjects', /this\.objectsData = (?:Object\.create\(null\)|\{\})/], // clears all objects + live mask
     ];
     for (const [name, probe] of allowed) {
-        const at = src.indexOf('        ' + name + '(');
-        if (at < 0) throw new Error(name + ' is gone');
-        let d = 0; let k = src.indexOf('{', src.indexOf(')', at));
-        for (; k < src.length; k++) {
-            if (src[k] === '{') d++;
-            else if (src[k] === '}' && !--d) break;
-        }
-        if (!probe.test(src.slice(at, k))) {
+        const body = L.method(name);
+        if (!probe.test(body)) {
             throw new Error(name + ' writes the live mask without filing it'
                 + " under the objects it describes");
         }
@@ -9023,12 +9017,18 @@ t('every write to the mask is filed under the objects it describes', () => {
     // ...and nobody else writes it at all
     const writers = [];
     const re = /\n(\s*)(?:this|renderer|r)\.visibilityModel(?:\.positions|\.chains|) = /g;
+    const NOT_OWNER = new Set(['if', 'for', 'while', 'switch', 'catch', 'else', 'do', 'try', 'with', 'function']);
     let m;
     while ((m = re.exec(src))) {
-        // which method is this line inside?
+        // Indent-agnostic owner lookup across mol.js and extracted src/parts/*.js.
         const before = src.slice(0, m.index);
-        const owner = (before.match(/\n        ([A-Za-z_]\w*)\(/g) || []).pop();
-        writers.push(owner ? owner.trim().replace('(', '') : '?');
+        const ownerRe = /(?:^|\n)[ \t]+(?:async\s+)?([A-Za-z_]\w*)\s*\([^)]*\)\s*\{/g;
+        let owner = '?';
+        let om;
+        while ((om = ownerRe.exec(before))) {
+            if (!NOT_OWNER.has(om[1])) owner = om[1];
+        }
+        writers.push(owner);
     }
     const names = new Set(writers);
     for (const n of names) {
@@ -9815,8 +9815,7 @@ t('chain identity carries the object through every path that compares it', () =>
     // THE MASK, and there is one place in it that compares a chain now: the
     // per-object composer. It used to be three - a merged branch, an overlay
     // branch and a plain one - and the bug was one of them reading a bare id.
-    const at = mol.indexOf('_visibleForObject(name, off, end)');
-    const mask = mol.slice(at, mol.indexOf('\n        }\n', at));
+    const mask = L.method('_visibleForObject');
     if (!/st\.chains\.has\(this\.chainKeyAt\(/.test(mask)) {
         throw new Error('the mask no longer filters by chain, or does it with'
             + ' a bare id');
