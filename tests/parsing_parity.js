@@ -21,6 +21,8 @@ const SOURCES = [
     'src/io/sidechains.js',
     'src/io/bonds.js',
     'src/io/bcif.js',
+    'src/io/parse_pdb.js',
+    'src/io/parse_cif.js',
     'src/io/parse.js',
     'src/io/parse_bcif.js',
     'src/io/worker_pool.js',

@@ -127,7 +127,7 @@ function loadEnv(workerMode) {
     };
 
     vm.createContext(ctxObj);
-    for (const rel of ['src/io/math.js', 'src/io/sidechains.js', 'src/io/bonds.js', 'src/io/bcif.js', 'src/io/parse.js', 'src/io/parse_bcif.js', 'src/surface/mesher.js', 'src/cartoon/geom_ss.js', 'src/cartoon/geom_sticks.js', 'src/cartoon/geom.js', 'src/io/worker_pool.js']) {
+    for (const rel of ['src/io/math.js', 'src/io/sidechains.js', 'src/io/bonds.js', 'src/io/bcif.js', 'src/io/parse_pdb.js', 'src/io/parse_cif.js', 'src/io/parse.js', 'src/io/parse_bcif.js', 'src/surface/mesher.js', 'src/cartoon/geom_ss.js', 'src/cartoon/geom_sticks.js', 'src/cartoon/geom.js', 'src/io/worker_pool.js']) {
         vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), ctxObj, { filename: rel });
     }
     return ctxObj;

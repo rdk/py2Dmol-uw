@@ -41,6 +41,8 @@ for (const rel of [
     'src/io/bcif.js',
     'src/core/debug.js',
     'src/io/sidechains.js',
+    'src/io/parse_pdb.js',
+    'src/io/parse_cif.js',
     'src/io/parse.js',
     'src/io/parse_bcif.js',
     'src/surface/mesher.js',

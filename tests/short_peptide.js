@@ -208,7 +208,8 @@ if (nB.length !== SHORT.res.length) {
 // and short enough for the scanner, which is exactly the window this invariant
 // forbids. Mutating SHORT_PEPTIDE_MAX to 20 passes every check above.
 {
-    const src = fs.readFileSync(path.join(ROOT, 'src/io/parse.js'), 'utf8');
+    const src = fs.readFileSync(path.join(ROOT, 'src/io/parse_cif.js'), 'utf8')
+        + '\n' + fs.readFileSync(path.join(ROOT, 'src/io/parse.js'), 'utf8');
     const num = (name) => {
         const m = new RegExp('const ' + name + ' = (\\d+);').exec(src);
         return m ? +m[1] : null;

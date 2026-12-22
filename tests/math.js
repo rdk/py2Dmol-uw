@@ -216,7 +216,7 @@ function orthonormal(M, label, tol) {
 // protein atoms, and a protein residue contributes only its CA, so those ends
 // resolved to nothing. Only metal-to-ligand ever appeared.
 {
-    const src = fs.readFileSync('src/io/parse.js', 'utf8');
+    const src = fs.readFileSync('src/io/parse_cif.js', 'utf8');
     const m = /conn_type_id[\s\S]{0,1600}?if \(type && \(([^)]*)\)\)/.exec(src);
     if (!m) {
         bad('cannot find the _struct_conn type filter in src/io/parse.js');

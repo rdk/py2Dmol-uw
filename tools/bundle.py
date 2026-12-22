@@ -92,6 +92,8 @@ MODULES = [
     # so it precedes both.
     Mod('bonds',      'src/io/bonds.js',                         ['web']),
     Mod('bcif',       'src/io/bcif.js',                          ['web']),
+    Mod('parse-pdb',  'src/io/parse_pdb.js',                     ['web']),
+    Mod('parse-cif',  'src/io/parse_cif.js',                     ['web']),
     Mod('parse',      'src/io/parse.js',                         ['web']),
     Mod('parse-bcif', 'src/io/parse_bcif.js',                    ['web']),
     Mod('surface-mesher', 'src/surface/mesher.js',               ['web']),
@@ -205,7 +207,7 @@ _CORE_COMMON = [
     'recording', 'edit', 'object-api', 'colors', 'halo', 'visibility', 'playback', 'picking', 'controls', 'residue-sets', 'frames', 'style', 'ui', 'plugins', 'mol',
     'geom-ss', 'geom-sticks', 'geom', 'heatmap', 'plddt',
 ]
-_IO_PARSE = ['bcif', 'parse', 'parse-bcif', 'workerpool']
+_IO_PARSE = ['bcif', 'parse-pdb', 'parse-cif', 'parse', 'parse-bcif', 'workerpool']
 _GPU_PAINTER = [
     'paintgl-shaders', 'paintgl-pack', 'paintgl-mesh', 'paintgl-direct',
     'paintgl',
