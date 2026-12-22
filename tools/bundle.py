@@ -136,6 +136,7 @@ MODULES = [
     Mod('object-api', 'src/parts/object_api.js',['web']),
     Mod('colors',     'src/parts/colors.js',    ['web']),
     Mod('halo',       'src/parts/halo.js',      ['web']),
+    Mod('visibility', 'src/parts/visibility.js',['web']),
     Mod('ui',         'src/parts/ui.js',        ['web']),
     # ...the other wirer. Not on the website, which has the panel; core/mol.js
     # picks between the two on config.embed.
@@ -195,7 +196,7 @@ _CORE_COMMON = [
     'debug', 'math', 'sidechains', 'bonds', 'objstate', 'viewport', 'shadow',
     'clip', 'focus', 'mol-sidechains', 'capture', 'savepanel', 'multi', 'panel',
     'selpanel', 'orient', 'camera', 'interaction', 'labels', 'slots',
-    'recording', 'edit', 'object-api', 'colors', 'halo', 'ui', 'plugins', 'mol',
+    'recording', 'edit', 'object-api', 'colors', 'halo', 'visibility', 'ui', 'plugins', 'mol',
     'geom-ss', 'geom-sticks', 'geom', 'heatmap', 'plddt',
 ]
 _IO_PARSE = ['bcif', 'parse', 'parse-bcif', 'workerpool']
