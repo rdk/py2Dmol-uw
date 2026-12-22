@@ -14,8 +14,8 @@ import json
 import math
 import os
 import re
-import urllib.error
-import urllib.request
+import urllib.error  # noqa: F401
+import urllib.request  # noqa: F401
 import uuid
 import importlib.resources
 from typing import Optional, Dict, Any
@@ -25,6 +25,25 @@ import numpy as np
 from IPython.display import display, HTML, Javascript, update_display
 
 from . import resources as py2dmol_resources
+from ._loaders import (
+    add_pdb_into as _add_pdb_into,
+    crowded_ions as _crowded_ions_impl,
+    from_afdb_into as _from_afdb_into,
+    from_pdb_into as _from_pdb_into,
+    get_filepath_from_afdb_id as _get_filepath_from_afdb_id_impl,
+    get_filepath_from_pdb_id as _get_filepath_from_pdb_id_impl,
+    parse_model as _parse_model_impl,
+    parse_pae_json as _parse_pae_json_impl,
+)
+from ._overlays import (
+    contact_form as _contact_form_impl,
+    parse_contact_color as _parse_contact_color_impl,
+    parse_contacts_file as _parse_contacts_file_impl,
+    parse_scatter_csv as _parse_scatter_csv_impl,
+    process_bonds as _process_bonds_impl,
+    process_contacts as _process_contacts_impl,
+    process_scatter as _process_scatter_impl,
+)
 from ._frame_codec import (
     FRAME_ALWAYS,
     FRAME_FIELD_TABLE,
@@ -721,6 +740,21 @@ def _sidechain_atoms(residue):
     return out
 
 
+def _publisher_prop(attr, cast=None):
+    """Build a forwarding property onto ``self._publisher.<attr>``."""
+    def _get(self):
+        return getattr(self._publisher, attr)
+
+    if cast is None:
+        def _set(self, value):
+            setattr(self._publisher, attr, value)
+    else:
+        def _set(self, value):
+            setattr(self._publisher, attr, cast(value))
+
+    return property(_get, _set)
+
+
 class view:
     def __init__(self, size=(400,400), controls=True, box=True,
         color="auto", colorblind=False, ss_palette=None, style="tube", preset=None, smooth=None, thickness=None, sheet_flat=None, pencil=None, arrows=True, base_plates=None, detail=4, fade=0, highlight=None, outline_tint=None,
@@ -1161,21 +1195,8 @@ class view:
         self._capture_sidechains = bool(sidechains)
         self._orient_request = None
 
-    @property
-    def _is_live(self):
-        return self._publisher.is_live
-
-    @_is_live.setter
-    def _is_live(self, value):
-        self._publisher.is_live = bool(value)
-
-    @property
-    def _managed(self):
-        return self._publisher.managed
-
-    @_managed.setter
-    def _managed(self, value):
-        self._publisher.managed = bool(value)
+    _is_live = _publisher_prop("is_live", bool)
+    _managed = _publisher_prop("managed", bool)
 
     @property
     def _live_seq(self):
@@ -1187,117 +1208,20 @@ class view:
         self._publisher.seq = seq_val
         self._publisher._issued_seq = seq_val
 
-    @property
-    def _mailbox_handle(self):
-        return self._publisher.mailbox_handle
-
-    @_mailbox_handle.setter
-    def _mailbox_handle(self, value):
-        self._publisher.mailbox_handle = value
-
-    @property
-    def _latest_output_handle(self):
-        return self._publisher.latest_output_handle
-
-    @_latest_output_handle.setter
-    def _latest_output_handle(self, value):
-        self._publisher.latest_output_handle = value
-
-    @property
-    def _persistence(self):
-        return self._publisher.persistence
-
-    @_persistence.setter
-    def _persistence(self, value):
-        self._publisher.persistence = bool(value)
-
-    @property
-    def _sent_frame_count(self):
-        return self._publisher.sent_frame_count
-
-    @_sent_frame_count.setter
-    def _sent_frame_count(self, value):
-        self._publisher.sent_frame_count = value
-
-    @property
-    def _frame_colors_cache(self):
-        return self._publisher.frame_colors_cache
-
-    @_frame_colors_cache.setter
-    def _frame_colors_cache(self, value):
-        self._publisher.frame_colors_cache = value
-
-    @property
-    def _dirty_frame_colors(self):
-        return self._publisher.dirty_frame_colors
-
-    @_dirty_frame_colors.setter
-    def _dirty_frame_colors(self, value):
-        self._publisher.dirty_frame_colors = value
-
-    @property
-    def _sent_metadata(self):
-        return self._publisher.sent_metadata
-
-    @_sent_metadata.setter
-    def _sent_metadata(self, value):
-        self._publisher.sent_metadata = value
-
-    @property
-    def _sent_clip(self):
-        return self._publisher.sent_clip
-
-    @_sent_clip.setter
-    def _sent_clip(self, value):
-        self._publisher.sent_clip = value
-
-    @property
-    def _sent_shown_objects(self):
-        return self._publisher.sent_shown_objects
-
-    @_sent_shown_objects.setter
-    def _sent_shown_objects(self, value):
-        self._publisher.sent_shown_objects = value
-
-    @property
-    def _sent_focus(self):
-        return self._publisher.sent_focus
-
-    @_sent_focus.setter
-    def _sent_focus(self, value):
-        self._publisher.sent_focus = value
-
-    @property
-    def _sent_sidechains(self):
-        return self._publisher.sent_sidechains
-
-    @_sent_sidechains.setter
-    def _sent_sidechains(self, value):
-        self._publisher.sent_sidechains = int(value)
-
-    @property
-    def _sent_slots(self):
-        return self._publisher.sent_slots
-
-    @_sent_slots.setter
-    def _sent_slots(self, value):
-        self._publisher.sent_slots = value
-
-    @property
-    def _sent_plugins(self):
-        return self._publisher.sent_plugins
-
-    @_sent_plugins.setter
-    def _sent_plugins(self, value):
-        self._publisher.sent_plugins = value
-
-    @property
-    def _sent_plugin_sources(self):
-        return self._publisher.sent_plugin_sources
-
-    @_sent_plugin_sources.setter
-    def _sent_plugin_sources(self, value):
-        self._publisher.sent_plugin_sources = value
+    _mailbox_handle = _publisher_prop("mailbox_handle")
+    _latest_output_handle = _publisher_prop("latest_output_handle")
+    _persistence = _publisher_prop("persistence", bool)
+    _sent_frame_count = _publisher_prop("sent_frame_count")
+    _frame_colors_cache = _publisher_prop("frame_colors_cache")
+    _dirty_frame_colors = _publisher_prop("dirty_frame_colors")
+    _sent_metadata = _publisher_prop("sent_metadata")
+    _sent_clip = _publisher_prop("sent_clip")
+    _sent_shown_objects = _publisher_prop("sent_shown_objects")
+    _sent_focus = _publisher_prop("sent_focus")
+    _sent_sidechains = _publisher_prop("sent_sidechains", int)
+    _sent_slots = _publisher_prop("sent_slots")
+    _sent_plugins = _publisher_prop("sent_plugins")
+    _sent_plugin_sources = _publisher_prop("sent_plugin_sources")
 
     def _apply_frame_state(self, state_attrs: Dict[str, Any]) -> None:
         """Store raw input attributes produced by ``_normalize_frame_input``."""
@@ -1724,362 +1648,32 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
         self._publisher.reset_live_state()
 
     def _parse_contact_color(self, color_str):
-        """
-        Parse color string to RGB dict.
-        Supports color names, hex codes, and rgba format.
-        
-        Args:
-            color_str (str): Color string (name, hex, or rgba)
-            
-        Returns:
-            dict or None: {"r": int, "g": int, "b": int} or None if invalid
-        """
-        if not color_str or not isinstance(color_str, str):
-            return None
-        
-        color_lower = color_str.lower().strip()
-        
-        # Common color names
-        color_names = {
-            'red': {'r': 255, 'g': 0, 'b': 0},
-            'green': {'r': 0, 'g': 255, 'b': 0},
-            'blue': {'r': 0, 'g': 0, 'b': 255},
-            'yellow': {'r': 255, 'g': 255, 'b': 0},
-            'orange': {'r': 255, 'g': 165, 'b': 0},
-            'purple': {'r': 128, 'g': 0, 'b': 128},
-            'cyan': {'r': 0, 'g': 255, 'b': 255},
-            'magenta': {'r': 255, 'g': 0, 'b': 255},
-            'pink': {'r': 255, 'g': 192, 'b': 203},
-            'brown': {'r': 165, 'g': 42, 'b': 42},
-            'black': {'r': 0, 'g': 0, 'b': 0},
-            'white': {'r': 255, 'g': 255, 'b': 255},
-            'gray': {'r': 128, 'g': 128, 'b': 128},
-            'grey': {'r': 128, 'g': 128, 'b': 128}
-        }
-        
-        if color_lower in color_names:
-            return color_names[color_lower]
-        
-        # Hex color (#ff0000 or ff0000)
-        if color_str.startswith('#') or (len(color_str) == 6 and all(c in '0123456789abcdefABCDEF' for c in color_str)):
-            hex_str = color_str[1:] if color_str.startswith('#') else color_str
-            if len(hex_str) == 6:
-                try:
-                    r = int(hex_str[0:2], 16)
-                    g = int(hex_str[2:4], 16)
-                    b = int(hex_str[4:6], 16)
-                    return {'r': r, 'g': g, 'b': b}
-                except ValueError:
-                    return None
-        
-        # RGBA format: rgba(255, 0, 0, 0.8) or rgb(255, 0, 0)
-        rgba_match = re.match(r'rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*[\d.]+)?\)', color_str)
-        if rgba_match:
-            try:
-                r = int(rgba_match.group(1))
-                g = int(rgba_match.group(2))
-                b = int(rgba_match.group(3))
-                return {'r': r, 'g': g, 'b': b}
-            except (ValueError, IndexError):
-                return None
-        
-        return None
+        """Parse color string (name, hex, or rgba) to RGB dict."""
+        return _parse_contact_color_impl(color_str)
 
     def _parse_contacts_file(self, filepath):
-        """
-        Parse .cst contact file.
-        
-        Args:
-            filepath (str): Path to .cst file
-            
-        Returns:
-            list: List of contact arrays
-        """
-        contacts = []
-        try:
-            with open(filepath, 'r') as f:
-                lines = f.readlines()
-            
-            for line in lines:
-                trimmed = line.strip()
-                # Skip empty lines and comment lines (starting with #)
-                if not trimmed or trimmed.startswith('#'):
-                    continue
-                
-                parts = trimmed.split()
-                
-                # Position indices format: "10 50 1.0" or "10 50 1.0 red" (weight is required)
-                if len(parts) >= 3:
-                    try:
-                        idx1 = int(parts[0])
-                        idx2 = int(parts[1])
-                        weight = float(parts[2])
-                        
-                        if weight > 0:
-                            contact = [idx1, idx2, weight]
-                            # Optional color (4th part and beyond)
-                            if len(parts) >= 4:
-                                color_str = ' '.join(parts[3:])  # Join in case color has spaces
-                                color = self._parse_contact_color(color_str)
-                                if color:
-                                    contact.append(color)
-                            contacts.append(contact)
-                            continue
-                    except (ValueError, IndexError):
-                        pass
-                
-                # Chain + residue format: "A 10 B 50 0.5" or "A 10 B 50 0.5 yellow" (weight is required)
-                if len(parts) >= 5:
-                    try:
-                        chain1 = parts[0]
-                        res1 = int(parts[1])
-                        chain2 = parts[2]
-                        res2 = int(parts[3])
-                        weight = float(parts[4])
-                        
-                        if weight > 0:
-                            contact = [chain1, res1, chain2, res2, weight]
-                            # Optional color (6th part and beyond)
-                            if len(parts) >= 6:
-                                color_str = ' '.join(parts[5:])  # Join in case color has spaces
-                                color = self._parse_contact_color(color_str)
-                                if color:
-                                    contact.append(color)
-                            contacts.append(contact)
-                    except (ValueError, IndexError):
-                        pass
-        except Exception as e:
-            print(f"Error parsing contacts file '{filepath}': {e}")
-            return []
-        
-        return contacts
-
-    # WHERE THE COLOUR SITS DEPENDS ON THE FORM, and this is the one table
-    # that says so. A contact is written three ways, and each puts its weight
-    # and its colour in a different slot:
-    #
-    #   [idx1, idx2, weight, color?]                          indices
-    #   [chain1, res1, chain2, res2, weight, color?]          chain + residue
-    #   [{...}, {...}, weight, color?]                        addresses
-    #
-    # src/core/mol.js's _resolveContactToIndices reads exactly these, and it
-    # takes a colour only as an OBJECT - a string there is dropped without a
-    # word. So the string has to be parsed here, at the slot the form names.
+        """Parse .cst contact file into a list of contact arrays."""
+        return _parse_contacts_file_impl(filepath)
 
     def _contact_form(self, contact):
-        """(the colour's index, the two ends) for a contact, or None.
-
-        The ends come back as whatever was written - numbers, chain/residue
-        pairs, or address dicts - because the only thing asked of them here is
-        whether the two are the SAME, which needs no structure to answer.
-        """
-        if not isinstance(contact, (list, tuple, np.ndarray)):
-            return None
-        if isinstance(contact, np.ndarray) and contact.ndim != 1:
-            return None
-        if len(contact) < 3:
-            return None
-        if isinstance(contact[0], (str, np.str_)) and len(contact) >= 5:
-            return 5, ((str(contact[0]), contact[1]), (str(contact[2]), contact[3]))
-        return 3, (contact[0], contact[1])
+        """Return ``(color_slot, (end1, end2))`` for a contact, or None."""
+        return _contact_form_impl(contact)
 
     def _process_contacts(self, contacts):
-        """
-        Process contacts input (filepath string or list of lists).
-
-        Args:
-            contacts: Either a filepath (str) or list of contact arrays
-
-        Returns:
-            list: List of contact arrays, or None if invalid
-        """
-        if contacts is None:
-            return None
-
-        if isinstance(contacts, str):
-            # Filepath - parse it
-            return self._parse_contacts_file(contacts)
-        elif isinstance(contacts, (list, tuple, np.ndarray)):
-            validated = []
-            for contact in contacts:
-                form = self._contact_form(contact)
-                if form is None:
-                    print(f"Warning: Skipping invalid contact: {contact}")
-                    continue
-                slot, (end1, end2) = form
-                if end1 == end2:
-                    print(f"Warning: contact {contact} joins a position to"
-                          " itself, which draws nothing - a contact is a line"
-                          " between two points. To colour one residue, use"
-                          ' add_pdb(..., color={"position": {index: "#hex"}})'
-                          " or set_color(color, position=index).")
-                    continue
-                contact = _to_json_native(list(contact))
-                if len(contact) > slot and isinstance(contact[slot], str):
-                    parsed = self._parse_contact_color(contact[slot])
-                    if parsed:
-                        contact[slot] = parsed
-                    else:
-                        print(f"Warning: contact colour {contact[slot]!r} was not"
-                              " understood - drawing it in the default colour.")
-                        contact = contact[:slot]
-                validated.append(contact)
-            return validated if validated else None
-        else:
-            print(f"Error: contacts must be a filepath (str) or list of lists, got {type(contacts)}")
-            return None
+        """Process contacts input (filepath string or list of lists)."""
+        return _process_contacts_impl(contacts, _to_json_native)
 
     def _parse_scatter_csv(self, filepath):
-        """
-        Parse a CSV file containing scatter plot data.
-
-        Expected format:
-        - First row: header with 2 columns (xlabel, ylabel)
-        - Subsequent rows: x,y numeric data pairs
-
-        Args:
-            filepath (str): Path to CSV file
-
-        Returns:
-            dict: {"data": [[x1, y1], [x2, y2], ...], "xlabel": str, "ylabel": str}
-                  or None if parsing fails
-        """
-        try:
-            with open(filepath, 'r') as f:
-                lines = f.readlines()
-
-            if len(lines) < 2:
-                print(f"Error: CSV file '{filepath}' must have at least a header row and one data row")
-                return None
-
-            # Parse header (first row)
-            header = [h.strip() for h in lines[0].strip().split(',')]
-            if len(header) < 2:
-                print(f"Error: CSV file '{filepath}' must have at least 2 columns")
-                return None
-
-            xlabel = header[0]
-            ylabel = header[1]
-
-            # Parse data rows
-            scatter_data = []
-            for i, line in enumerate(lines[1:], start=2):
-                line = line.strip()
-                if not line:  # Skip empty lines
-                    continue
-
-                values = [v.strip() for v in line.split(',')]
-                if len(values) < 2:
-                    print(f"Warning: Skipping row {i} in '{filepath}' (insufficient columns)")
-                    continue
-
-                try:
-                    x = float(values[0])
-                    y = float(values[1])
-                    scatter_data.append([x, y])
-                except (ValueError, TypeError):
-                    print(f"Warning: Skipping row {i} in '{filepath}' (non-numeric values)")
-                    continue
-
-            if len(scatter_data) == 0:
-                print(f"Error: No valid data points found in CSV file '{filepath}'")
-                return None
-
-            return {
-                "data": scatter_data,
-                "xlabel": xlabel,
-                "ylabel": ylabel
-            }
-
-        except Exception as e:
-            print(f"Error parsing scatter CSV file '{filepath}': {e}")
-            return None
+        """Parse a CSV file containing scatter plot data."""
+        return _parse_scatter_csv_impl(filepath)
 
     def _process_scatter(self, scatter):
-        """
-        Process scatter input (filepath string or list/array of points).
-
-        Args:
-            scatter: Either:
-                - String: filepath to CSV file (returns dict with data, xlabel, ylabel)
-                - List/array: [[x1, y1], [x2, y2], ...] or [(x1, y1), (x2, y2), ...]
-                  (returns list format)
-
-        Returns:
-            dict: {"data": [[x1, y1], ...], "xlabel": str, "ylabel": str} if CSV
-            list: [[x1, y1], ...] if list input
-            None if invalid
-        """
-        if scatter is None:
-            return None
-
-        if isinstance(scatter, str):
-            # Filepath - parse CSV
-            return self._parse_scatter_csv(scatter)
-        elif isinstance(scatter, (list, tuple, np.ndarray)):
-            # List/array of points - validate format
-            validated = []
-            for i, point in enumerate(scatter):
-                if isinstance(point, (list, tuple)) and len(point) >= 2:
-                    try:
-                        x = float(point[0])
-                        y = float(point[1])
-                        validated.append([x, y])
-                    except (ValueError, TypeError):
-                        print(f"Warning: Skipping invalid scatter point at index {i}: {point}")
-                elif isinstance(point, np.ndarray) and point.shape == (2,):
-                    try:
-                        x = float(point[0])
-                        y = float(point[1])
-                        validated.append([x, y])
-                    except (ValueError, TypeError):
-                        print(f"Warning: Skipping invalid scatter point at index {i}: {point}")
-                else:
-                    print(f"Warning: Skipping invalid scatter point at index {i}: {point} (must be [x, y] pair)")
-
-            if len(validated) == 0:
-                print(f"Error: No valid scatter points found in provided data")
-                return None
-
-            return validated
-        else:
-            print(f"Error: scatter must be a filepath (str) or list/array of [x, y] points, got {type(scatter)}")
-            return None
+        """Process scatter input (filepath string or list/array of points)."""
+        return _process_scatter_impl(scatter)
 
     def _process_bonds(self, bonds):
-        """
-        Process bonds input (list of bond pairs).
-
-        Args:
-            bonds: List of bond arrays, where each bond is [idx1, idx2]
-
-        Returns:
-            list: List of validated bond pairs [[idx1, idx2], ...], or None if invalid
-        """
-        if bonds is None:
-            return None
-
-        if not isinstance(bonds, (list, tuple, np.ndarray)):
-            print(f"Error: bonds must be a list of [idx1, idx2] pairs, got {type(bonds)}")
-            return None
-
-        # Validate and process bonds
-        validated_bonds = []
-        for bond in bonds:
-            if isinstance(bond, (list, tuple, np.ndarray)) and len(bond) >= 2:
-                try:
-                    idx1, idx2 = int(bond[0]), int(bond[1])
-                    # Validate indices
-                    if idx1 >= 0 and idx2 >= 0 and idx1 != idx2:
-                        validated_bonds.append([idx1, idx2])
-                    else:
-                        print(f"Warning: Skipping invalid bond {bond} (indices must be non-negative and distinct)")
-                except (ValueError, TypeError):
-                    print(f"Warning: Skipping invalid bond {bond} (indices must be integers)")
-            else:
-                print(f"Warning: Skipping invalid bond format {bond} (expected [idx1, idx2])")
-
-        return validated_bonds if validated_bonds else None
+        """Process bonds input (list of [idx1, idx2] bond pairs)."""
+        return _process_bonds_impl(bonds)
 
     def new_obj(self, name=None, scatter_config=None):
         """Starts a new object for subsequent 'add' calls.
@@ -3352,388 +2946,44 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
             color (str, optional): Color for this structure. Can be a color mode (e.g., "chain", "plddt",
                                   "rainbow", "auto", "entropy", "deepmind") or a literal color (e.g., "red", "#ff0000").
         """
-
-        # Normalize paes: accept a single 2D matrix in addition to a list of matrices.
-        # Distinguishes by checking the depth of nesting:
-        #   paes=matrix        (ndarray/list-of-lists, ndim==2) → wrap as [matrix]
-        #   paes=[m1, m2, ...] (list of 2D matrices, ndim==3)   → keep as-is
-        if paes is not None:
-            try:
-                paes_arr = np.asarray(paes, dtype=float)
-                if paes_arr.ndim == 2:
-                    paes = [paes_arr]
-                elif paes_arr.ndim == 3:
-                    paes = [paes_arr[i] for i in range(paes_arr.shape[0])]
-                # ndim 1 or other: leave as-is; _update will warn when it gets there
-            except (ValueError, TypeError):
-                # Jagged / mixed-size matrices (different chain counts per model).
-                # Try element-wise conversion so each entry becomes a 2D numpy array.
-                paes = [np.asarray(m, dtype=float) for m in paes]
-
-        # Allow passing a 4-letter PDB code directly; fetch if local file is missing
-        if isinstance(filepath, str) and len(filepath) == 4 and filepath.isalnum() and not os.path.exists(filepath):
-            resolved = self._get_filepath_from_pdb_id(filepath)
-            if resolved:
-                filepath = resolved
-        
-        # --- Handle object naming logic FIRST ---
-        create_new_object = False
-        active_obj = None
-        if name is not None:
-            target_obj = self._find_object_by_name(name)
-            if target_obj is not None:
-                self._current_object_data = target_obj["frames"]
-                active_obj = target_obj
-            elif self.objects and self.objects[-1]["name"] != name:
-                create_new_object = True
-        elif not self.objects:
-            create_new_object = True
-
-        if create_new_object or not self.objects:
-            self.new_obj(name, scatter_config=scatter_config)
-            active_obj = self.objects[-1]
-        elif active_obj is None:
-            active_obj = _resolve_current_object(self.objects, self._current_object_data)
-
-        current_obj_name = active_obj["name"]
-
-        # --- Process contacts if provided ---
-        if contacts is not None:
-            processed_contacts = self._process_contacts(contacts)
-            if processed_contacts is not None:
-                active_obj["contacts"] = processed_contacts
-
-        # --- Process scatter if provided ---
-        scatter_data = None
-        scatter_xlabel = None
-        scatter_ylabel = None
-        if scatter is not None:
-            processed_scatter = self._process_scatter(scatter)
-            if processed_scatter is not None:
-                if isinstance(processed_scatter, dict):
-                    # CSV format - extract data and labels
-                    scatter_data = processed_scatter["data"]
-                    scatter_xlabel = processed_scatter["xlabel"]
-                    scatter_ylabel = processed_scatter["ylabel"]
-
-                    # Store labels in object-specific config instead of global config
-                    if (self.config.get("scatter") or {}).get("enabled"):
-                        if active_obj["scatter_config"] is None:
-                            active_obj["scatter_config"] = {}
-                        active_obj["scatter_config"]["xlabel"] = scatter_xlabel
-                        active_obj["scatter_config"]["ylabel"] = scatter_ylabel
-                else:
-                    # List format - just data
-                    scatter_data = processed_scatter
-
-        # --- Load structure ---
-        try:
-            structure = gemmi.read_structure(filepath)
-        except Exception as e:
-            print(f"Error reading structure {filepath}: {e}")
-            return
-
-        chains_set = (
-            {str(chains)} if isinstance(chains, str)
-            else ({str(c) for c in chains} if chains is not None else None)
+        return _add_pdb_into(
+            self,
+            filepath,
+            chains=chains,
+            name=name,
+            paes=paes,
+            align=align,
+            use_biounit=use_biounit,
+            biounit_name=biounit_name,
+            load_ligands=load_ligands,
+            filter_additives=filter_additives,
+            contacts=contacts,
+            scatter=scatter,
+            color=color,
+            scatter_config=scatter_config,
+            maps=maps,
+            gemmi_mod=gemmi,
         )
-        models_to_process = []
-        parse_chains = chains_set
-
-        # --- BIO-UNIT LOGIC ---
-        if use_biounit:
-            if len(structure) == 0:
-                print(f"Warning: Structure {filepath} has no models. Cannot generate biounit.")
-                models_to_process = [] # Will be empty
-            else:
-                assembly_obj = next((a for a in structure.assemblies if a.name == biounit_name), None)
-
-                if assembly_obj:
-                    try:
-                        how_to_name = gemmi.HowToNameCopiedChain.AddNumber
-                        src_models = [model for model in structure]
-                        model_subchains = None
-                        if chains_set is not None and src_models and hasattr(src_models[0], "clone") and hasattr(src_models[0], "remove_chain"):
-                            filtered_models = []
-                            model_subchains = []
-                            for m in src_models:
-                                mc = m.clone()
-                                keep_sub = {
-                                    res.subchain
-                                    for ch in mc
-                                    if ch.name in chains_set
-                                    for res in ch
-                                    if getattr(res, "subchain", "")
-                                }
-                                for cname in [ch.name for ch in mc if ch.name not in chains_set]:
-                                    mc.remove_chain(cname)
-                                filtered_models.append(mc)
-                                model_subchains.append(keep_sub)
-                            src_models = filtered_models
-                            parse_chains = None
-
-                        def _filter_assembly(asm, keep_chains, keep_subchains):
-                            if not (hasattr(gemmi, "Assembly") and hasattr(asm, "generators")):
-                                return asm
-                            fasm = gemmi.Assembly(asm.name)
-                            for attr in ("author_determined", "software_determined", "special_kind", "oligomeric_details"):
-                                if hasattr(asm, attr):
-                                    setattr(fasm, attr, getattr(asm, attr))
-                            for gen in asm.generators:
-                                g_chains = [c for c in gen.chains if c in keep_chains] if gen.chains else []
-                                g_subchains = [s for s in gen.subchains if s in keep_subchains] if gen.subchains else []
-                                if not g_chains and not g_subchains:
-                                    continue
-                                ng = gemmi.Assembly.Gen()
-                                ng.chains = g_chains
-                                ng.subchains = g_subchains
-                                for op in gen.operators:
-                                    ng.operators.append(op)
-                                fasm.generators.append(ng)
-                            return fasm
-
-                        if model_subchains is not None:
-                            built = [
-                                gemmi.make_assembly(
-                                    _filter_assembly(assembly_obj, chains_set, keep_sub),
-                                    model,
-                                    how_to_name,
-                                )
-                                for model, keep_sub in zip(src_models, model_subchains)
-                            ]
-                        else:
-                            built = [gemmi.make_assembly(assembly_obj, model, how_to_name)
-                                     for model in src_models]
-                        def _atoms(m):
-                            return sum(len(res) for ch in m for res in ch)
-                        if built and _atoms(built[0]) > _atoms(src_models[0]):
-                            models_to_process = built
-                        else:
-                            models_to_process = src_models
-                    except Exception as e:
-                        print(f"Warning: Could not generate biounit '{biounit_name}' for {filepath}. Falling back to asymmetric unit. Error: {e}")
-                        models_to_process = [model for model in structure]
-                        parse_chains = chains_set
-                elif structure.assemblies:
-                    print(f"Warning: Biounit '{biounit_name}' not found in {filepath}."
-                          f" Falling back to asymmetric unit.")
-                    models_to_process = [model for model in structure]
-                else:
-                    models_to_process = [model for model in structure]
-
-        # --- ASYMMETRIC UNIT, when asked for with use_biounit=False ---
-        else:
-            models_to_process = [model for model in structure]
-
-        # --- Process all selected models (either the biounit or all ASU models) ---
-        if not models_to_process and len(structure) > 0:
-             print(f"Warning: No models selected or generated for {filepath}, but structure was loaded.")
-
-        added_any = False
-        for i, model in enumerate(models_to_process):
-            (coords, plddts, position_chains, position_types, position_names,
-             residue_numbers, position_elements,
-             sidechain_atoms) = self._parse_model(model, parse_chains, load_ligands=load_ligands,
-                                                  filter_additives=filter_additives)
-
-            if coords:
-                added_any = True
-                coords_np = np.array(coords)
-                plddts_np = np.array(plddts) if plddts else np.full(len(coords), 50.0)
-
-                # Handle case where plddts might be empty from parse
-                if len(coords_np) > 0 and len(plddts_np) != len(coords_np):
-                    plddts_np = np.full(len(coords_np), 50.0)
-
-                # Only add PAE matrix to the first model
-                pae_to_add = paes[i] if paes and i < len(paes) else None
-
-                maps_to_add = None
-                if maps:
-                    maps_to_add = {}
-                    for key, m in maps.items():
-                        if isinstance(m, (list, tuple)) and len(m) == len(models_to_process):
-                            maps_to_add[key] = m[i]
-                        else:
-                            maps_to_add[key] = m
-
-                # Extract scatter point for this model (if scatter data provided)
-                scatter_to_add = scatter_data[i] if scatter_data and i < len(scatter_data) else None
-
-                self.add(coords_np, plddts_np, position_chains, position_types,
-                    pae=pae_to_add,
-                    maps=maps_to_add,
-                    scatter=scatter_to_add,
-                    name=current_obj_name,
-                    align=align,
-                    position_names=position_names,
-                    residue_numbers=residue_numbers,
-                    position_elements=position_elements if any(position_elements) else None,
-                    sidechain_atoms=sidechain_atoms or None,
-                    color=color if i == 0 else None)
-
-        if chains_set is not None and not added_any:
-            print(f"Warning: chains={chains!r} matched no chains in {filepath}; no frames added.")
-
 
     @staticmethod
     def _crowded_ions(model):
-        """Single-atom het residues this model has more than CROWD_ION_COUNT of.
-
-        A ribosome's magnesiums, and nothing that is the subject of a picture:
-        see CROWD_ION_COUNT.
-        """
-        counts = {}
-        for chain in model:
-            for residue in chain:
-                if len(residue) != 1:
-                    counts[residue.name] = -1        # not monoatomic, never crowd
-                elif counts.get(residue.name, 0) >= 0:
-                    counts[residue.name] = counts.get(residue.name, 0) + 1
-        return {k for k, v in counts.items() if v > CROWD_ION_COUNT}
+        """Single-atom het residues this model has more than CROWD_ION_COUNT of."""
+        return _crowded_ions_impl(model, CROWD_ION_COUNT)
 
     def _parse_model(self, model, chains_filter, load_ligands=True, filter_additives=True):
-        """
-        Helper function to parse a gemmi.Model object.
-
-        Returns:
-            tuple: (coords, plddts, position_chains, position_types,
-                    position_names, residue_numbers, position_elements)
-            - residue_numbers: List of PDB residue sequence numbers (one per position)
-            - position_elements: a ligand atom's element; blank at every
-              position that stands for a whole residue rather than an atom
-                              For ligands: multiple positions share the same residue number
-        """
-        coords = []
-        plddts = []
-        # THE IONS THIS MODEL HAS HUNDREDS OF, worked out once before the walk
-        # below rather than per residue - see _crowded_ions.
-        crowded = self._crowded_ions(model) if filter_additives else set()
-        position_chains = []
-        position_types = []
-        position_names = []
-        residue_numbers = []
-        # ONE ENTRY PER POSITION, blank for everything that is not a ligand
-        # atom: a backbone position stands for a whole residue, so "the atom"
-        # there is a fact about the model rather than about the file.
-        position_elements = []
-        # [position, residue name, [[atom, x, y, z, element], ...]] per residue
-        # that has a side chain. Empty unless view(sidechains=True).
-        sidechain_atoms = []
-        for chain in model:
-            if chains_filter is None or chain.name in chains_filter:
-                # Does this chain hold nucleic acid at all? Asked once per
-                # chain, and it is what gates the structural ribose test below.
-                chain_is_nucleic = any(
-                    gemmi.find_tabulated_residue(r.name).is_nucleic_acid()
-                    for r in chain
-                    if gemmi.find_tabulated_residue(r.name) is not None)
-                for residue in chain:
-                    if residue.name == 'HOH':
-                        continue
-
-                    residue_info = gemmi.find_tabulated_residue(residue.name)
-                    is_protein = residue_info.is_amino_acid()
-                    is_nucleic = residue_info.is_nucleic_acid()
-                    # Modified nucleotides (YYG, 5MC, OMG, ...) are tabulated but
-                    # NOT flagged nucleic by gemmi, so they were dropped from the
-                    # chain entirely - 1EHZ lost 3 residues and the backbone broke
-                    # at each one (the gap then read as an over-length bond rather
-                    # than as the missing residue it was). Detect the ribose
-                    # structurally instead: C4' plus O4' plus C1' is a nucleotide
-                    # whatever the residue is called.
-                    # 🔴 ...AND ONLY INSIDE A CHAIN THAT IS ACTUALLY NUCLEIC.
-                    # A ribose is not a nucleotide on its own: SAM, SAH, ATP,
-                    # NAD and FAD all carry one, and a cofactor promoted this
-                    # way collapses to a SINGLE position at its C4' - twenty-
-                    # seven atoms drawn as one sphere, which is what
-                    # "the ligand does not show up" looked like. The test was
-                    # written for modified bases INSIDE an RNA chain (1EHZ's
-                    # YYG, 5MC, OMG, which gemmi tabulates without flagging
-                    # nucleic), and what tells those apart from a cofactor is
-                    # the company they keep. src/io/parse.js has always asked a
-                    # version of this - it wants a known nucleic residue AND
-                    # connectivity - which is why the same file loads correctly
-                    # on the website and as a sphere in a notebook.
-                    if not is_nucleic and not is_protein and chain_is_nucleic:
-                        has = lambda *names: any(nm in residue for nm in names)
-                        if has("C4'", "C4*") and has("O4'", "O4*") and has("C1'", "C1*"):
-                            is_nucleic = True
-
-                    if is_protein:
-                        if 'CA' in residue:
-                            atom = residue['CA'][0]
-                            coords.append(atom.pos.tolist())
-                            plddts.append(atom.b_iso)
-                            position_chains.append(chain.name)
-                            position_types.append('P')
-                            position_names.append(residue.name)
-                            residue_numbers.append(residue.seqid.num)
-                            position_elements.append('')
-                            # ...AND THE SIDE CHAIN, when the viewer asked for
-                            # it. One entry per protein position, so the
-                            # browser can pair them off by index.
-                            if self._capture_sidechains:
-                                sidechain_atoms.append(
-                                    [len(coords) - 1, residue.name,
-                                     _sidechain_atoms(residue)])
-
-                    elif is_nucleic:
-                        c4_atom = None
-                        if "C4'" in residue:
-                            c4_atom = residue["C4'"][0]
-                        elif "C4*" in residue:
-                            c4_atom = residue["C4*"][0]
-                        
-                        if c4_atom:
-                            coords.append(c4_atom.pos.tolist())
-                            plddts.append(c4_atom.b_iso)
-                            position_chains.append(chain.name)
-                            rna_bases = ['A', 'C','G', 'U', 'RA', 'RC', 'RG', 'RU']
-                            dna_bases = ['DA', 'DC', 'DG', 'DT', 'T']
-                            if residue.name in rna_bases or residue.name.startswith('R'):
-                                position_types.append('R')
-                            elif residue.name in dna_bases or residue.name.startswith('D'):
-                                position_types.append('D')
-                            elif "O2'" in residue or "O2*" in residue:
-                                # modified residue: the 2'-OH is what separates
-                                # ribose from deoxyribose, and it is present
-                                # regardless of how the base was modified
-                                position_types.append('R')
-                            elif "C2'" in residue or "C2*" in residue:
-                                position_types.append('D')
-                            else:
-                                position_types.append('R') # Default to RNA
-                            position_names.append(residue.name)
-                            residue_numbers.append(residue.seqid.num)
-                            position_elements.append('')
-
-                    else:
-                        # Ligand: use all heavy atoms - unless it is something the
-                        # crystal was grown in rather than part of the molecule.
-                        # See CRYSTAL_ADDITIVES.
-                        if filter_additives and (residue.name in CRYSTAL_ADDITIVES
-                                                 or residue.name in crowded):
-                            continue
-                        if load_ligands:
-                            for atom in residue:
-                                if atom.element.name != 'H':
-                                    coords.append(atom.pos.tolist())
-                                    plddts.append(atom.b_iso)
-                                    position_chains.append(chain.name)
-                                    position_types.append('L')
-                                    position_names.append(residue.name)
-                                    residue_numbers.append(residue.seqid.num)
-                                    # gemmi reads the element from the file's
-                                    # own column, which is the only place a
-                                    # two-letter element can be read at all -
-                                    # a ligand atom called CL is chlorine in
-                                    # one file and a carbon in another.
-                                    position_elements.append(atom.element.name.upper())
-                
-        return (coords, plddts, position_chains, position_types,
-                position_names, residue_numbers,
-                position_elements, sidechain_atoms)
+        """Helper function to parse a gemmi.Model object."""
+        return _parse_model_impl(
+            model,
+            chains_filter,
+            load_ligands=load_ligands,
+            filter_additives=filter_additives,
+            capture_sidechains=self._capture_sidechains,
+            crystal_additives=CRYSTAL_ADDITIVES,
+            crowd_ion_count=CROWD_ION_COUNT,
+            sidechain_atoms_fn=_sidechain_atoms,
+            crowded_ions_fn=self._crowded_ions,
+            gemmi_mod=gemmi,
+        )
 
     def add_contacts(self, contacts, name=None):
         """
@@ -3883,129 +3133,16 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
             self._send_incremental_update()
 
     def _get_filepath_from_pdb_id(self, pdb_id):
-        """
-        Checks if a PDB ID is a file. If not, and it's a 4-char code, downloads it.
-        Returns the filepath.
-        """
-        # Check if it's a filepath that already exists
-        if os.path.exists(pdb_id):
-            return pdb_id
-
-        # Check if it's a 4-character PDB code
-        if len(pdb_id) == 4 and pdb_id.isalnum():
-            # Try to download the CIF file from RCSB
-            pdb_code = pdb_id.upper()
-            url = f"https://files.rcsb.org/download/{pdb_code}.cif"
-            filepath = f"{pdb_code}.cif"
-            
-            # Download only if it doesn't already exist
-            if not os.path.exists(filepath):
-                try:
-                    # print(f"Downloading {pdb_code} from RCSB...")
-                    urllib.request.urlretrieve(url, filepath)
-                    # print(f"Saved to {filepath}")
-                    return filepath
-                except urllib.error.HTTPError:
-                    print(f"Error: Could not download PDB ID {pdb_code} from RCSB (URL: {url}).")
-                    return None
-                except Exception as e:
-                    print(f"An error occurred during download: {e}")
-                    return None
-            else:
-                # File already exists, just use it
-                return filepath
-        
-        # If it's not an existing file and not a 4-char code, it's invalid
-        print(f"Error: File or PDB ID '{pdb_id}' not found.")
-        return None
+        """Return a local path for a PDB file or downloaded 4-char PDB code."""
+        return _get_filepath_from_pdb_id_impl(pdb_id)
 
     def _parse_pae_json(self, pae_filepath):
-        """
-        Parses PAE JSON file with support for multiple formats (matching JavaScript extractPaeFromJSON).
-        
-        Args:
-            pae_filepath (str): Path to PAE JSON file
-            
-        Returns:
-            np.array or None: PAE matrix as numpy array, or None if parsing fails
-        """
-        try:
-            with open(pae_filepath, 'r') as f:
-                pae_data = json.load(f)
-            
-            # Try different PAE JSON formats (matching JavaScript extractPaeFromJSON)
-            pae_matrix = None
-            
-            # Format 1: Direct pae array
-            if isinstance(pae_data, dict) and 'pae' in pae_data and isinstance(pae_data['pae'], list):
-                pae_matrix = np.array(pae_data['pae'])
-            
-            # Format 2: Direct predicted_aligned_error array
-            elif isinstance(pae_data, dict) and 'predicted_aligned_error' in pae_data:
-                if isinstance(pae_data['predicted_aligned_error'], list):
-                    pae_matrix = np.array(pae_data['predicted_aligned_error'])
-                # Format 3: Nested structure (AlphaFold3)
-                elif isinstance(pae_data['predicted_aligned_error'], dict):
-                    nested = pae_data['predicted_aligned_error']
-                    if 'pae' in nested and isinstance(nested['pae'], list):
-                        pae_matrix = np.array(nested['pae'])
-                    elif 'predicted_aligned_error' in nested and isinstance(nested['predicted_aligned_error'], list):
-                        pae_matrix = np.array(nested['predicted_aligned_error'])
-            
-            # Format 4: List containing dict with predicted_aligned_error (AlphaFold DB format)
-            elif isinstance(pae_data, list) and len(pae_data) > 0:
-                if isinstance(pae_data[0], dict) and 'predicted_aligned_error' in pae_data[0]:
-                    pae_matrix = np.array(pae_data[0]['predicted_aligned_error'])
-            
-            if pae_matrix is not None:
-                return pae_matrix
-            else:
-                print(f"Warning: PAE JSON file '{pae_filepath}' has an unexpected format.")
-                return None
-                
-        except Exception as e:
-            print(f"Error parsing PAE JSON '{pae_filepath}': {e}")
-            return None
+        """Parse a PAE JSON file into a numpy array, or return None."""
+        return _parse_pae_json_impl(pae_filepath)
 
     def _get_filepath_from_afdb_id(self, uniprot_id, download_pae=False):
-        """
-        Downloads a structure from AlphaFold DB given a UniProt ID.
-        Returns the (structure_filepath, pae_filepath)
-        """
-        uniprot_code = uniprot_id.upper()
-        
-        # 1. Download Structure
-        struct_url = f"https://alphafold.ebi.ac.uk/files/AF-{uniprot_code}-F1-model_v6.cif"
-        struct_filepath = f"AF-{uniprot_code}.cif" 
-
-        if not os.path.exists(struct_filepath):
-            try:
-                urllib.request.urlretrieve(struct_url, struct_filepath)
-            except urllib.error.HTTPError:
-                print(f"Error: Could not download UniProt ID {uniprot_code} from AlphaFold DB (URL: {struct_url}).")
-                return None, None
-            except Exception as e:
-                print(f"An error occurred during structure download: {e}")
-                return None, None
-        
-        # 2. Download PAE (if requested)
-        pae_filepath = None
-        if download_pae:
-            pae_url = f"https://alphafold.ebi.ac.uk/files/AF-{uniprot_code}-F1-predicted_aligned_error_v6.json"
-            pae_filepath = f"AF-{uniprot_code}-pae.json"
-            
-            if not os.path.exists(pae_filepath):
-                try:
-                    urllib.request.urlretrieve(pae_url, pae_filepath)
-                except urllib.error.HTTPError:
-                    print(f"Warning: Could not download PAE data for {uniprot_code}. (URL: {pae_url})")
-                    pae_filepath = None
-                except Exception as e:
-                    print(f"An error occurred during PAE download: {e}")
-                    pae_filepath = None
-                    
-        return struct_filepath, pae_filepath
-
+        """Download an AlphaFold DB structure (and optional PAE) by UniProt ID."""
+        return _get_filepath_from_afdb_id_impl(uniprot_id, download_pae=download_pae)
 
     def from_pdb(self, pdb_id, chains=None, name=None, align=True, use_biounit=True, biounit_name="1", load_ligands=True, filter_additives=True, contacts=None, scatter=None, color=None, ignore_ligands=None, show=None, scatter_config=None):
         """
@@ -4043,40 +3180,23 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
                                   If False, suppresses auto-display (useful when viewer is managed by Grid).
                                   If None (default), auto-shows unless viewer is in live mode.
         """
-        filepath = self._get_filepath_from_pdb_id(pdb_id)
-
-        # Auto-generate name from PDB ID if not provided
-        if name is None and len(pdb_id) == 4 and pdb_id.isalnum():
-            name = pdb_id.upper()
-
-        # Backward compatibility for ignore_ligands
-        if ignore_ligands is not None:
-            load_ligands = not ignore_ligands
-
-        if filepath:
-            # Delegate to add_pdb for consistent handling
-            self.add_pdb(
-                filepath,
-                chains=chains,
-                name=name,
-                paes=None,
-                align=align,
-                use_biounit=use_biounit,
-                biounit_name=biounit_name,
-                load_ligands=load_ligands,
-                filter_additives=filter_additives,
-                contacts=contacts,
-                scatter=scatter,
-                color=color,
-                scatter_config=scatter_config,
-            )
-
-            # Determine whether to auto-show (mirror add_pdb + show sequence)
-            if show is True or (show is None and not self._is_live
-                                and not self._managed):
-                self.show()
-        else:
-            print(f"Could not load structure for '{pdb_id}'.")
+        return _from_pdb_into(
+            self,
+            pdb_id,
+            chains=chains,
+            name=name,
+            align=align,
+            use_biounit=use_biounit,
+            biounit_name=biounit_name,
+            load_ligands=load_ligands,
+            filter_additives=filter_additives,
+            contacts=contacts,
+            scatter=scatter,
+            color=color,
+            ignore_ligands=ignore_ligands,
+            show=show,
+            scatter_config=scatter_config,
+        )
 
     def from_afdb(self, uniprot_id, chains=None, name=None, align=True, use_biounit=True, biounit_name="1", load_ligands=True, scatter=None, color=None, show=None):
         """
@@ -4114,38 +3234,20 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
                                   If False, suppresses auto-display (useful when viewer is managed by Grid).
                                   If None (default), auto-shows unless viewer is in live mode.
         """
-
-        # Auto-generate name from UniProt ID if not provided
-        if name is None:
-            name = uniprot_id.upper()
-
-        # --- Download structure and (maybe) PAE ---
-        struct_filepath, pae_filepath = self._get_filepath_from_afdb_id(uniprot_id, download_pae=bool((self.config.get("heatmap") or {}).get("enabled")))
-
-        if not struct_filepath:
-             print(f"Could not load structure for '{uniprot_id}'.")
-             return
-
-        # --- Parse PAE if downloaded ---
-        pae_matrix = None
-        if pae_filepath:
-            pae_matrix = self._parse_pae_json(pae_filepath)
-
-        # --- Add PDB (and PAE if loaded) ---
-        if struct_filepath:
-            self.add_pdb(struct_filepath, chains=chains,
-                name=name, paes=[pae_matrix] if pae_matrix is not None else None, align=align,
-                use_biounit=use_biounit, biounit_name=biounit_name,
-                load_ligands=load_ligands, scatter=scatter, color=color)
-
-            # Determine whether to auto-show
-            # show=True: always show
-            # show=False: never show
-            # show=None (default): show if not in live mode
-            if show is True:
-                self.show()
-            elif show is None and not self._is_live and not self._managed:
-                self.show()
+        return _from_afdb_into(
+            self,
+            uniprot_id,
+            chains=chains,
+            name=name,
+            align=align,
+            use_biounit=use_biounit,
+            biounit_name=biounit_name,
+            load_ligands=load_ligands,
+            scatter=scatter,
+            color=color,
+            show=show,
+            download_pae=bool((self.config.get("heatmap") or {}).get("enabled")),
+        )
         
 
     def _mark_published(self):
