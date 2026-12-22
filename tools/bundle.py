@@ -712,9 +712,79 @@ def bundle_inputs(targets):
     return out, texts
 
 
-def minify_one(target, text, outdir, terser):
-    raw = os.path.join(outdir, target + '.js')
+_NODE_VERSION_CACHE = None
+
+
+def node_version():
+    global _NODE_VERSION_CACHE
+    if _NODE_VERSION_CACHE is None:
+        r = subprocess.run(['node', '-v'], capture_output=True, text=True)
+        _NODE_VERSION_CACHE = r.stdout.strip() if r.returncode == 0 else 'unknown'
+    return _NODE_VERSION_CACHE
+
+
+def bundle_cache_dir():
+    if os.environ.get('PY2DMOL_NO_BUNDLE_CACHE') == '1':
+        return None
+    base = os.environ.get('PY2DMOL_BUNDLE_CACHE')
+    if not base:
+        xdg = os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache')
+        base = os.path.join(xdg, 'py2dmol-bundles')
+    return base
+
+
+def _prune_bundle_cache(cache_dir, max_entries=100):
+    try:
+        entries = [
+            (os.path.getmtime(os.path.join(cache_dir, f)), f)
+            for f in os.listdir(cache_dir)
+            if f.endswith('.min.js')
+        ]
+        if len(entries) <= max_entries:
+            return
+        entries.sort()
+        for _, fname in entries[:len(entries) - max_entries]:
+            base = fname[:-7]
+            for suf in ('.min.js', '.sha256'):
+                p = os.path.join(cache_dir, base + suf)
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+
+def minify_one(target, text, outdir, terser, version='unknown', use_cache=True):
+    import json
+    import tempfile
     out = os.path.join(outdir, os.path.basename(bundle_file(target)))
+    cache_dir = bundle_cache_dir() if use_cache else None
+    key = None
+    if cache_dir:
+        meta = json.dumps({
+            'v': 1,
+            'target': target,
+            'terser_ver': version,
+            'terser_args': TERSER_ARGS,
+            'node_ver': node_version(),
+            'input_sha256': sha256(text),
+        }, sort_keys=True)
+        key = sha256(meta)
+        cached_js = os.path.join(cache_dir, key + '.min.js')
+        cached_sha = os.path.join(cache_dir, key + '.sha256')
+        if os.path.isfile(cached_js) and os.path.isfile(cached_sha):
+            try:
+                data = open(cached_js, 'rb').read()
+                want_sha = open(cached_sha, encoding='utf-8').read().strip()
+                if want_sha and sha256(data) == want_sha:
+                    # Copy bytes into outdir (never hard-link mutable stage files).
+                    with open(out, 'wb') as fh:
+                        fh.write(data)
+                    return out
+            except OSError:
+                pass
+    raw = os.path.join(outdir, target + '.js')
     with open(raw, 'w', encoding='utf-8') as f:
         f.write(text)
     r = subprocess.run([terser, raw] + TERSER_ARGS + ['-o', out],
@@ -722,6 +792,26 @@ def minify_one(target, text, outdir, terser):
     os.remove(raw)
     if r.returncode != 0:
         raise RuntimeError(f'terser failed on bundle {target}:\n' + r.stderr.strip()[:400])
+    if cache_dir and key:
+        try:
+            os.makedirs(cache_dir, exist_ok=True)
+            data = open(out, 'rb').read()
+            digest = sha256(data)
+            fd_js, tmp_js = tempfile.mkstemp(prefix='.tmp-' + key[:12], suffix='.min.js', dir=cache_dir)
+            try:
+                os.write(fd_js, data)
+            finally:
+                os.close(fd_js)
+            fd_sh, tmp_sh = tempfile.mkstemp(prefix='.tmp-' + key[:12], suffix='.sha256', dir=cache_dir)
+            try:
+                os.write(fd_sh, digest.encode('utf-8'))
+            finally:
+                os.close(fd_sh)
+            os.replace(tmp_js, os.path.join(cache_dir, key + '.min.js'))
+            os.replace(tmp_sh, os.path.join(cache_dir, key + '.sha256'))
+            _prune_bundle_cache(cache_dir)
+        except OSError:
+            pass
     return out
 
 
@@ -729,7 +819,7 @@ def default_workers(n):
     return max(1, min(n, (os.cpu_count() or 3) - 2))
 
 
-def build_into(outdir, targets=None, workers=None, terser=None):
+def build_into(outdir, targets=None, workers=None, terser=None, use_cache=True):
     """Build bundles and dev.html into outdir, in parallel. Writes nothing else.
 
     Returns {target: {files, order, input, path}}, the per-file texts, and the
@@ -742,7 +832,10 @@ def build_into(outdir, targets=None, workers=None, terser=None):
     inputs, texts = bundle_inputs(targets)
     os.makedirs(outdir, exist_ok=True)
     with ThreadPoolExecutor(max_workers=workers or default_workers(len(targets))) as ex:
-        futures = {t: ex.submit(minify_one, t, inputs[t][1], outdir, terser) for t in targets}
+        futures = {
+            t: ex.submit(minify_one, t, inputs[t][1], outdir, terser, version, use_cache)
+            for t in targets
+        }
         try:
             paths = {t: f.result() for t, f in futures.items()}
         except RuntimeError as e:
@@ -849,7 +942,7 @@ def verify(fast=False, workers=None):
     elif not fast:
         import tempfile
         with tempfile.TemporaryDirectory(prefix='py2dmol-bundles-') as tmp:
-            built, _, version = build_into(tmp, list(BUNDLES), workers, (terser, version))
+            built, _, version = build_into(tmp, list(BUNDLES), workers, (terser, version), use_cache=False)
             for target in BUNDLES:
                 name = bundle_file(target)
                 new = open(built[target]['path'], 'rb').read()
@@ -877,12 +970,12 @@ def verify(fast=False, workers=None):
     return 0
 
 
-def release(workers=None):
+def release(workers=None, use_cache=False):
     """THE ONE COMMAND THAT WRITES THE COMMITTED BUNDLES - see the note above."""
     import shutil
     import tempfile
     with tempfile.TemporaryDirectory(prefix='py2dmol-bundles-') as tmp:
-        built, texts, version = build_into(tmp, list(BUNDLES), workers)
+        built, texts, version = build_into(tmp, list(BUNDLES), workers, use_cache=use_cache)
         os.makedirs(os.path.join(ROOT, BUNDLE_DIR), exist_ok=True)
         for target in BUNDLES:
             name = bundle_file(target)
@@ -965,7 +1058,7 @@ def stage(dest):
     # or a dev.html left stale here would pass the gate.
     dev = os.path.join(dest, DEV_HTML)
     kept = open(dev, 'rb').read() if os.path.exists(dev) else None
-    r = subprocess.run([sys.executable, os.path.join(dest, 'tools', 'bundle.py'), 'release'],
+    r = subprocess.run([sys.executable, os.path.join(dest, 'tools', 'bundle.py'), 'stage-release'],
                        cwd=dest, capture_output=True, text=True)
     if r.returncode != 0:
         sys.stdout.write(r.stdout + r.stderr)
@@ -1169,11 +1262,13 @@ if __name__ == '__main__':
         sys.exit(stage(args[0] if args else None))
     if cmd == 'dev':
         sys.exit(write_dev())
-    if cmd in ('release', 'verify'):
+    if cmd in ('release', 'stage-release', 'verify'):
         workers = None
         if '--workers' in args:
             workers = int(args[args.index('--workers') + 1])
         if cmd == 'release':
-            sys.exit(release(workers))
+            sys.exit(release(workers, use_cache=False))
+        if cmd == 'stage-release':
+            sys.exit(release(workers, use_cache=True))
         sys.exit(verify(fast='--fast' in args, workers=workers))
     sys.exit({'check': check, 'show': show}[cmd]())
