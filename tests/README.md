@@ -168,7 +168,7 @@ scripts and the by-hand demonstrations; on anything else it is a question.
 | `host_interface.js` | node | Verify package.json types, downstream TS compilation against types/py2dmol.embed.d.ts, and staged embed exports. |
 | `hover_echo.py` | ui | A rebuilt sequence strip forgets the hover; a copy does not echo. |
 | `index.py` | node | Every probe in this directory must be findable from tests/README.md. |
-| `interaction.js` | node | Gesture-degrade tests for core/mol.js: the outline drop during a gesture, |
+| `interaction.js` | node | Gesture-degrade, rendering, side-chain, clip, capture, merge, and invariant tests. |
 | `junction_math.py` | tool | Geometry of the ligand sticks in the cartoon renderer, derived and checked. |
 | `junction_sp3.py` | tool | Can an sp3 (tetrahedral) junction be mitred the way a planar one is? |
 | `layers_browser.py` | gpu | Headless WebGL2 browser verification for py2Dmol Gaussian Surface, |
