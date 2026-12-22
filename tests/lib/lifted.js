@@ -72,7 +72,10 @@ for (const nm of ['KYTE_DOOLITTLE', 'HYDROPHOBICITY_BANDS', 'namedColorsMap',
 for (const nm of ['DEFAULT_CONTACT_COLOR', 'LIGHTEN_FACTOR']) {
     eval('global.' + L.constLine(nm));
 }
-for (const name of ['hsvToRgb', 'lightenRgb', 'lightenColor', 'getPlddtRainbowColor',
+eval('global.hsvToRgb = '
+    + L.utils.match(/function hsvToRgb\([\s\S]*?\n\}/)[0]
+        .replace('function hsvToRgb', 'function'));
+for (const name of ['lightenRgb', 'lightenColor', 'getPlddtRainbowColor',
     'getPlddtColor', 'getPlddtAFColor']) {
     eval('global.' + name + ' = '
         + L.topFunction(name).replace('function ' + name, 'function'));
