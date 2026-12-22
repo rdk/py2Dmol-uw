@@ -590,12 +590,36 @@ def strip_css(src):
     return re.sub(TEMPLATE_LITERAL, one, src, flags=re.S)
 
 
+CSS_COMMENT_ONLY_MARKS = {
+    'parts/slots.js': '.py2dmol-slot {',
+    'parts/viewport.js': '.${FS_CLASS} {',
+}
+
+
+def strip_css_comments_only(src, marker):
+    """Strip /* ... */ comments only inside the matching CSS template literal.
+
+    Selectors, combinator whitespace, and ${...} interpolations stay untouched.
+    """
+    def one(m):
+        t = m.group(0)
+        if len(t) < 200 or marker not in t:
+            return t
+        t = re.sub(r'/\*[\s\S]*?\*/', ' ', t)
+        t = re.sub(r'[ \t]*\n(?:[ \t]*\n)+', '\n', t)
+        return t
+    return re.sub(TEMPLATE_LITERAL, one, src, flags=re.S)
+
+
 def source_for_bundle(path):
     text = open(os.path.join(ROOT, path), encoding='utf-8').read()
     if 'cartoon/paintgl' in path:
         return strip_glsl(text)
     if path.endswith('parts/panel.js'):
         return strip_css(text)
+    for suffix, marker in CSS_COMMENT_ONLY_MARKS.items():
+        if path.endswith(suffix):
+            return strip_css_comments_only(text, marker)
     return text
 
 
