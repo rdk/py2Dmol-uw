@@ -19,7 +19,7 @@
 (function () {
 'use strict';
 
-function SimpleCanvas2SVG(width, height) {
+function SimpleCanvas2SVG(width, height, opts) {
     this.width = width;
     this.height = height;
     this.strokeStyle = '#000000';
@@ -28,6 +28,18 @@ function SimpleCanvas2SVG(width, height) {
     this.lineCap = 'butt';
     this.currentPath = null;
     this.operations = [];
+    // Opt-in transform/clip/text tracking for 2D panels (e.g. MSA logo/PSSM).
+    // Default mode keeps 3D SVG export output and cost unchanged.
+    this._trackTransforms = !!(opts && opts.trackTransforms);
+    if (this._trackTransforms) {
+        this.font = '10px monospace';
+        this.textAlign = 'left';
+        this.textBaseline = 'alphabetic';
+        this.clipStack = [];
+        this.currentClip = null;
+        this.transformStack = [];
+        this.currentTransform = { tx: 0, ty: 0, sx: 1, sy: 1, rotation: 0 };
+    }
 }
 
 /**
@@ -77,13 +89,81 @@ SimpleCanvas2SVG.prototype.beginPath = function () {
 const r2 = (v) => Math.round(v * 100) / 100;
 
 SimpleCanvas2SVG.prototype.moveTo = function (x, y) {
-    if (!this.currentPath) this.beginPath();
-    this.currentPath.push({ type: 'M', x: r2(x), y: r2(y) });
+    if (!this.currentPath || !Array.isArray(this.currentPath)) this.beginPath();
+    this.currentPath.push({ type: 'M', x: this._trackTransforms ? x : r2(x), y: this._trackTransforms ? y : r2(y) });
 };
 
 SimpleCanvas2SVG.prototype.lineTo = function (x, y) {
-    if (!this.currentPath) this.beginPath();
-    this.currentPath.push({ type: 'L', x: r2(x), y: r2(y) });
+    if (!this.currentPath || !Array.isArray(this.currentPath)) this.beginPath();
+    this.currentPath.push({ type: 'L', x: this._trackTransforms ? x : r2(x), y: this._trackTransforms ? y : r2(y) });
+};
+
+SimpleCanvas2SVG.prototype.strokeRect = function (x, y, w, h) {
+    this.operations.push({
+        type: 'strokeRect',
+        x: x, y: y, width: w, height: h,
+        strokeStyle: this.strokeStyle,
+        lineWidth: this.lineWidth,
+        clip: this._trackTransforms ? this.currentClip : null
+    });
+};
+
+SimpleCanvas2SVG.prototype.rect = function (x, y, w, h) {
+    this.currentPath = { type: 'rect', x: x, y: y, width: w, height: h };
+};
+
+SimpleCanvas2SVG.prototype.clip = function () {
+    if (this._trackTransforms && this.currentPath && this.currentPath.type === 'rect') {
+        this.currentClip = {
+            type: 'rect',
+            x: this.currentPath.x,
+            y: this.currentPath.y,
+            width: this.currentPath.width,
+            height: this.currentPath.height
+        };
+        this.currentPath = null;
+    }
+};
+
+SimpleCanvas2SVG.prototype.fillText = function (text, x, y) {
+    if (!this._trackTransforms) return;
+    this.operations.push({
+        type: 'text',
+        text: text,
+        x: x, y: y,
+        fillStyle: this.fillStyle,
+        font: this.font,
+        textAlign: this.textAlign,
+        textBaseline: this.textBaseline,
+        clip: this.currentClip,
+        transform: {
+            tx: this.currentTransform.tx,
+            ty: this.currentTransform.ty,
+            sx: this.currentTransform.sx,
+            sy: this.currentTransform.sy,
+            rotation: this.currentTransform.rotation
+        }
+    });
+};
+
+let _measureTextCanvas = null;
+let _measureTextCtx = null;
+SimpleCanvas2SVG.prototype.measureText = function (text) {
+    if (!_measureTextCanvas) {
+        _measureTextCanvas = document.createElement('canvas');
+        _measureTextCtx = _measureTextCanvas.getContext('2d');
+    }
+    _measureTextCtx.font = this.font;
+    _measureTextCtx.textAlign = this.textAlign;
+    _measureTextCtx.textBaseline = this.textBaseline;
+    const metrics = _measureTextCtx.measureText(text);
+    return {
+        width: metrics.width,
+        actualBoundingBoxLeft: metrics.actualBoundingBoxLeft || 0,
+        actualBoundingBoxRight: metrics.actualBoundingBoxRight || metrics.width,
+        actualBoundingBoxAscent: metrics.actualBoundingBoxAscent || 0,
+        actualBoundingBoxDescent: metrics.actualBoundingBoxDescent || 0
+    };
 };
 
 SimpleCanvas2SVG.prototype.closePath = function () {
@@ -117,8 +197,9 @@ SimpleCanvas2SVG.prototype.stroke = function () {
         alpha: this.globalAlpha,
         pathData: pathData.trim(),
         strokeStyle: this.strokeStyle,
-        lineWidth: r2(this.lineWidth),
-        lineCap: this.lineCap
+        lineWidth: this._trackTransforms ? this.lineWidth : r2(this.lineWidth),
+        lineCap: this.lineCap,
+        clip: this._trackTransforms ? this.currentClip : null
     });
     this.currentPath = null;
 };
@@ -162,7 +243,7 @@ SimpleCanvas2SVG.prototype.fillRect = function (x, y, w, h) {
     // filter's group, where its opaque alpha made SourceAlpha the whole
     // canvas and the grain covered the page instead of the structure.
     // The serializer emits its own background rect; keep only its colour.
-    if (this.operations.length === 0 && x <= 0 && y <= 0
+    if (!this._trackTransforms && this.operations.length === 0 && x <= 0 && y <= 0
         && w >= this.width && h >= this.height) {
         this.backgroundFill = this.fillStyle;
         return;
@@ -171,7 +252,8 @@ SimpleCanvas2SVG.prototype.fillRect = function (x, y, w, h) {
         type: 'rect',
         alpha: this.globalAlpha,
         x: x, y: y, width: w, height: h,
-        fillStyle: this.fillStyle
+        fillStyle: this.fillStyle,
+        clip: this._trackTransforms ? this.currentClip : null
     });
 };
 
@@ -199,13 +281,37 @@ SimpleCanvas2SVG.prototype.comment = function (text) {
     this.operations.push({ type: 'comment', text: xmlSafe(text).replace(/-{2,}/g, '-').replace(/[<>]/g, ' ') });
 };
 
-// Stub methods (not used in rendering)
-SimpleCanvas2SVG.prototype.save = function () { };
-SimpleCanvas2SVG.prototype.restore = function () { };
-SimpleCanvas2SVG.prototype.scale = function () { };
-SimpleCanvas2SVG.prototype.setTransform = function () { };
-SimpleCanvas2SVG.prototype.translate = function () { };
-SimpleCanvas2SVG.prototype.rotate = function () { };
+// Transform & clip stack methods (no-ops unless constructed with { trackTransforms: true })
+SimpleCanvas2SVG.prototype.save = function () {
+    if (!this._trackTransforms) return;
+    this.clipStack.push(this.currentClip);
+    this.transformStack.push({ ...this.currentTransform });
+};
+SimpleCanvas2SVG.prototype.restore = function () {
+    if (!this._trackTransforms) return;
+    this.currentClip = this.clipStack.length > 0 ? this.clipStack.pop() : null;
+    this.currentTransform = this.transformStack.length > 0
+        ? this.transformStack.pop()
+        : { tx: 0, ty: 0, sx: 1, sy: 1, rotation: 0 };
+};
+SimpleCanvas2SVG.prototype.scale = function (sx, sy) {
+    if (!this._trackTransforms) return;
+    this.currentTransform.sx *= sx;
+    this.currentTransform.sy *= (sy !== undefined ? sy : sx);
+};
+SimpleCanvas2SVG.prototype.setTransform = function () {
+    if (!this._trackTransforms) return;
+    this.currentTransform = { tx: 0, ty: 0, sx: 1, sy: 1, rotation: 0 };
+};
+SimpleCanvas2SVG.prototype.translate = function (tx, ty) {
+    if (!this._trackTransforms) return;
+    this.currentTransform.tx += tx * this.currentTransform.sx;
+    this.currentTransform.ty += ty * this.currentTransform.sy;
+};
+SimpleCanvas2SVG.prototype.rotate = function (angle) {
+    if (!this._trackTransforms) return;
+    this.currentTransform.rotation += angle;
+};
 
 // Color conversion: rgb(r,g,b) -> #rrggbb
 function rgbToHex(color) {
@@ -245,7 +351,65 @@ function paintRef(value, defs, index) {
     return 'url(#' + id + ')';
 }
 
+SimpleCanvas2SVG.prototype._getTrackedSvg = function () {
+    let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${this.width}" height="${this.height}" viewBox="0 0 ${this.width} ${this.height}">\n`;
+    svg += `  <rect width="${this.width}" height="${this.height}" fill="#ffffff"/>\n`;
+    for (let i = 0; i < this.operations.length; i++) {
+        const op = this.operations[i];
+        let element = '';
+        if (op.clip) {
+            element += `  <g clip-path="url(#clip${i})">\n`;
+            svg += `  <defs><clipPath id="clip${i}"><rect x="${op.clip.x}" y="${op.clip.y}" width="${op.clip.width}" height="${op.clip.height}"/></clipPath></defs>\n`;
+        }
+        if (op.type === 'rect') {
+            element += `  <rect x="${op.x}" y="${op.y}" width="${op.width}" height="${op.height}" fill="${rgbToHex(op.fillStyle)}"/>\n`;
+        } else if (op.type === 'strokeRect') {
+            element += `  <rect x="${op.x}" y="${op.y}" width="${op.width}" height="${op.height}" fill="none" stroke="${rgbToHex(op.strokeStyle)}" stroke-width="${op.lineWidth}"/>\n`;
+        } else if (op.type === 'stroke') {
+            element += `  <path d="${op.pathData}" stroke="${rgbToHex(op.strokeStyle)}" stroke-width="${op.lineWidth}" stroke-linecap="butt" fill="none"/>\n`;
+        } else if (op.type === 'text') {
+            let textX = op.x;
+            let textY = op.y;
+            const transformParts = [];
+            const hasTransform = op.transform && (op.transform.tx !== 0 || op.transform.ty !== 0 ||
+                op.transform.sx !== 1 || op.transform.sy !== 1 ||
+                op.transform.rotation !== 0);
+            if (hasTransform) {
+                const tx = op.transform.tx;
+                const ty = op.transform.ty;
+                textX = tx;
+                textY = ty;
+                if (op.transform.sx !== 1 || op.transform.sy !== 1) {
+                    transformParts.push(`translate(${tx.toFixed(4)},${ty.toFixed(4)})`);
+                    transformParts.push(`scale(${op.transform.sx.toFixed(6)},${op.transform.sy.toFixed(6)})`);
+                    transformParts.push(`translate(${-tx.toFixed(4)},${-ty.toFixed(4)})`);
+                }
+                if (op.transform.rotation !== 0) {
+                    transformParts.push(`rotate(${(op.transform.rotation * 180 / Math.PI).toFixed(2)} ${tx.toFixed(4)} ${ty.toFixed(4)})`);
+                }
+            } else if (op.textBaseline === 'middle') {
+                const fontSizeMatch = op.font.match(/(\d+)px/);
+                textY += (fontSizeMatch ? parseInt(fontSizeMatch[1]) : 10) / 2;
+            }
+            let textAnchor = 'start';
+            if (op.textAlign === 'center') textAnchor = 'middle';
+            else if (op.textAlign === 'right' || op.textAlign === 'end') textAnchor = 'end';
+            const escapedText = op.text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            const baseFontSize = parseInt(op.font.match(/(\d+)px/)?.[1] || 10);
+            const fontWeight = op.font.includes('bold') ? 'bold' : 'normal';
+            const transformAttr = transformParts.length > 0 ? ` transform="${transformParts.join(' ')}"` : '';
+            const dominantBaseline = op.textBaseline === 'middle' ? 'middle' : 'alphabetic';
+            element += `  <text x="${textX}" y="${textY}" fill="${rgbToHex(op.fillStyle)}" font-family="monospace" font-size="${baseFontSize}" font-weight="${fontWeight}" text-anchor="${textAnchor}" dominant-baseline="${dominantBaseline}"${transformAttr}>${escapedText}</text>\n`;
+        }
+        if (op.clip) element += `  </g>\n`;
+        svg += element;
+    }
+    svg += '</svg>';
+    return svg;
+};
+
 SimpleCanvas2SVG.prototype.getSerializedSvg = function () {
+    if (this._trackTransforms) return this._getTrackedSvg();
     // Body first: walking the operations is what discovers which gradients
     // are used, and <defs> has to be emitted before them.
     const gradDefs = [];
