@@ -137,6 +137,7 @@ MODULES = [
     Mod('colors',     'src/parts/colors.js',    ['web']),
     Mod('halo',       'src/parts/halo.js',      ['web']),
     Mod('visibility', 'src/parts/visibility.js',['web']),
+    Mod('playback', 'src/parts/playback.js', ['web']),
     Mod('picking', 'src/parts/picking.js', ['web']),
     Mod('controls', 'src/parts/controls.js', ['web']),
     Mod('residue-sets', 'src/parts/residue_sets.js', ['web']),
@@ -201,7 +202,7 @@ _CORE_COMMON = [
     'debug', 'math', 'sidechains', 'bonds', 'objstate', 'viewport', 'shadow',
     'clip', 'focus', 'mol-sidechains', 'capture', 'savepanel', 'multi', 'panel',
     'selpanel', 'orient', 'camera', 'interaction', 'labels', 'slots',
-    'recording', 'edit', 'object-api', 'colors', 'halo', 'visibility', 'picking', 'controls', 'residue-sets', 'frames', 'style', 'ui', 'plugins', 'mol',
+    'recording', 'edit', 'object-api', 'colors', 'halo', 'visibility', 'playback', 'picking', 'controls', 'residue-sets', 'frames', 'style', 'ui', 'plugins', 'mol',
     'geom-ss', 'geom-sticks', 'geom', 'heatmap', 'plddt',
 ]
 _IO_PARSE = ['bcif', 'parse', 'parse-bcif', 'workerpool']
