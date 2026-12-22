@@ -264,37 +264,13 @@ BUNDLES = {
     # and one gpu=False used to carry 429 + 384 KB of two different libraries,
     # neither of which could serve the other.
     'web': _CORE_COMMON + _IO_PARSE + _GPU_PAINTER + _GPU_LAYERS + _WEB_EXTRAS + _APP_MODULES,
-    # ONE PAINTER PER BUNDLE, AND OUTSIDE THE WEBSITE IT IS THE GPU.
-    #
-    # The website keeps both and a toggle; everything else picks one and has no
-    # fallback behind it. What that does to a download depends entirely on what
-    # the bundle carried before, so the three numbers go in three directions and
-    # only one of them is a saving:
-    #
-    #   notebook    478 -> 453 KB   had BOTH; dropped paint2d          -25
-    #   embed       321 -> 414 KB   had paint2d; swapped for paintgl   +93
-    #
-    # THERE WAS A THIRD, AND GOING GPU-ONLY IS WHAT ENDED IT. embed-tube was the
-    # small one: tube only, no cartoon geometry, no painter at all - the tube is
-    # drawn by _drawFrame in core/mol.js - and it came to 195 KB against embed's
-    # 321. Needing paintgl took it to 313 against 415. A quarter smaller, for a
-    # build that cannot draw a cartoon, is not a choice worth offering or a
-    # second artefact worth keeping in step.
-    #
-    # MEASURE THIS MINIFIED, NOT IN LINES. paint2d.js is 2,487 lines and 25 KB
-    # minified; paintgl.js is 5,834 lines and 118 KB. Twice the source, nearly
-    # five times the download - paint2d is 81% comment and whitespace against
-    # paintgl's 62%, so line counts understate the swap by half.
-    #
-    # What it buys is what the sizes were never the point of: 26 ms a frame on a
-    # capsid against 840, and 455 ms to first paint against 1,813.
-    #
-    # TWO THINGS FOLLOW AND ARE NOT OPTIONAL. Without WebGL2 these builds draw
-    # nothing, loudly - cartoon/geom.js says so on the console rather than
-    # leaving a blank canvas. And SVG export is gone from them: the GPU refuses
-    # an export context by design (paintgl.js checks ctx.getSerializedSvg), so
-    # vector output only ever came from the 2D painter. The Save panel hides the
-    # option when that painter is absent.
+    # TWO THINGS FOLLOW FOR GPU-ONLY BUILDS (embed, etc.) AND ARE NOT OPTIONAL.
+    # Without WebGL2 these builds draw nothing, loudly - cartoon/geom.js says so
+    # on the console rather than leaving a blank canvas. And SVG export is gone
+    # from them: the GPU refuses an export context by design (paintgl.js checks
+    # ctx.getSerializedSvg), so vector output only ever came from the 2D painter.
+    # The Save panel hides the option when that painter is absent.
+    # Historical bundle-size tables moved to docs/INCIDENT_HISTORIES.md.
 
     # A structure on someone's web page: parse, render, and a JS API. No panels,
     # no save UI, no session, no alignment.

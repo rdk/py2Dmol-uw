@@ -5,7 +5,7 @@
 A declining step is one where the station mapping moved, and the idea behind a
 partial rebuild is that it moved only a little: the new face list should be the
 old one with a WINDOW replaced and every index after it shifted by a constant.
-tests/PERF_NOTES.md recorded that decomposition as validated, from one frame of
+docs/archive/PERF_NOTES.md recorded that decomposition as validated, from one frame of
 _traj_1tim.pdb - head 6686, window 9, tail 249 of 6944 rows.
 
 🔴 OVER A WHOLE TRAJECTORY IT DOES NOT HOLD, AND THAT ONE FRAME WAS LUCKY.
@@ -24,7 +24,7 @@ actually moved in between.
 
 So the partial rebuild needs a PIECEWISE decomposition, one window per changed
 run, driven by diffing the secondary-structure assignment rather than the face
-mapping - which is what PERF_NOTES already said the window rule had to be, and
+mapping - which is what docs/archive/PERF_NOTES.md already said the window rule had to be, and
 is a larger thing than splicing one window.
 
 This file is the instrument that says so. It asserts the ARITHMETIC of the plan

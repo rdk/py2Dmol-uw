@@ -135,3 +135,20 @@ For current architectural contracts and file ownership, see [`docs/RENDERER_ARCH
   - Must use `window.py2dmolPlugins.pending` (not sealed `py2dmolMolParts`), never throw at load time (`rejected`), fold extent into `floorViewSpan` / `widenForPlugins` per event (never per frame or focus span shrinks/breathes), put registry key in `sharedGeometryKey` (not topological key), refresh edge tails in `refreshSticksFrom` (`tests/station_tail.py` on 1TIM), assign residue `-1` on `tri`/`dot` so opacity fades spare them, and send incremental `viewer.plugins` deltas (`payloads_from`, `source` on re-register, `setPayload` instead of re-`init` on existing binding, `carries_frames` so `persistence=True` `replace()` does not wipe payload tails).
   - Tube plugin drawing: 2D tube interleaves by depth; GPU tube draws capsule instances (`collectModel`) and delegates triangles to 2D tube, keeping zero-width skirt on no-ink capsules so prepass depth does not punch white holes, and skipping tube depth fold (`gl_FragDepth` clamps).
 - **UI lane contention & test timeouts**: Parallel browsers on a loaded host caused `no result posted` flakes (load 89-133 failed 5-7 probes; load 3 passed all; kill stale `Google Chrome --headless` before timed/UI runs). Probes crossing 30 s (`mobile_layout`, `selection_shells`, `embed`, `colab`, `focus_mode`) needed explicit `probe_cap` or stability checks (`multi_object` 5% threshold moved to 10% where painters legitimately differ by 4.8%; `cut_ligands` polling notes rAF as race-free alternative).
+
+---
+
+## 7. Archived Bundle-Size History & Orphaned Docstrings
+
+Moved from `tools/bundle.py` and `src/core/mol.js` during repository cleanup. Historical mega-diaries (`PERF_NOTES.md`, `GPU3D_NOTES.md`, `GPU3D_HANDOFF.md`) live in `docs/archive/`.
+
+- **Superseded single-painter bundle sizes (`tools/bundle.py`)**:
+  - `notebook`: `478 -> 453 KB` when dropping `paint2d` (`-25 KB`; later unified back with both painters once BroadcastChannel sharing arrived).
+  - `embed`: `321 -> 414 KB` when swapping `paint2d` for `paintgl` (`+93 KB`).
+  - `embed-tube` (removed): tube-only build without cartoon geometry was `195 KB` vs `embed` `321 KB`, growing to `313 KB` vs `415 KB` with `paintgl`, so it was dropped.
+  - Line-count vs minified-byte ratio: `paint2d.js` (2,487 lines, ~81% comment/whitespace) minified to `25 KB`, vs `paintgl.js` (5,834 lines, ~62% comment/whitespace) minifying to `118 KB` before GLSL comment stripping.
+  - Rationale measured at the time: `26 ms/frame` on a capsid vs `840 ms` (2D), `455 ms` to first paint vs `1,813 ms`.
+- **Orphaned `saveImage` JSDoc (`src/core/mol.js`, real method lives in `src/parts/capture.js`)**:
+  - `opts.format`: `'svg' | 'svgz' | 'png'`; `opts.dpi`: PNG scale factor (CSS pixels are 96 dpi).
+  - Detail is not forced up for export (`subFloor` cap removed so exports match on-screen sampling).
+  - Exports are always transparent regardless of viewer background preset.

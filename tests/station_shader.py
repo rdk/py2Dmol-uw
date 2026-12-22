@@ -24,7 +24,7 @@ path never leaves model space, so the two agree to the accuracy of that round
 trip and no further. The rows are window.__fill, under __gpuDiag.
 
 (An earlier version of this paragraph said the comparison "cannot be
-__fillHash". tests/PERF_NOTES.md says __fillHash was kept from an earlier
+__fillHash". docs/archive/PERF_NOTES.md says __fillHash was kept from an earlier
 attempt; it was not - nothing in src/ defines it. The array is exposed instead.)
 """
 import json, os, sys, shutil, http.server, socketserver, threading

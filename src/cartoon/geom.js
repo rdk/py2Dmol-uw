@@ -142,7 +142,7 @@ const RICH_HALF_A = { H: 0.9667, E: 1.1, C: 0.35 };
 // where the two-tone flicker lives; and `nLenOf < 1e-6`, the zero-area skip.
 // It is also a singularity in the middle of any interpolation between letters,
 // which is what an SS axis would have to cross - see the plan in
-// tests/PERF_NOTES.md.
+// docs/archive/PERF_NOTES.md.
 //
 // 0.2 of RICH_THICK_DEFAULT is 0.14 A against a 1.93 A width: an aspect of
 // about fourteen to one, which still reads as a flat streamer, and about one

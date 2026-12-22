@@ -144,7 +144,7 @@
             // seconds to load dies with it.
             //
             // So the switch is refused before anything is allocated. This is a
-            // ceiling, not a fix - see GPU3D_NOTES - and cartoonForce bypasses
+            // ceiling, not a fix - see docs/archive/GPU3D_NOTES.md - and cartoonForce bypasses
             // it for anyone who wants to find their own limit.
             if (style === 'cartoon' && !this.cartoonForce) {
                 const fit = this._cartoonWouldFit();

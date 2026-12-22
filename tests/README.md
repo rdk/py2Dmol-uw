@@ -339,7 +339,7 @@ does NOT work - a draw call returns when it is queued, and the submit read
 `window.__gpuTimers` is set, into `window.__gpuTimes`. The script prints which
 renderer produced them: a software rasteriser has the opposite vertex/fragment
 balance and its timings do not transfer. See the tube section of
-`GPU3D_NOTES.md` for the current baseline.
+`docs/archive/GPU3D_NOTES.md` for the current baseline.
 
 `tests/multi_object.py` drives **several objects on screen at once** through a
 real browser - the merge, the list UI, and everything a merged view can get
@@ -678,8 +678,8 @@ Anything bigger clears the floor on its own and is untouched.
 
 ## GPU renderer — `gpu3d_view.html` (look) and `gpu3d_lab.html` (measure)
 
-**Start with `GPU3D_HANDOFF.md`**: what exists, what works, what is half-done,
-and the numbers to check a change against. `GPU3D_NOTES.md` is the long record
+**Start with `docs/archive/GPU3D_HANDOFF.md`**: what exists, what works, what is half-done,
+and the numbers to check a change against. `docs/archive/GPU3D_NOTES.md` is the long record
 of why each rule is what it is — worth reading before changing one, since most
 look wrong until you know what they fixed.
 
@@ -902,7 +902,7 @@ screen-space increments `core/mol.js` does (`dx`/`dy` scaled by 0.01, left
 multiplied onto the accumulated matrix), so a drag here behaves like a drag in
 index.html — no roll creeping in once the model is pitched, and no gimbal lock
 looking down the axis. The lab's yaw slider still steps to a named angle through
-`setViewYawPitch`, which is how the measurements in `GPU3D_NOTES.md` were taken.
+`setViewYawPitch`, which is how the measurements in `docs/archive/GPU3D_NOTES.md` were taken.
 
 Note the canvas is REPLACED when the renderer changes. A canvas keeps the first
 context type it is ever given, so one element cannot serve `getContext('2d')`
@@ -927,7 +927,7 @@ primitive list with the same tone function; only the depth resolution differs, a
 a third no-depth GPU pass separates rasterisation from ordering. Measured over 36
 views of 1UBQ: **ordering 674 px (0.19%)**, rasterisation 13590 px of which 99.3%
 is antialiasing on a colour boundary and 56 px land inside a face. Findings and
-the costs that are not pixels are in `GPU3D_NOTES.md`.
+the costs that are not pixels are in `docs/archive/GPU3D_NOTES.md`.
 
 ## Paint order — `paint_order_audit.js`
 
@@ -1321,7 +1321,7 @@ from the console (`window.py2dmol_viewers[id].renderer`):
 | `_innerShade` | `0.22` | Depth of the concave-side shadow on wide faces |
 | `_quality` | `'perfect'` | `'fast'` selects the cheap painter ink. There is no automatic gesture downgrade: it changed the drawing mid-drag and snapped back on release, which reads as the render breaking |
 | `_noViewCull` | `false` | Keeps primitives that fall outside the viewport. Dropping them is right for painting a frame and wrong for HARVESTING geometry: a consumer that re-uses the primitives at other views gets a model with holes wherever that frame happened to look |
-| `_inkMode` | `'grid'` | `'zbuf'` swaps the exact analytic hidden-line test for a depth buffer — faster, but flickers (see PERF_NOTES) |
+| `_inkMode` | `'grid'` | `'zbuf'` swaps the exact analytic hidden-line test for a depth buffer — faster, but flickers (see docs/archive/PERF_NOTES.md) |
 | `_loopFrame` | transport | `'curvature'` restores the old loop frame (visibly more twist) |
 | `_cuts` | `'quarter'` | `'half'` / `'none'` reduce depth-sort granularity |
 | `_phase` | — | Set to `{}` before a render to collect build/sort/paint and ink sub-stage timings |
@@ -1561,7 +1561,7 @@ One viewer per chain length (50 -> 10000 residues) on a synthetic trace.
 stage only; each cell is a median after warmup. Needs playwright — if it is not
 installed in the repo, run with `NODE_PATH=/path/to/node_modules`.
 
-See `PERF_NOTES.md` for the phase breakdown, the cost equation
+See `docs/archive/PERF_NOTES.md` for the phase breakdown, the cost equation
 (`fills ≈ stations × surfaces`), and the optimisations that did NOT work.
 
 ## Ligand sticks — `junction_math.py`

@@ -2,7 +2,7 @@
 
     python3 tests/station_edges.py [1UBQ.cif 1AOI.cif ...]
 
-This is stage 0 of the plan in tests/PERF_NOTES.md - "the edge pass from
+This is stage 0 of the plan in docs/archive/PERF_NOTES.md - "the edge pass from
 station topology" - and it exists BEFORE any of the derivation it is there to
 check. The pass finds face adjacency by hashing corner POSITIONS about four
 times a face; the plan replaces that key with `station * 4 + variant`, which is

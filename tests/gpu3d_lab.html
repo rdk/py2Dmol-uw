@@ -308,7 +308,7 @@ window.addEventListener('resize', () => {
 });
 
 // Build the resident mesh from one capture, then never call the 2D renderer
-// again for this structure and preset. This is the case PERF_NOTES measures at
+// again for this structure and preset. This is the case docs/archive/PERF_NOTES.md measures at
 // 26-45x: the mesh is a function of the coordinates, not the camera.
 let building = false;
 function goResident() {
@@ -410,7 +410,7 @@ function goResident() {
         if (!last) return;
         // Free rotation, as in the app. The yaw box is no longer where the view
         // lives - it is a way to STEP to a named angle, which is what the
-        // measurements in GPU3D_NOTES were taken through - so a drag leaves it
+        // measurements in docs/archive/GPU3D_NOTES.md were taken through - so a drag leaves it
         // showing whatever it last stepped to.
         const now = performance.now();
         rotateView(e.clientX - last[0], e.clientY - last[1]);

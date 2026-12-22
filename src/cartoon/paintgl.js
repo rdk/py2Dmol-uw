@@ -7,7 +7,7 @@
  * takes. It asks cartoon/geom.js for its primitives ONCE, lifts them back
  * into model space, and re-paints them from any angle. Every shading rule in
  * here is a port of a rule in that file, arrived at by measuring one against
- * the other - see tests/GPU3D_NOTES.md for what each is and why. A second
+ * the other - see docs/archive/GPU3D_NOTES.md for what each is and why. A second
  * implementation of any of them would drift silently.
  *
  * THE CONTRACT WITH THE 2D RENDERER is three opt-in hooks, all default off:
@@ -3057,7 +3057,7 @@ function stationMeshOf(prims, trace, rot, centre, rich, liveCentre) {
         // of 9FOG - so holding a marginal crossing looked like the fix for the
         // reported flicker. It is not: with the crossings held, the oscillating
         // pixels went from 0.4182% to 0.4160%, which is nothing. See the note
-        // in tests/PERF_NOTES.md for where the flicker actually lives.
+        // in docs/archive/PERF_NOTES.md for where the flicker actually lives.
         PP[po + 3] = kSum / ns;
         PP[po + 4] = wmx / wl; PP[po + 5] = wmy / wl; PP[po + 6] = wmz / wl;
         // 🔴 AND THE SPARE SLOT CARRIES THE TWO-TONE CANDIDACY, FRESH. The
@@ -3541,7 +3541,7 @@ function installParts(parts, scale) {
     // mid-sized protein - and pinning that for the life of the page is what
     // the note on __gpuDiag above is about.
     //
-    // 🔴 tests/PERF_NOTES.md SAYS __fillHash AND __edgeHash WERE KEPT. They
+    // 🔴 docs/archive/PERF_NOTES.md SAYS __fillHash AND __edgeHash WERE KEPT. They
     // were not: nothing in src/ has defined either for some time, and two
     // comments in this file were written against them on the strength of that
     // sentence. What is here is the array itself, which is strictly more than
@@ -6485,7 +6485,7 @@ function sharedGeometryKey(r, topological) {
         // hashing the strand set here forces that rebuild. It was added to stop
         // a reported flicker and it cannot: the same trajectory flickers
         // identically with EVERY FRAME REBUILT, because what moves is the
-        // assignment underneath (tests/PERF_NOTES.md has the measurement -
+        // assignment underneath (docs/archive/PERF_NOTES.md has the measurement -
         // 1 to 6 letters a frame on _traj_3ptb.pdb). So the term bought
         // rebuilds and nothing else: 4 of 5 steps on a beta protein, 9.00 ms a
         // step against 6.30.
@@ -6567,7 +6567,7 @@ function signatureOf(r, w, h, colors, topological) {
         // unchanged: measured at 0.000% of pixels across the whole range of the
         // knob, which is what "zero rebuilds" looks like when it means "zero
         // effect". The SS morph was built and removed here; that is the lesson
-        // it left. See the SS axis sections in tests/PERF_NOTES.md.
+        // it left. See the SS axis sections in docs/archive/PERF_NOTES.md.
         r.cartoonDetail,
         // 🔴 THE STICK LEVEL OF DETAIL, AND IT IS THE ANSWER IN HERE, NOT THE
         // ZOOM. cartoon/geom.js draws a stick thinner than two pixels as one

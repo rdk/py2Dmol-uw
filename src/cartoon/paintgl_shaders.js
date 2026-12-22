@@ -967,7 +967,7 @@ vec3 decOct(vec2 e) {
 // The point of difference from the renderer's `zbuf` ink backend, which was
 // measured and rejected: that one keeps the analytic pass's shape - ONE binary
 // visible/hidden decision per ink segment - and only swaps where the answer
-// comes from. Every artefact in PERF_NOTES follows from that collapse, which is
+// comes from. Every artefact in docs/archive/PERF_NOTES.md follows from that collapse, which is
 // why supersampling the depth buffer made churn WORSE (4.74 -> 5.49) instead of
 // better. You cannot supersample away a decision that was already reduced to
 // one bit per segment.

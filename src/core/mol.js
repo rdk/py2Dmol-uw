@@ -7374,26 +7374,6 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             const G = window.py2dmolCartoonGPU;
             if (G && typeof G.syncDirect === 'function') G.syncDirect(this);
         }
-
-        /**
-         * Save the current view as an image.
-         *
-         * opts.format    'svg' | 'svgz' | 'png'
-         * opts.dpi       PNG only; CSS pixels are 96 dpi, so this is the scale
-         *
-         * Detail is NOT forced up for an export: sampling is whatever the
-         * Detail control says, here as on screen, so what you export is what
-         * you were looking at. (It used to be capped by how big a residue came
-         * out in the OUTPUT, which meant a 300 dpi PNG quietly got three times
-         * the subdivision of the screen; that cap is gone - see subFloor in
-         * cartoon/geom.js for why.)
-         *
-         * EXPORTS ARE ALWAYS TRANSPARENT, whatever the viewer background is set
-         * to. A saved figure goes into a document whose page colour is not ours
-         * to choose, and a baked-in white rectangle is far more annoying to
-         * remove than a transparent one is to fill. The dark preset in
-         * particular would otherwise export a black slab.
-         */
     }
 
     // ...and the methods that live in sibling files, onto the class just made

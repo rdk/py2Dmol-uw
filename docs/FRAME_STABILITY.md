@@ -114,7 +114,7 @@ are built on the ladders, which are geometric too.
 - `tests/make_traj.py` — both kinds of trajectory: one that breathes
   (`--amp=`) and one that unfolds. `--amp=0.8` on `1EHZ.cif` is enough to move a
   nucleic structure's base pairing, which the gentler default does not.
-- `tests/PERF_NOTES.md` — the measurements taken while the mode existed, marked
+- `docs/archive/PERF_NOTES.md` — the measurements taken while the mode existed, marked
   as describing a removed path.
 
 ## What was kept, and why

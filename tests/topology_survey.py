@@ -9,7 +9,7 @@ mapping does not - and the station table exists to update exactly that. The
 second kind has no business in the topological signature, and every one that
 sits there is a rebuild nobody needs.
 
-This is the question `tests/PERF_NOTES.md` answered by hand once, in prose, for
+This is the question `docs/archive/PERF_NOTES.md` answered by hand once, in prose, for
 the style panel. Prose goes stale: thickness and sheet flat are listed there as
 controls that "have to" rebuild, and both are station updates now. This file
 asks the renderer instead, so the answer is re-derivable rather than remembered.

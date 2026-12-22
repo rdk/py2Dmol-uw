@@ -19,7 +19,7 @@ rows at all. For the ribbon they are built, uploaded, and never issued - the
 draw takes its instances from the station buffer. So every geometry pass feeding
 them is work only the OUTLINE still needs, and deriving these fifteen floats
 without the fill is the first step of not building them. The measurement that
-makes that worth doing is in tests/PERF_NOTES.md: the mesh build is 58.9 ms of a
+makes that worth doing is in docs/archive/PERF_NOTES.md: the mesh build is 58.9 ms of a
 124 ms step on a 46,463-face structure, of which the row emit and its upload are
 5.1.
 
