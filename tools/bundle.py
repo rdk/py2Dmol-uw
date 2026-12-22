@@ -172,6 +172,8 @@ MODULES = [
     # everything here is a top-level function called after the page is up - but
     # main.js declares the shared state, so it goes first.
     Mod('app',        'src/app/main.js',                      ['web']),
+    Mod('app-msa',    'src/app/msa.js',                       ['web']),
+    Mod('app-upload', 'src/app/upload.js',                    ['web']),
     Mod('app-objects','src/app/objects.js',                   ['web']),
     Mod('app-fetch',  'src/app/fetch.js',                     ['web']),
     Mod('app-scatter','src/app/scatter.js',                   ['web']),
@@ -206,7 +208,7 @@ _GPU_LAYERS = [
     'paintgl-layers-aux', 'paintgl-layers-shaders', 'paintgl-shapes',
     'paintgl-layers-surface', 'paintgl-layers-points', 'paintgl-layers',
 ]
-_APP_MODULES = ['app', 'app-objects', 'app-fetch', 'app-scatter', 'app-session']
+_APP_MODULES = ['app', 'app-msa', 'app-upload', 'app-objects', 'app-fetch', 'app-scatter', 'app-session']
 _WEB_EXTRAS = ['gif', 'svg', 'mol-align', 'paint2d', 'scatter', 'seq', 'msa']
 
 BUNDLES = {
@@ -1225,7 +1227,7 @@ def check():
     # ...every module is in at least one bundle, or is loose, or is standalone,
     # or is web-app-only. A file nobody ships is a file nobody notices rotting.
     bundled = {n for names in BUNDLES.values() for n in names}
-    WEB_ONLY = {'gif', 'seq', 'msa', 'app', 'app-objects',
+    WEB_ONLY = {'gif', 'seq', 'msa', 'app', 'app-msa', 'app-upload', 'app-objects',
                 'app-fetch', 'app-scatter', 'app-session'}
     for m in MODULES:
         if m.name in bundled or m.standalone or m.name in WEB_ONLY:

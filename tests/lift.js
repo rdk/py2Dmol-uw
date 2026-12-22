@@ -121,7 +121,8 @@ const CARTOON = ['src/cartoon/geom_ss.js', 'src/cartoon/geom_sticks.js', 'src/ca
 // it is the selection panel's verbs, which every test that scans for one has
 // always found through this list, and the panel is still one of the app's.
 // Being shared changed where it lives, not what a scan for a handler must read.
-const APP = ['src/app/main.js', 'src/parts/selectpanel.js', 'src/app/objects.js',
+const APP = ['src/app/main.js', 'src/app/msa.js', 'src/app/upload.js',
+    'src/parts/selectpanel.js', 'src/app/objects.js',
     'src/app/fetch.js', 'src/app/scatter.js', 'src/app/session.js'];
 // ...and the best-view search, which used to be six hundred lines inside
 // src/app/main.js and is a part now. Named here so the next move costs one line
