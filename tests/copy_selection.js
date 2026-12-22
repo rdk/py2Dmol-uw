@@ -361,7 +361,8 @@ test('a copied RNA keeps its bases', () => {
 // copy that counted ALL of them read 0.2881 at residue 105 of AF-P0A8I3 where
 // the parent read 0.2569.
 test('a copied region keeps the parent\'s own conservation numbers', () => {
-    const msa = fs.readFileSync(path.join(ROOT, 'src/panels/msa.js'), 'utf8');
+    const msa = fs.readFileSync(path.join(ROOT, 'src/panels/msa_data.js'), 'utf8')
+        + '\n' + fs.readFileSync(path.join(ROOT, 'src/panels/msa.js'), 'utf8');
     const at = msa.indexOf('function extractMSASubset');
     if (at < 0) throw new Error('extractMSASubset is gone');
     const body = msa.slice(at, msa.indexOf('\n    function ', at + 10));
@@ -385,7 +386,7 @@ test('a copied region keeps the parent\'s own conservation numbers', () => {
         throw new Error('the subset does not carry each sequence\'s coverage and '
             + 'identity from the alignment it came out of');
     }
-    const msaSrc = fs.readFileSync(path.join(ROOT, 'src/panels/msa.js'), 'utf8');
+    const msaSrc = msa;
     const cov = msaSrc.slice(msaSrc.indexOf('function filterByCoverage'),
         msaSrc.indexOf('function filterByIdentity'));
     if (!/typeof seq\.coverage === 'number'/.test(cov)) {

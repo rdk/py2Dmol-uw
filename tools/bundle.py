@@ -176,6 +176,8 @@ MODULES = [
     Mod('plddt',      'src/panels/plddt.js',    ['web']),
     Mod('scatter',    'src/panels/scatter.js',  ['web']),
     Mod('seq',        'src/panels/seq.js',      ['web']),
+    Mod('msa-data',   'src/panels/msa_data.js', ['web']),
+    Mod('msa-render', 'src/panels/msa_render.js',['web']),
     Mod('msa',        'src/panels/msa.js',      ['web']),
     # the browser UI, split by what each part is for. Load order is loose -
     # everything here is a top-level function called after the page is up - but
@@ -218,7 +220,7 @@ _GPU_LAYERS = [
     'paintgl-layers-surface', 'paintgl-layers-points', 'paintgl-layers',
 ]
 _APP_MODULES = ['app', 'app-msa', 'app-upload', 'app-objects', 'app-fetch', 'app-scatter', 'app-session']
-_WEB_EXTRAS = ['gif', 'svg', 'mol-align', 'paint2d', 'scatter', 'seq', 'msa']
+_WEB_EXTRAS = ['gif', 'svg', 'mol-align', 'paint2d', 'scatter', 'seq', 'msa-data', 'msa-render', 'msa']
 
 BUNDLES = {
     # The notebook: everything a Jupyter cell can reach, panels included.
@@ -1236,7 +1238,7 @@ def check():
     # ...every module is in at least one bundle, or is loose, or is standalone,
     # or is web-app-only. A file nobody ships is a file nobody notices rotting.
     bundled = {n for names in BUNDLES.values() for n in names}
-    WEB_ONLY = {'gif', 'seq', 'msa', 'app', 'app-msa', 'app-upload', 'app-objects',
+    WEB_ONLY = {'gif', 'seq', 'msa-data', 'msa-render', 'msa', 'app', 'app-msa', 'app-upload', 'app-objects',
                 'app-fetch', 'app-scatter', 'app-session'}
     for m in MODULES:
         if m.name in bundled or m.standalone or m.name in WEB_ONLY:
