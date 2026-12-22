@@ -1349,7 +1349,7 @@ t('SVG is refused where the cartoon has no painter to make one', () => {
         throw new Error('src/parts/capture.js does not refuse an SVG cartoon on a'
             + ' build with no 2D painter - the file comes out empty instead');
     }
-    const mol = fs.readFileSync('src/core/mol.js', 'utf8');
+    const mol = L.src;
     const n = (mol.match(/_rebuildSavePanel\(\)/g) || []).length;
     if (n < 3) {
         throw new Error(`only ${n} style exits rebuild the save panel - a panel`
@@ -1415,8 +1415,7 @@ t('refusing the cartoon style is not silent', () => {
 // is suddenly drawn with tube's thickness.
 t('each style remembers its own settings', () => {
     const src = L.src;
-    const list = src.slice(src.indexOf('static get STYLE_SETTINGS()'),
-        src.indexOf('_keepStyleSettings('));
+    const list = L.staticGet('STYLE_SETTINGS');
     if (!list) throw new Error('there is no list of what a style owns');
     for (const k of ['cartoonThickness', 'cartoonDetail', 'relativeOutlineWidth',
         'lineWidth', 'cartoonArrows', 'stylePreset']) {
@@ -1425,8 +1424,7 @@ t('each style remembers its own settings', () => {
                 + ' between styles');
         }
     }
-    const set = src.slice(src.indexOf('        setStyle(style, quiet) {'),
-        src.indexOf('_cartoonWouldFit(nPositions)'));
+    const set = L.method('setStyle');
     if (!/this\._keepStyleSettings\(this\.style\)/.test(set)) {
         throw new Error('the style being left does not keep its settings');
     }

@@ -79,6 +79,7 @@ const SOURCES = [
     'src/parts/colors.js',
     'src/parts/halo.js',
     'src/parts/visibility.js',
+    'src/parts/style.js',
     'src/parts/focus.js',
     'src/parts/labels.js',
     'src/parts/shapes.js',
