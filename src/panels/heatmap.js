@@ -728,6 +728,9 @@ class HeatmapRenderer {
         this.maps = bytes ? { [this.mapKey]: { data: bytes, n: residues } } : null;
         this._loadMatrix(bytes, residues);
         this._syncTabs();
+        if (this.mainRenderer && this === this.mainRenderer.heatmapRenderer && this.mainRenderer._slots) {
+            this.mainRenderer._slots.refresh();
+        }
     }
 
     /**
@@ -793,6 +796,9 @@ class HeatmapRenderer {
 
         this._selectMap(key || DEFAULT_MAP_KEY, entry);
         this._syncTabs();
+        if (this.mainRenderer && this === this.mainRenderer.heatmapRenderer && this.mainRenderer._slots) {
+            this.mainRenderer._slots.refresh();
+        }
     }
 
     /** Do two map sets offer the same tabs? The strip is redrawn when not. */
@@ -2154,6 +2160,7 @@ const Heatmap = {
             && renderer.heatmapRenderer._relayout) {
             renderer.heatmapRenderer._relayout();
         }
+        if (renderer._slots) renderer._slots.refresh();
     },
 
     // Initialization logic for core/mol.js to call

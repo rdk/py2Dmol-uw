@@ -278,19 +278,30 @@ try:
                           "'.py2dmol-slot--1 > .py2dmol-slot-body')"
                           ".getBoundingClientRect();"
                           " return [Math.round(b.width), Math.round(b.height)]; })()", False)
-    fs = ws.call("Runtime.evaluate", userGesture=True, awaitPromise=True,
-                 returnByValue=True, expression="""(async () => {
+    btn_xy = evaluate(ws, """(() => {
         const btn = document.querySelector('.py2dmol-fs-btn');
-        if (!btn) return {error: 'no full-screen button'};
-        btn.click();
-        await new Promise((r) => setTimeout(r, 900));
-        const b = document.querySelector('.py2dmol-slot--1 > .py2dmol-slot-body')
-            .getBoundingClientRect();
-        return {on: !!document.fullscreenElement,
-                body: [Math.round(b.width), Math.round(b.height)],
-                overflow: document.documentElement.scrollWidth - innerWidth,
-                win: [innerWidth, innerHeight]};
-    })()""")["result"].get("value")
+        if (!btn) return null;
+        const r = btn.getBoundingClientRect();
+        return [r.x + r.width / 2, r.y + r.height / 2];
+    })()""", False)
+    if not btn_xy:
+        fs = {"error": "no full-screen button"}
+    else:
+        for kind in ("mousePressed", "mouseReleased"):
+            ws.call("Input.dispatchMouseEvent", type=kind, x=btn_xy[0], y=btn_xy[1],
+                    button="left", clickCount=1)
+        try:
+            wait_for(ws, "document.fullscreenElement !== null", timeout=2, what="full screen")
+        except Exception:
+            pass
+        fs = evaluate(ws, """(() => {
+            const b = document.querySelector('.py2dmol-slot--1 > .py2dmol-slot-body')
+                .getBoundingClientRect();
+            return {on: !!document.fullscreenElement,
+                    body: [Math.round(b.width), Math.round(b.height)],
+                    overflow: document.documentElement.scrollWidth - innerWidth,
+                    win: [innerWidth, innerHeight]};
+        })()""", False)
     results["fullscreen"] = {"before": before, "after": fs}
 finally:
     if proc: proc.kill()

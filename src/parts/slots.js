@@ -519,7 +519,18 @@ function bind(renderer, layout) {
         else if (mq.addListener) mq.addListener(onNarrow);
     }
 
+    let refreshing = false;
     function refresh() {
+        if (refreshing) return false;
+        refreshing = true;
+        try {
+            return _refreshImpl();
+        } finally {
+            refreshing = false;
+        }
+    }
+
+    function _refreshImpl() {
         // 🔴 THE TRACE IS DRAWN FROM HERE, BEFORE THE SIGNATURE CHECK BELOW.
         // That check answers "has the LAYOUT changed" and returns false on
         // nearly every frame, so anything hung after it runs once and then
@@ -642,7 +653,14 @@ function bind(renderer, layout) {
         }
         // A view that comes back out of the park was skipped while it was
         // there; ask for the draw now rather than on its next reason to.
-        if (inUse.has(layout.cc) && typeof renderer.render === 'function') renderer._renderOwed = true;
+        if (inUse.has(layout.cc) && typeof renderer.render === 'function') {
+            renderer._renderOwed = true;
+            renderer._boxValid = false;
+            if (typeof window !== 'undefined' && window.py2dmolScheduler
+                && typeof window.py2dmolScheduler.wake === 'function') {
+                window.py2dmolScheduler.wake(renderer);
+            }
+        }
         if (layout.scatter && inUse.has(layout.scatter) && renderer.scatterRenderer) {
             renderer.scatterRenderer.render(true);
         }

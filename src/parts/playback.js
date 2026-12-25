@@ -130,6 +130,7 @@
             if (window.Heatmap) {
                 window.Heatmap.updateFrame(this, object, frameIndex);
             }
+            if (this._slots) this._slots.refresh();
 
             this.setUIEnabled(true); // Make sure controls are enabled
 
