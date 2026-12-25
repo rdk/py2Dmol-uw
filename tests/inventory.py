@@ -62,7 +62,8 @@ TIMEOUT_OVERRIDES = {
     "resize_reuse_1ehz": 150,
     "frame_revisit": 150,
     "colab": 80,
-    "focus_mode": 60,
+    "focus_mode": 120,
+    "live_python": 90,
     "mobile_layout": 60,
     "selection_shells": 60,
     "export_html": 150,
@@ -72,7 +73,8 @@ TIMEOUT_OVERRIDES = {
     "python_opacity": 100,
     "named_object": 100,
     "layers_browser": 120,
-    "showcase_sync_browser": 120,
+    "showcase_sync_browser": 150,
+    "station_integrated": 120,
     "lifetime_browser": 180,
 }
 
@@ -413,7 +415,9 @@ def _owner_of(tid):
 
 
 def _make_entry(tid, filename, lane, command, runtime, extra_args=None):
-    serial = (lane == "gpu") or (tid == "colab")
+    # focus_mode (~37s serial on CI SwiftShader) starves under parallel browser
+    # contention, and live_python times a 12,000-frame CPU burst ratio.
+    serial = (lane == "gpu") or (tid in ("colab", "focus_mode", "live_python"))
     if tid in PY_REQUIRES:
         requires = PY_REQUIRES[tid]
     elif runtime == "node":

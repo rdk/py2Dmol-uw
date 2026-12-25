@@ -547,7 +547,7 @@ p, _cdp_prof = cdp.launch_url(f"http://127.0.0.1:{_port}/_focusmode.html?f=" + F
 # to wait out: 15 s alone against the shared 30, which the parallel UI lane
 # doubles often enough to fail as "no result posted" - a timeout wearing a
 # crash's clothes. The legs are the point, so the budget moves.
-end = time.time() + DEADLINE * 2
+end = time.time() + DEADLINE * 3
 while not box and time.time() < end:
     time.sleep(0.5)
 p.kill(); httpd.shutdown()

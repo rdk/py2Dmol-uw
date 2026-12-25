@@ -225,7 +225,7 @@ def main(argv=None):
                     failed.append(res)
                     print(f"FAIL {e['lane']} {e['id']} (exit {res['rc']}, {res['elapsed']:.2f}s): {res['summary']}", flush=True)
 
-    # Serial tests (all GPU probes plus colab) run strictly one at a time.
+    # Serial tests (all GPU probes plus heavy/timing-sensitive probes) run strictly one at a time.
     for e in serial:
         res = _run_one(e, args.lane)
         if res["ok"]:
