@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.3.8 (2026-12-25)
+
+Maintainability and performance release shipping the Wave P0-P2 refactor (`35b9138..78292f2`: `-8.7 KB` net embed bundle trim, `-18%` CIF parse time, 41x staged build cache), fixing 3 pre-existing UI probes (`slots.py`, `mobile_layout.py`, `heatmap_maps.py`), closing 6 minor/nit audit residuals (`PARSE-8`, `PY-21`, `PY-2`, `VIEW-4`, `GL-10`, `TEST-5`; `102/110` closed), and verifying the 4-leg junction topology gate (`OPEN_WORK #11`).
+
+### Fixed & Improved
+
+- **Idle slot refresh and scheduler wakeup (`src/parts/slots.js`, `src/panels/heatmap.js`, `src/parts/playback.js`, `tests/mobile_layout.py`).** Refreshes `renderer._slots` (with re-entrancy guard) after `setData`, `setMaps`, `updateVisibility`, and `setFrame` while keeping mapless trajectories zero-cost and parked structures idle; wakes `py2dmolScheduler` when unparking the structure canvas; uses a trusted CDP click in `tests/mobile_layout.py`'s fullscreen check (`slots.py`, `mobile_layout.py`, and `heatmap_maps.py` all green).
+- **Phase 4A audit residual closures (`8ea27f6`: `PARSE-8`, `PY-21`, `PY-2`, `VIEW-4`, `GL-10`, `TEST-5`).** Stops `_scanMetaHeader` (`src/io/parse_cif.js`) at category-prefix boundaries and reuses it from `parseMinimalCIF_light` (`src/io/parse.js`) so directly abutting key-value categories match between main and worker (`tests/parsing_parity.js` 12/12); replaces non-finite `plddts` in `decode_saved_frame` with `0.0` and restores `self.config['orient']` in `to_html()`'s `finally:`; drops malformed non-square nested 2D numeric PAEs with a warning on `load_state` (preserving strict base64/flat-byte rejection) and updates the v3.0.0 compatibility note below; deep-clones inner contact tuples and selector arrays in `setContacts` (`src/parts/embed.js`); pools 4 reusable metadata slots in `setClipPlanes` (`src/cartoon/paintgl.js`) for zero per-call allocations; upgrades remaining `paintgl.js` source-regex checks in `tests/interaction/` to behavioral mock-GL assertions (`interaction.js` 283/283, `test5_mutate_gl.js` 5/5).
+- **Four-leg ligand junction planarity gate verification (`tests/make_traj.py`, `docs/OPEN_WORK.md`, `OPEN_WORK #11`).** Extends `emit_pathological` with a `CONECT`-pinned 5-atom four-leg centre (`C8..C12`) swinging across `tilt = 0.50` twice per cycle; `_traj_patho_3chy.pdb` passes `tests/stick_topology.py` with `1` distinct shape `(1868, 1016, 4770)`, `84` mitred junctions, and `0 then 0` rebuilds.
+
+### Refactored (Wave P0-P2, `35b9138..78292f2`)
+
+- **Parser, viewer, panel, and test modularization.** Split `src/core/mol.js` (`11,946 -> 7,407` LOC -> `src/parts/{visibility,style,frames,residue_sets,controls,picking,playback}.js`), `src/io/parse.js` (`4,899 -> 2,994` LOC -> `src/io/parse_{pdb,cif}.js`, shared `_py2dmolInitCifScanner()` `-18%` CIF parse time), `src/panels/msa.js` (`6,076 -> 4,351` LOC -> `src/panels/msa_{data,render}.js`), `src/app/main.js` (`5,044 -> 2,647` LOC -> `src/app/{main,msa,upload}.js`), `src/parts/ui.js` (`2,758 -> 1,948` LOC -> `src/parts/ui_sync.js`), `py2Dmol/viewer.py` (`4,507 -> 3,609` LOC -> `py2Dmol/_{overlays,loaders}.py`), and `tests/interaction.js` (`10,432 -> 35` LOC -> `tests/lib/` + 8 domain suites). Unified `SimpleCanvas2SVG` / `rgbToHex` into `src/core/svg.js` and `hsvToRgb` into `src/io/math.js`.
+- **Tooling, caching, and bundle trim.** Added `tools/where.js`, Acorn range mode in `tools/free_vars.js`, copy-safe SHA-256 staged bundle cache (`3.896 s -> 0.095 s`, `41x`), CSS comment-only strip in `src/parts/slots.js` and `src/parts/viewport.js` (`-5,627 B`/bundle), ephemeral `port=0` `DevToolsActivePort` in `tests/{cdp,harness}.py`, and archived mega-diaries into `docs/archive/` (`tests/README.md` `2,004 -> 322` LOC). Tidied `docs/OPEN_WORK.md` into active/parked vs resolved entries.
+
 ## 3.3.7 (2026-12-21)
 
 Resolves `docs/OPEN_WORK.md` `#6` (round-tube and `tube`-style half-residue colour centering) and `#14` (Colab late-replay plugin payload gaps), plus the 9 low-value audit residual fixes from `3f23282` (`PY-9`, `PY-12`, `PY-23`, `GL-17`/`N13`, `HOST-6`/`N18`, `VIEW-3`/`R8`, `VIEW-6`, `TEST-1`, `TEST-2`).

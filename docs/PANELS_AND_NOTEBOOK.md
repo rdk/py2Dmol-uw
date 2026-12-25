@@ -99,7 +99,7 @@ All panels are optional and guarded (`if (window.Heatmap)`, `if (window.MSA)`, `
 
 ### Library Sharing, Colab & Reload Safety
 
-- **One complete `notebook` bundle**: Contains both WebGL2 and 2D painters (`~968 KB`), inlined once per notebook document when shared (`tests/grid.py`, `tests/colab.py`).
+- **One complete `notebook` bundle**: Contains both WebGL2 and 2D painters (`~975 KB`), inlined once per notebook document when shared (`tests/grid.py`, `tests/colab.py`).
 - **Library sharing (`_share_key`)**: Keyed by bundle content hash as well as path so a re-run cell does not borrow a stale bundle from an older build.
 - **Confirmation ping**: `can_borrow` only trusts an explicit `True` confirmation from the page; unanswered pings (`None` or `False`) inline a fresh bundle copy so cells never silently break in isolated iframes.
 - **Same-cell re-run guard**: `_cell_identity()` reads JupyterLab `cellId` / Colab `colab.cell_id` into `_LENT_WHERE` so re-running the lender cell itself re-inlines the bundle instead of trying to borrow from the replaced output.
