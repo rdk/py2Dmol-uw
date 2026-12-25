@@ -238,6 +238,20 @@ def emit_pathological(src, dst, models=24, amp=0.45, seed=3):
                 oy + bl * math.sin(tilt) * math.cos(a),
                 oz + bl * math.sin(tilt) * math.sin(a))))
         out.insert(3, ("C4", (jx, oy, oz)))                      # the centre
+        # ...and a four-leg centre whose fourth leg swings across the 0.50
+        # planarity tilt gate (OPEN_WORK #11) while CONECT pins the bond graph.
+        qx = jx + 6.0
+        wave = 0.5 - 0.5 * math.cos(2 * math.pi * t)
+        z_base = 0.05 + 0.40 * wave
+        r_base = math.sqrt(max(0.0, 1.0 - z_base * z_base))
+        z_top = 0.30 + 0.60 * wave
+        r_top = math.sqrt(max(0.0, 1.0 - z_top * z_top))
+        b4 = 1.5
+        out.append(("C8", (qx, oy, oz)))                         # atom 8
+        out.append(("C9", (qx + b4 * r_base, oy, oz - b4 * z_base)))
+        out.append(("C10", (qx - 0.5 * b4 * r_base, oy + 0.8660254 * b4 * r_base, oz - b4 * z_base)))
+        out.append(("C11", (qx - 0.5 * b4 * r_base, oy - 0.8660254 * b4 * r_base, oz - b4 * z_base)))
+        out.append(("C12", (qx + 0.5 * b4 * r_top, oy + 0.8660254 * b4 * r_top, oz + b4 * z_top)))
         return out
 
     out = list(ssbond_lines(src))
@@ -269,7 +283,8 @@ def emit_pathological(src, dst, models=24, amp=0.45, seed=3):
     # seven atoms, so `fileKnowsIt` is true and no distance rule is consulted.
     # The fields are 12-16, 17-21, 22-26 and 27-31 - see the note in CLAUDE.md
     # about reading them one column late.
-    link = [(1, 2), (2, 3), (4, 5), (4, 6), (4, 7)]
+    link = [(1, 2), (2, 3), (4, 5), (4, 6), (4, 7),
+            (8, 9), (8, 10), (8, 11), (8, 12)]
     by = {}
     for a, b in link:
         by.setdefault(a, []).append(b)
@@ -279,8 +294,8 @@ def emit_pathological(src, dst, models=24, amp=0.45, seed=3):
         out.append("CONECT%5d%s" % (nProt + a, parts))
     out.append("END")
     open(dst, "w").write("\n".join(out) + "\n")
-    print(f"{dst}  models={models}  atoms/model={nProt + 7}"
-          f"  (a 7-atom ligand with {len(link)} CONECT bonds)")
+    print(f"{dst}  models={models}  atoms/model={nProt + 12}"
+          f"  (a 12-atom ligand with {len(link)} CONECT bonds)")
 
 
 def emit_collapsed(src, dst, models=16, tightness=0.04):
