@@ -242,10 +242,21 @@ const py2Dmol = sb.window.py2Dmol;
     assert.strictEqual(v.opacityOf(1), 1, 'VIEW-4: mutating caller opacity map must not leak into renderer');
     v.setObjectOpacity(null, 'A');
 
-    const callerContacts = [[0, 1, 1.0]];
+    const innerTuple = [0, 1, 1.0];
+    const callerContacts = [innerTuple];
     v.setContacts(callerContacts, 'A');
     callerContacts.push([1, 2, 1.0]);
+    innerTuple[2] = 0.25;
     assert.strictEqual(v.objectsData['A'].contacts.length, 1, 'VIEW-4: mutating caller contacts array must not leak');
+    assert.strictEqual(v.objectsData['A'].contacts[0][2], 1.0, 'VIEW-4: mutating caller contact tuple must not leak');
+    const crossEndA = { object: 'A', residues: [1] };
+    const crossTuple = [crossEndA, { object: 'B', residues: [1] }, 0.8];
+    v.setContacts([crossTuple]);
+    crossTuple[2] = 0.1;
+    crossEndA.residues.push(99);
+    assert.strictEqual(v.crossContacts[0][2], 0.8, 'VIEW-4: mutating caller cross-contact tuple must not leak');
+    assert.deepStrictEqual(v.crossContacts[0][0].residues, [1], 'VIEW-4: mutating caller cross-contact selector must not leak');
+    v.clearContacts(undefined, { skipRender: true, keepObjects: true });
 
     // VIEW-2: clearContacts with skipRender still invalidates and reloads segments so removed contacts disappear
     v.setActiveObject('A', { frame: 0, skipRender: true });

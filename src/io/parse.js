@@ -2189,17 +2189,9 @@ function parseMinimalCIF_light(text, keepPrefixes, maxScanPos = text.length) {
     const done = new Set();
     for (const hit of hits) {
         if (done.has(hit)) continue;
-        // Back up over the tag lines above the hit to the head of the block -
-        // the wanted tag is rarely the first column of its own loop.
-        let bs = hit;
-        for (;;) {
-            const above = lineAbove(bs);
-            if (above < 0) break;
-            i = above; takeLine();
-            const f = firstCh();
-            if (f < 0 || text.charCodeAt(f) !== CC_UNDERSCORE) break;
-            bs = above;
-        }
+        // Back up over tag lines of the same category to the head of the block -
+        // the wanted tag is rarely the first column of its own loop (PARSE-8).
+        const bs = _scanMetaHeader(text, hit, 0);
         if (done.has(bs)) continue;
 
         let isLoop = false;

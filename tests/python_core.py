@@ -448,6 +448,27 @@ def test_py_1_to_4_publisher_and_compat():
         assert "good" in loaded_maps and "bad_rect" not in loaded_maps, f"unexpected maps: {loaded_maps}"
         assert "Warning:" in buf.getvalue()
 
+        # PY-2: non-square nested 2D PAE drops PAE with warning instead of refusing whole scene file
+        sp_nsq = os.path.join(tmp, "legacy_nsq_pae.json")
+        with open(sp_nsq, "w", encoding="utf-8") as fh:
+            json.dump({
+                "version": "2.0",
+                "objects": [{
+                    "name": "p",
+                    "frames": [{
+                        "coords": xyz.tolist(),
+                        "pae": [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]],
+                    }],
+                }],
+            }, fh)
+        v_nsq = py2Dmol.view()
+        buf_nsq = io.StringIO()
+        with contextlib.redirect_stdout(buf_nsq):
+            v_nsq.load_state(sp_nsq)
+        assert len(v_nsq.objects) == 1 and len(v_nsq.objects[0]["frames"]) == 1
+        assert "pae" not in v_nsq.objects[0]["frames"][0]
+        assert "Warning:" in buf_nsq.getvalue()
+
         # Non-finite coords are rejected on add() and load_state()
         bad_coords = xyz.copy()
         bad_coords[0, 0] = np.nan
@@ -613,9 +634,31 @@ def test_py_8_to_22_protocol_and_api():
     assert v21._orient_request is not None
     _ = v21.to_html()
     assert v21._orient_request is not None, "to_html() consumed queued orient()"
+    assert "orient" not in v21.config, f"to_html() mutated config['orient']: {v21.config.get('orient')}"
     v21.clip(chain="A")
     v21.objects[0]["frames"][0]["name"] = "named_step"
     with tempfile.TemporaryDirectory() as tmp:
+        # PY-21: NaN in saved plddts maps to 0 without RuntimeWarning
+        sp_nan_p = os.path.join(tmp, "nan_plddts.json")
+        with open(sp_nan_p, "w", encoding="utf-8") as fh:
+            json.dump({
+                "version": "2.0",
+                "objects": [{
+                    "name": "np_obj",
+                    "frames": [{
+                        "coords": xyz[:3].tolist(),
+                        "plddts": [90.0, float("nan"), 70.0],
+                    }],
+                }],
+            }, fh)
+        v_nan_p = py2Dmol.view()
+        with warnings.catch_warnings(record=True) as caught_p:
+            warnings.simplefilter("always")
+            with contextlib.redirect_stdout(io.StringIO()):
+                v_nan_p.load_state(sp_nan_p)
+        assert not caught_p, f"unexpected warnings on NaN plddts: {caught_p}"
+        assert v_nan_p.objects[0]["frames"][0]["plddts"] == [90, 0, 70]
+
         sp21 = os.path.join(tmp, "s21.json")
         v21.save_state(sp21)
         v21b = py2Dmol.view()

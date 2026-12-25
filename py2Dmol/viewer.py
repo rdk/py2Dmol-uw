@@ -3557,6 +3557,8 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
             print("Warning: exporting a viewer with nothing added to it.")
         was_sharing, was_live = self._share_library, self._is_live
         saved_orient = self._orient_request
+        had_orient_cfg = "orient" in self.config
+        saved_orient_cfg = self.config.get("orient")
         self._share_library = False
         self._is_live = False
         try:
@@ -3571,6 +3573,10 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
         finally:
             self._share_library, self._is_live = was_sharing, was_live
             self._orient_request = saved_orient
+            if had_orient_cfg:
+                self.config["orient"] = saved_orient_cfg
+            else:
+                self.config.pop("orient", None)
         name = title or (self.objects[0]["name"] if self.objects else 'py2Dmol')
         return ('<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
                 '<meta name="viewport" content="width=device-width, initial-scale=1">\n'

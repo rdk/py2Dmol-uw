@@ -955,6 +955,41 @@ async function runTests() {
         checkHeavyParity(hmCif, hwCif, 'keepHeavyAtoms mmCIF');
         const [hmBcif, hwBcif] = await bothBcif(bcifBytes, { keepHeavyAtoms: true });
         checkHeavyParity(hmBcif, hwBcif, 'keepHeavyAtoms BinaryCIF');
+
+        // PARSE-8: abutting key-value assembly_gen + oper_list without '#' or blank lines (<256 KB and >256 KB)
+        const abutAsm = [
+            '_pdbx_struct_assembly_gen.assembly_id 1',
+            '_pdbx_struct_assembly_gen.oper_expression 1',
+            '_pdbx_struct_assembly_gen.asym_id_list A',
+        ].join('\n') + '\n';
+        const abutOper = [
+            '_pdbx_struct_oper_list.id 1',
+            '_pdbx_struct_oper_list.type identity',
+            '_pdbx_struct_oper_list.name 1_555',
+            '_pdbx_struct_oper_list.matrix[1][1] 1', '_pdbx_struct_oper_list.matrix[1][2] 0', '_pdbx_struct_oper_list.matrix[1][3] 0', '_pdbx_struct_oper_list.vector[1] 0',
+            '_pdbx_struct_oper_list.matrix[2][1] 0', '_pdbx_struct_oper_list.matrix[2][2] 1', '_pdbx_struct_oper_list.matrix[2][3] 0', '_pdbx_struct_oper_list.vector[2] 0',
+            '_pdbx_struct_oper_list.matrix[3][1] 0', '_pdbx_struct_oper_list.matrix[3][2] 0', '_pdbx_struct_oper_list.matrix[3][3] 1', '_pdbx_struct_oper_list.vector[3] 100',
+        ].join('\n') + '\n';
+        const abutAtoms = [
+            'loop_',
+            '_atom_site.group_PDB', '_atom_site.id', '_atom_site.type_symbol', '_atom_site.label_atom_id',
+            '_atom_site.label_comp_id', '_atom_site.label_asym_id', '_atom_site.label_seq_id', '_atom_site.auth_seq_id',
+            '_atom_site.Cartn_x', '_atom_site.Cartn_y', '_atom_site.Cartn_z', '_atom_site.B_iso_or_equiv', '_atom_site.pdbx_PDB_model_num',
+            'ATOM 1 C CA ALA A 1 1 0 0 0 50 1',
+            'ATOM 2 C CA ALA A 2 2 3.8 0 0 50 1',
+            'ATOM 3 C CA ALA B 1 1 0 10 0 50 1',
+            'ATOM 4 C CA ALA B 2 2 3.8 10 0 50 1',
+        ].join('\n') + '\n';
+        const smallAbutCif = 'data_ABUT\n' + abutAsm + abutOper + abutAtoms;
+        const padLine = '# ' + 'x'.repeat(76) + '\n';
+        const largeAbutCif = 'data_ABUT\n' + padLine.repeat(Math.ceil(270000 / padLine.length)) + abutAtoms + abutAsm + abutOper;
+        for (const [label, text] of [['PARSE-8 <256KB abutting kv', smallAbutCif], ['PARSE-8 >256KB abutting kv', largeAbutCif]]) {
+            const [am, aw] = await bothCif(text);
+            assert.strictEqual(am[0].chains.join(','), 'A,A', `${label}: main chains`);
+            assert.strictEqual(aw[0].chains.join(','), 'A,A', `${label}: worker chains`);
+            assert.strictEqual(coordAt(am[0], 0)[2], 100, `${label}: main applies oper vector[3]=100`);
+            assert.strictEqual(coordAt(aw[0], 0)[2], 100, `${label}: worker applies oper vector[3]=100`);
+        }
     });
 
     console.log(`parsing_parity.js: ${passed}/${passed} checks OK`);

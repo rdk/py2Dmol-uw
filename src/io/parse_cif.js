@@ -701,6 +701,17 @@ function _tokSpanVal(s, idx) {
 
 function _scanMetaHeader(text, hit, startPos) {
     const n = text.length;
+    let he = text.indexOf('\n', hit);
+    if (he < 0) he = n;
+    if (he > hit && text.charCodeAt(he - 1) === CC_CR) he--;
+    let hf = hit;
+    while (hf < he && (text.charCodeAt(hf) === CC_SPACE || text.charCodeAt(hf) === CC_TAB)) hf++;
+    // Stop at category boundaries so directly abutting kv categories without '#' or blank lines stay separate (PARSE-8).
+    let catPfx = null;
+    if (hf < he && text.charCodeAt(hf) === CC_UNDERSCORE) {
+        const dot = text.indexOf('.', hf);
+        if (dot > hf && dot < he) catPfx = text.slice(hf, dot + 1);
+    }
     let bs = hit;
     for (;;) {
         if (bs <= startPos) break;
@@ -712,7 +723,7 @@ function _scanMetaHeader(text, hit, startPos) {
         if (e > above && text.charCodeAt(e - 1) === CC_CR) e--;
         let p = above;
         while (p < e && (text.charCodeAt(p) === CC_SPACE || text.charCodeAt(p) === CC_TAB)) p++;
-        if (p >= e || text.charCodeAt(p) !== CC_UNDERSCORE) break;
+        if (p >= e || (catPfx ? !text.startsWith(catPfx, p) : text.charCodeAt(p) !== CC_UNDERSCORE)) break;
         bs = above;
     }
     return bs;

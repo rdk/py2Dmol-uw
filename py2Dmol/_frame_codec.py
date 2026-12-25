@@ -810,6 +810,8 @@ def decode_saved_frame(
         if plddt_arr.ndim != 1:
             raise ValueError(f"plddts must be 1D, got shape {plddt_arr.shape}")
         if len(plddt_arr) == n_positions:
+            # Replace non-finite entries before int conversion to avoid RuntimeWarning/overflow (PY-21).
+            plddt_arr = np.where(np.isfinite(plddt_arr), plddt_arr, 0.0)
             out["plddts"] = np.round(plddt_arr, 0).astype(int).tolist()
         else:
             warn("Warning: pLDDT length mismatch. Ignoring pLDDTs for this frame.")
@@ -870,8 +872,11 @@ def decode_saved_frame(
         else:
             pae_arr = np.asarray(raw_pae, dtype=float)
             if pae_arr.ndim != 2 or pae_arr.shape[0] != pae_arr.shape[1]:
-                raise ValueError(f"the PAE must be a square 2D matrix, got shape {pae_arr.shape}")
-            out["pae"], out["pae_n"] = encode_map(pae_arr, *MAP_LIMITS["pae"], map_cap_val, nan_fill=255)
+                warn(
+                    f"Warning: the PAE must be a square 2D matrix, got shape {pae_arr.shape}. Dropping malformed PAE."
+                )
+            else:
+                out["pae"], out["pae_n"] = encode_map(pae_arr, *MAP_LIMITS["pae"], map_cap_val, nan_fill=255)
 
     if out.get("pae") is not None and frame_data.get("pae_n"):
         out["pae_n"] = validate_saved_count(frame_data["pae_n"], "pae_n")

@@ -2,6 +2,7 @@
 'use strict';
 
 const { fs, vm, L, readNamed, readPaintGL, src, molSrc, Cls, mkCtx, mkCanvas, mk, t, eq } = require('../lib/lifted.js');
+const loadMockGL = require('../lib/mock_gl.js');
 const { cost, scFixture, scViewer, appSrc, panelBody, SEL_HOST, pairNode, panelRun, nearly, haloCtx, haloViewer, haloEdges, clipViewer, contactBody, contactApi, baseViewer, mergeViewer, shownViewer, mergedViewer } = require('../lib/interaction_helpers.js');
 
 module.exports = function run() {
@@ -198,20 +199,46 @@ t('the tube follows the view centre, so Orient goes where it says', () => {
     if (!/uRot \* \(aP0 \+ uShift\)/.test(vs) || !/uRot \* \(aP1 \+ uShift\)/.test(vs)) {
         throw new Error('the shift is not applied to both ends of the capsule');
     }
-    // ...and the draw fills it from the live framing against the centre the
-    // instances were built about
-    const gpuMain = readPaintGL();
-    if (!/gl\.uniform3f\(ulT\.uShift,\s*sx,\s*sy,\s*sz\)/.test(gpuMain)) {
-        throw new Error('nothing sets the tube shift at draw time');
+    // ...and a live mock-GL tube draw shifts uShift and uZRange when viewerState.center moves (TEST-5).
+    const H = loadMockGL();
+    const segs = H.bbSegs(0, 5);
+    const r = H.mkRenderer(H.helix(6), segs);
+    const S = {
+        order: Int32Array.from(segs.map((_, i) => i)),
+        count: segs.length,
+        segments: segs,
+        segData: null,
+        colors: segs.map(() => ({ r: 90, g: 150, b: 220 })),
+        outlineWidthPx: 0,
+        compose: null,
+        object: r.objectsData.obj,
+    };
+    H.log.length = 0;
+    if (!H.G.renderTube(r, r.ctx, 400, 300, S)) throw new Error('tube render failed');
+    const lastU = (op, name) => {
+        for (let i = H.log.length - 1; i >= 0; i--) {
+            const e = H.log[i];
+            if (e[0] === op && e[1] && e[1].name === name) return e.slice(2);
+        }
+        return null;
+    };
+    const sh0 = lastU('uniform3f', 'uShift');
+    const zr0 = lastU('uniform2f', 'uZRange');
+    if (!sh0 || !zr0) throw new Error('uShift or uZRange was not uploaded on tube draw');
+    r.viewerState.center = { x: 10, y: -5, z: 3 };
+    H.log.length = 0;
+    if (!H.G.renderTube(r, r.ctx, 400, 300, S)) throw new Error('shifted tube render failed');
+    const sh1 = lastU('uniform3f', 'uShift');
+    const zr1 = lastU('uniform2f', 'uZRange');
+    if (!sh1 || Math.abs((sh1[0] - sh0[0]) + 10) > 1e-4
+        || Math.abs((sh1[1] - sh0[1]) - 5) > 1e-4
+        || Math.abs((sh1[2] - sh0[2]) + 3) > 1e-4) {
+        throw new Error('uShift did not follow moved viewerState.center: ' + JSON.stringify([sh0, sh1]));
     }
-    if (!/tubeCentre\[0\] - fr\.centre\[0\]/.test(gpuMain)) {
-        throw new Error('the shift is not the move since the instances were built');
+    if (!zr1 || Math.abs((zr1[0] - zr0[0]) - (sh1[2] - sh0[2])) > 1e-4) {
+        throw new Error('uZRange did not follow tube shift: ' + JSON.stringify([zr0, zr1]));
     }
-    // THE DEPTH RANGE TRAVELS WITH IT, or the slab and the depth mapping are
-    // measured about a centre the geometry has left.
-    if (!/tubeRange\[0\] \+ dzTube/.test(gpuMain)) {
-        throw new Error('the tube depth range does not follow the shift');
-    }
+    H.G.releaseOwner(r);
 });
 
 t('one segment owns the ball at a joint, and both paint it', () => {
@@ -245,31 +272,30 @@ t('one segment owns the ball at a joint, and both paint it', () => {
         throw new Error('the joint is being settled by depth again (' + zTweak[0]
             + ') - that is what exposed the cap rim and failed end-on');
     }
-    // ...and the colour is carried per instance, one per end
-    const gpuMain = readPaintGL();
-    if (!/in vec2 aJCol/.test(gpu) || !/bind\('aJCol', 2, 52\)/.test(gpuMain)) {
-        throw new Error('the ball colour is not on the instance any more');
+    // ...and a live mock-GL draw packs the owner's colour into both touching segments' aJCol slots (TEST-5).
+    const H = loadMockGL();
+    const coords = [{ x: 0, y: 0, z: 0 }, { x: 3.8, y: 0, z: 0 }, { x: 7.6, y: 0, z: 0 }];
+    const segs = [{ type: 'P', idx1: 0, idx2: 1 }, { type: 'P', idx1: 1, idx2: 2 }];
+    const r = H.mkRenderer(coords, segs);
+    const S = {
+        order: Int32Array.from([0, 1]),
+        count: 2,
+        segments: segs,
+        segData: null,
+        colors: [{ r: 220, g: 30, b: 30 }, { r: 30, g: 30, b: 220 }],
+        outlineWidthPx: 0,
+        compose: null,
+        object: r.objectsData.obj,
+    };
+    H.log.length = 0;
+    if (!H.G.renderTube(r, r.ctx, 320, 240, S)) throw new Error('joint tube render failed');
+    const instUpload = H.log.find((e) => e[0] === 'bufferData' && e[2] && e[2].ta === 'Float32Array' && e[2].len >= 36);
+    if (!instUpload) throw new Error('tube instance buffer upload not captured');
+    const d = instUpload[2].head;
+    if (!(d[14] > 0 && d[18 + 13] > 0) || Math.abs(d[14] - d[18 + 13]) > 1e-6) {
+        throw new Error('touching segments did not share owner joint colour at atom 1: ' + JSON.stringify([d[14], d[18 + 13]]));
     }
-    // ...patched to the OWNER's after every segment's colour is known: the
-    // owner may be a segment the emit has not reached, and its colour is not
-    // its palette entry - the occlusion tint is per segment.
-    if (!/data\[at \+ 13\] = colOf\[ownA\]/.test(gpuMain)
-        || !/data\[at \+ 14\] = colOf\[ownB\]/.test(gpuMain)) {
-        throw new Error('the two segments at a joint are not given one colour');
-    }
-    // ...AND THE OWNER IS THE OUTGOING SEGMENT. The 2D pass paints along the
-    // chain and the later segment's cap covers the earlier one, so the ball
-    // that shows belongs to the segment STARTING there.
-    if (/jointCaps && claim\[/.test(gpuMain)) {
-        throw new Error('the claim is gated on jointCaps, so with caps off no'
-            + ' segment owns a joint');
-    }
-    const first = gpuMain.indexOf('if (touch[sg2.idx1] > 1 && claim[sg2.idx1] === 0)');
-    const second = gpuMain.indexOf('if (touch[sg2.idx2] > 1 && claim[sg2.idx2] === 0)');
-    if (first < 0 || second < 0 || !(first < second)) {
-        throw new Error('the outgoing segment no longer claims a joint first,'
-            + ' so the ball shows the wrong side of it');
-    }
+    H.G.releaseOwner(r);
 });
 
 t('a lone atom reaches the GPU, as a disc', () => {
@@ -752,9 +778,27 @@ t('every draw path asks the same clip test', () => {
         throw new Error('only ' + clipCalls + ' GPU draw path(s) ask the clip '
             + 'test - the fills, the outlines and the tube each have their own');
     }
-    if (!/setClipSlab\(renderer\.clipSlabOn/.test(gpu)) {
-        throw new Error('the GPU never reads the slab off the renderer');
+    const H = loadMockGL();
+    const segs = H.bbSegs(0, 7);
+    const r = H.mkRenderer(H.helix(8), segs, {
+        clipSlabOn: () => true,
+        clipNear: -4,
+        clipFar: 9,
+        clipFadeWidth: () => 2,
+    });
+    H.log.length = 0;
+    if (!H.G.render(r, r.ctx, 320, 240, segs.map(() => ({ r: 90, g: 150, b: 220 })))) {
+        throw new Error('clipped cartoon render failed');
     }
+    const clipState = H.G._layersBridge.getClip();
+    if (clipState.near !== -4 || clipState.far !== 9 || clipState.fade !== 2) {
+        throw new Error('GPU did not read clip slab from renderer: ' + JSON.stringify(clipState));
+    }
+    const hasU = (name, val) => H.log.some((e) => e[0] === 'uniform1f' && e[1] && e[1].name === name && e[2] === val);
+    if (!hasU('uClipNear', -4) || !hasU('uClipFar', 9)) {
+        throw new Error('uClipNear / uClipFar were not uploaded during clipped cartoon render');
+    }
+    H.G.releaseOwner(r);
     if (!/renderer\.clipAccepts/.test(cart)) {
         throw new Error('the 2D cartoon path ignores the slab');
     }
@@ -905,17 +949,56 @@ t('Capture draws on the GPU too, at the size it is exporting', () => {
         else window.py2dmolCartoon = had.c;
     }
 
+    // Behavioral mock-GL checks for offscreen export canvas, transparency, and backing limit (TEST-5).
+    const H = loadMockGL({ maxDim: 4096 });
+    const segs = H.bbSegs(0, 7);
+    const r = H.mkRenderer(H.helix(8), segs, { isTransparent: true });
+    const cols = segs.map(() => ({ r: 90, g: 150, b: 220 }));
+    const exportCv = H.doc.createElement('canvas');
+    exportCv.width = 480; exportCv.height = 360;
+    const exportCtx = exportCv.getContext('2d');
+    H.log.length = 0;
+    if (!H.G.render(r, exportCtx, 480, 360, cols)) {
+        throw new Error('GPU cartoon export onto offscreen canvas returned false');
+    }
+    if (!H.log.some((e) => e[0] === 'clearColor' && e[4] === 0)) {
+        throw new Error('transparent GPU cartoon export did not clear alpha to 0');
+    }
+    const S = {
+        order: Int32Array.from(segs.map((_, i) => i)),
+        count: segs.length,
+        segments: segs,
+        segData: null,
+        colors: cols,
+        outlineWidthPx: 0,
+        compose: null,
+        object: r.objectsData.obj,
+    };
+    H.log.length = 0;
+    if (!H.G.renderTube(r, exportCtx, 480, 360, S)) {
+        throw new Error('GPU tube export onto offscreen canvas returned false');
+    }
+    if (!H.log.some((e) => e[0] === 'clearColor' && e[4] === 0)) {
+        throw new Error('transparent GPU tube export did not clear alpha to 0');
+    }
+    const before = H.G.occStats();
+    const bigCtx = { canvas: { width: 6000, height: 3375 }, drawImage() {}, clearRect() {} };
+    if (H.G.render(r, bigCtx, 6000, 3375, cols) !== false) {
+        throw new Error('oversized cartoon export was not handed back to 2D path');
+    }
+    if (H.G.renderTube(r, bigCtx, 6000, 3375, S) !== false) {
+        throw new Error('oversized tube export was not handed back to 2D path');
+    }
+    const after = H.G.occStats();
+    if (after.appW !== before.appW || after.appH !== before.appH) {
+        throw new Error('rejected oversized export grew appCv: ' + JSON.stringify([before, after]));
+    }
+    H.G.releaseOwner(r);
     const gpu = readPaintGL();
     const mol = L.src;
-    if (/ctx\.canvas !== renderer\.canvas/.test(gpu)
-        || /ctx\.canvas !== this\.canvas/.test(mol)) {
-        throw new Error('a draw path still insists on the screen canvas');
+    if (/ctx\.canvas !== this\.canvas/.test(mol)) {
+        throw new Error('a 2D draw path still insists on the screen canvas');
     }
-    // AT THE EXPORT'S SIZE, NOT THE SCREEN'S, and only once. Both scales were
-    // wrong in the same way first: the cartoon multiplied _exportPxScale into
-    // the pixel ratio on top of a mesh captured at the export size, and the
-    // tube measured its ratio against renderer.displayWidth. Both drew the
-    // structure three times too large at 300 dpi.
     if (/setPixelRatio\([^;]*_exportPxScale/.test(gpu)) {
         throw new Error('the cartoon counts the export scale twice');
     }
@@ -924,24 +1007,8 @@ t('Capture draws on the GPU too, at the size it is exporting', () => {
     if (!/prm\.displayWidth/.test(dt)) {
         throw new Error('the tube scales an export against the screen size');
     }
-    // AND A BUFFER THE DRIVER WILL NOT MAKE THAT BIG IS NOT A PICTURE. A canvas
-    // over the limit is CLAMPED silently, so the blit would scale a small
-    // drawing up; measured headless, a 7,475 px export came back as 5,760.
-    if (!/function bufferFits\(w, h\)/.test(gpu)
-        || (gpu.match(/if \(!bufferFits\((?:w, h|activeW, activeH)\)\)\s*(?:\{[^}]*return false;|return false;)/g) || []).length < 2) {
-        throw new Error('an oversized export is not handed back to the 2D path');
-    }
-    // AND THE INK IS A NUMBER OF PIXELS. The mesh is captured at the export's
-    // size so the geometry carries k already, but the outline width does not -
-    // left at the display value a 300 dpi export drew it four times too thin,
-    // measured as 45.7 dark pixels per 10k against the 2D export's 103.2.
     if (!/\* \(r\._exportPxScale \|\| 1\)/.test(gpu)) {
         throw new Error('the cartoon outline does not follow the export scale');
-    }
-    // ...and a transparent export must stay transparent: the GPU clears to
-    // paper, which would put an opaque square under the drawing
-    if ((gpu.match(/setClearAlpha\(renderer\.isTransparent \? 0 : 1\)/g) || []).length < 2) {
-        throw new Error('a GPU export paints its own background over the transparency');
     }
 });
 
@@ -1004,37 +1071,52 @@ t('a zero-thickness ribbon picks its side per PIECE, as the reference does', () 
 });
 
 t('the occlusion pass is shared, and stays off the low texture units', () => {
-    const gpu = readPaintGL();
-    const at = gpu.indexOf('function runOcclusion(cv, o) {');
-    if (at < 0) throw new Error('runOcclusion is gone - the tube and the cartoon '
-        + 'have two copies of the occlusion again');
-    const body = gpu.slice(at, gpu.indexOf('\nfunction ', at + 10));
-    for (const unit of ['TEXTURE0', 'TEXTURE1']) {
-        if (body.includes('gl.activeTexture(gl.' + unit + ')')) {
-            throw new Error('runOcclusion binds ' + unit + ', which its callers are using');
+    const H = loadMockGL({ ext: { EXT_color_buffer_float: {} } });
+    const segs = H.bbSegs(0, 9);
+    const r = H.mkRenderer(H.helix(10), segs, { cartoonAO: true, shadowEnabled: true });
+    const cols = segs.map(() => ({ r: 90, g: 150, b: 220 }));
+    H.log.length = 0;
+    if (!H.G.render(r, r.ctx, 320, 240, cols)) {
+        throw new Error('cartoon render with AO failed');
+    }
+    const occ = H.G.occStats();
+    if (!(occ.occAllocs > 0)) {
+        throw new Error('ensureOcc did not allocate occlusion targets when EXT_color_buffer_float is available');
+    }
+    // Confirm the cartoon path stays off AO when cartoonAO is false.
+    const H2 = loadMockGL({ ext: { EXT_color_buffer_float: {} } });
+    const rOff = H2.mkRenderer(H2.helix(10), segs, { cartoonAO: false, shadowEnabled: true });
+    if (!H2.G.render(rOff, rOff.ctx, 320, 240, cols)) {
+        throw new Error('cartoon render without AO failed');
+    }
+    if (H2.G.occStats().occAllocs > 0) {
+        throw new Error('occlusion allocated even with cartoonAO=false');
+    }
+    // Confirm activeTexture never selects TEXTURE0/TEXTURE1 while the AO program is bound.
+    const gl = H.state.contexts[H.state.contexts.length - 1];
+    const aoProgIds = new Set();
+    for (const obj of gl.__st.live) {
+        if (obj.kind === 'Program' && obj.shaders && obj.shaders.some((s) => s.src && s.src.includes('uShadowCut'))) {
+            aoProgIds.add(obj.id);
         }
     }
-    // ...and both callers ask it, rather than one of them inlining it
-    const calls = (gpu.match(/runOcclusion\(cv/g) || []).length;
-    if (calls < 2) throw new Error('only ' + calls + ' caller uses the shared pass');
-    // the cartoon's AO is off unless asked for: the 2D path has no occlusion to
-    // match, so leaving it on would make the GPU switch change the drawing
-    if (!/renderer\.cartoonAO === true/.test(gpu)) {
-        throw new Error('the cartoon occlusion is no longer behind its flag');
+    let inAO = false;
+    for (const e of H.log) {
+        if (e[0] === 'useProgram') inAO = aoProgIds.has(e[1]);
+        else if (inAO && e[0] === 'activeTexture' && (e[1] === 0 || e[1] === 1)) {
+            throw new Error('runOcclusion bound texture unit ' + e[1] + ' while progAO was active');
+        }
     }
-    // ...AND THE ALLOCATION MUST GIVE THE UNIT BACK. ensureOcc binds every
-    // texture it creates to whatever unit is current, which is the fill
-    // program's uVis: without a restore, the frame that allocates them reads
-    // the depth texture as its visibility map, every face counts as hidden and
-    // the depth prepass comes out empty - a shadow that measures as no shadow
-    // at any density, on the first AO frame and on every canvas resize.
+    // Confirm ensureOcc reads TEXTURE_BINDING_2D and restores the prior binding on exit.
+    const gpu = readPaintGL();
     const oc = gpu.indexOf('function ensureOcc(w, h) {');
-    if (oc < 0) throw new Error('ensureOcc is gone');
     const ocBody = gpu.slice(oc, gpu.indexOf('\nfunction ', oc + 10));
     if (!/getParameter\(gl\.TEXTURE_BINDING_2D\)/.test(ocBody)
         || !/bindTexture\(gl\.TEXTURE_2D, hadBound\)/.test(ocBody)) {
         throw new Error('ensureOcc does not put back the texture binding it borrows');
     }
+    H.G.releaseOwner(r);
+    H2.G.releaseOwner(rOff);
 });
 
 // A HOVER MARK IS NOT PART OF THE PICTURE. The selection is something the user

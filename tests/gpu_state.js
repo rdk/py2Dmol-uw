@@ -1272,4 +1272,33 @@ function mkTestMesh(vertCount) {
     H.G.releaseOwner(B);
 }
 
+// GL-10: setClipPlanes reuses preallocated clipPlanesMeta slot objects and v arrays across frames
+{
+    const H = loadMockGL();
+    const segs = H.bbSegs(0, 9);
+    const v = H.mkRenderer(H.helix(10), segs);
+    const cols = segs.map(() => ({ r: 90, g: 150, b: 220 }));
+    let planes = [{ v: [1, 0, 0, 2], cap: 'planar', capColor: [1, 0, 0] }];
+    v._viewSpaceClipPlanes = () => planes;
+    assert.strictEqual(H.G.render(v, v.ctx, 320, 240, cols), true);
+    const first = H.G._layersBridge.getClipPlanes();
+    assert.strictEqual(first.length, 1);
+    const slot0 = first[0];
+    const v0 = first[0].v;
+    assert.deepStrictEqual(Array.from(v0), [1, 0, 0, 2]);
+    planes = [
+        { v: [0, 1, 0, -3], cap: 'none', capColor: null },
+        { v: [0, 0, 1, 5], cap: 'planar', capColor: [0, 1, 0] },
+    ];
+    assert.strictEqual(H.G.render(v, v.ctx, 320, 240, cols), true);
+    const second = H.G._layersBridge.getClipPlanes();
+    assert.strictEqual(second.length, 2);
+    assert.strictEqual(second[0], slot0, 'GL-10: slot 0 object must be reused');
+    assert.strictEqual(second[0].v, v0, 'GL-10: slot 0 v array must be reused');
+    assert.deepStrictEqual(Array.from(second[0].v), [0, 1, 0, -3]);
+    assert.strictEqual(second[0].cap, 'none');
+    assert.deepStrictEqual(Array.from(second[1].v), [0, 0, 1, 5]);
+    H.G.releaseOwner(v);
+}
+
 console.log('gpu_state: ALL PASSED');

@@ -2508,6 +2508,13 @@ let clipNear = 0, clipFar = 0, clipFade = 0;
 let clipPlaneCount = 0;
 const clipPlanesArr = new Float32Array(16);
 const clipPlanesMeta = [];
+// Reuse 4 preallocated plane metadata slots per draw call to avoid per-frame allocations (GL-10).
+const _clipPlaneMetaPool = [
+    { v: [0, 0, 0, 0], cap: 'planar', capColor: null },
+    { v: [0, 0, 0, 0], cap: 'planar', capColor: null },
+    { v: [0, 0, 0, 0], cap: 'planar', capColor: null },
+    { v: [0, 0, 0, 0], cap: 'planar', capColor: null },
+];
 function setClipSlab(near, far, fade) {
     clipNear = (typeof near === 'number' && isFinite(near)) ? near : 0;
     clipFar = (typeof far === 'number' && isFinite(far)) ? far : 0;
@@ -2522,20 +2529,24 @@ function setClipPlanes(planesView) {
     const n = Math.min(4, planesView.length);
     clipPlaneCount = n;
     clipPlanesArr.fill(0);
-    clipPlanesMeta.length = 0;
     for (let i = 0; i < n; i++) {
         const p = planesView[i];
         const v = (p && p.v) ? p.v : p;
-        clipPlanesArr[i * 4] = Number(v[0]) || 0;
-        clipPlanesArr[i * 4 + 1] = Number(v[1]) || 0;
-        clipPlanesArr[i * 4 + 2] = Number(v[2]) || 0;
-        clipPlanesArr[i * 4 + 3] = Number(v[3]) || 0;
-        clipPlanesMeta.push({
-            v: [clipPlanesArr[i * 4], clipPlanesArr[i * 4 + 1], clipPlanesArr[i * 4 + 2], clipPlanesArr[i * 4 + 3]],
-            cap: p && p.cap !== undefined ? p.cap : 'planar',
-            capColor: p && p.capColor !== undefined ? p.capColor : null,
-        });
+        const a0 = Number(v[0]) || 0;
+        const a1 = Number(v[1]) || 0;
+        const a2 = Number(v[2]) || 0;
+        const a3 = Number(v[3]) || 0;
+        clipPlanesArr[i * 4] = a0;
+        clipPlanesArr[i * 4 + 1] = a1;
+        clipPlanesArr[i * 4 + 2] = a2;
+        clipPlanesArr[i * 4 + 3] = a3;
+        const slot = _clipPlaneMetaPool[i];
+        slot.v[0] = a0; slot.v[1] = a1; slot.v[2] = a2; slot.v[3] = a3;
+        slot.cap = p && p.cap !== undefined ? p.cap : 'planar';
+        slot.capColor = p && p.capColor !== undefined ? p.capColor : null;
+        clipPlanesMeta[i] = slot;
     }
+    clipPlanesMeta.length = n;
 }
 // ...and onto whichever program is about to draw.
 function uploadClip(prog, clipScale) {

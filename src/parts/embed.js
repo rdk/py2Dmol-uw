@@ -1008,6 +1008,15 @@ function attach(renderer) {
      * of the full contact width, so 0.5 draws half as thick; the colour is
      * {r, g, b} and defaults to the renderer's own contact colour.
      */
+    const _cloneContactElem = (v) => {
+        if (!v || typeof v !== 'object') return v;
+        if (Array.isArray(v)) return v.slice();
+        const copy = Object.assign({}, v);
+        if (Array.isArray(v.positions)) copy.positions = v.positions.slice();
+        if (Array.isArray(v.residues)) copy.residues = v.residues.slice();
+        return copy;
+    };
+    const _cloneContactEntry = (c) => (Array.isArray(c) ? c.map(_cloneContactElem) : _cloneContactElem(c));
     renderer.setContacts = (contacts, name) => {
         // WHICH LIST IS DECIDED BY THE ENDPOINTS, not by an extra argument.
         // A contact written with ADDRESSES - a selector naming one residue - can
@@ -1022,7 +1031,7 @@ function attach(renderer) {
                     + ' {object, chain, residue} ends belong to the viewer, not'
                     + ` to one object - drop the "${name}" argument`);
             }
-            renderer.crossContacts = Array.isArray(contacts) ? contacts.slice() : [];
+            renderer.crossContacts = Array.isArray(contacts) ? contacts.map(_cloneContactEntry) : [];
             renderer._invalidateSegmentCache();
             renderer.setFrame(renderer.currentFrame < 0 ? 0 : renderer.currentFrame);
             renderer.render('py2Dmol.setContacts');
@@ -1031,7 +1040,7 @@ function attach(renderer) {
         const on = name || renderer.currentObjectName;
         if (!renderer.hasObject(on)) throw new Error(`py2Dmol.setContacts: no object ${on}`);
         const object = renderer.objectsData[on];
-        object.contacts = Array.isArray(contacts) ? contacts.slice() : (contacts || null);
+        object.contacts = Array.isArray(contacts) ? contacts.map(_cloneContactEntry) : (contacts || null);
         // ...contact lines are built WITH the segments, not painted over them,
         // so the frame has to be reloaded rather than merely redrawn.
         renderer.setFrame(renderer.currentFrame < 0 ? 0 : renderer.currentFrame);

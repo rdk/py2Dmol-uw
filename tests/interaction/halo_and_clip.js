@@ -468,13 +468,23 @@ t('the ghost is stippled, not blended, and the shader ramps as the renderer does
     }
     const mol = L.src;
     if (!/1 \+ d \/ w/.test(mol)) throw new Error('the renderer ramp changed shape');
-    const gpuMain = readPaintGL();
-    if (!/setU1f\(prog,\s*2,\s*cl\.uClipFade,\s*clipFade\)/.test(gpuMain)) {
-        throw new Error('the fade never reaches the shader');
+    const loadMockGL = require('../lib/mock_gl.js');
+    const H = loadMockGL();
+    const segs = H.bbSegs(0, 5);
+    const r = H.mkRenderer(H.helix(6), segs, {
+        clipSlabOn: () => true,
+        clipNear: -2,
+        clipFar: 6,
+        clipFadeWidth: () => 3.5,
+    });
+    H.log.length = 0;
+    if (!H.G.render(r, r.ctx, 320, 240, segs.map(() => ({ r: 90, g: 150, b: 220 })))) {
+        throw new Error('faded clip render failed');
     }
-    if (!/renderer\.clipFadeWidth \? renderer\.clipFadeWidth\(\) : 0/.test(gpuMain)) {
-        throw new Error('the GPU path does not read the fade off the renderer');
+    if (!H.log.some((e) => e[0] === 'uniform1f' && e[1] && e[1].name === 'uClipFade' && e[2] === 3.5)) {
+        throw new Error('uClipFade=3.5 was not uploaded from renderer.clipFadeWidth()');
     }
+    H.G.releaseOwner(r);
     // it rides with the object, like the planes
     if (!/clipFade: this\.clipFade/.test(mol) || !/saved\.clipFade/.test(mol)) {
         throw new Error('the fade does not travel with the object');

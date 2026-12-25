@@ -102,6 +102,7 @@ module.exports = function loadMockGL(treeOrOpts, maybeOpts) {
             if (/^MAX_SAMPLES/.test(n)) return 4;
             if (/^MAX_/.test(n)) return opts.maxDim || 16384;
             if (n === 'RENDERER') return opts.rendererName || 'FakeGL';
+            if (n === 'TEXTURE_BINDING_2D') return st.tex[st.unit] || null;
             return 0;
         };
         t.getExtension = (n) => (opts.ext && opts.ext[n]) || null;
