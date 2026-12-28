@@ -336,7 +336,7 @@ if (cmd === 'changed') {
     let fullGate = false;
     for (const rel of files) {
         if (rel.startsWith('tools/') || rel === 'tests/run.py' || rel === 'tests/inventory.py'
-            || rel === 'src/core/mol.js') {
+            || rel === 'src/core/mol.js' || rel === 'src/core/scheduler.js') {
             fullGate = true;
         }
         for (const b of bundlesForFile(meta, rel)) bundleSet.add(b);

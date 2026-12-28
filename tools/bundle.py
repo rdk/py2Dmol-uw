@@ -82,6 +82,7 @@ MODULES = [
     # time, so being early costs nothing and keeps one order for both pages.
     Mod('align',      'src/align/align.js',     ['web'], standalone=True),
     Mod('debug',      'src/core/debug.js',      ['web']),
+    Mod('scheduler',  'src/core/scheduler.js',  ['web']),
     Mod('math',       'src/io/math.js',                          ['web']),
     # ...the chemistry of a side chain, cut out of parse.js so the NOTEBOOK can
     # have it without the other 36 KB of parser. Must precede parse.js, which
@@ -144,6 +145,9 @@ MODULES = [
     Mod('controls', 'src/parts/controls.js', ['web']),
     Mod('residue-sets', 'src/parts/residue_sets.js', ['web']),
     Mod('frames',     'src/parts/frames.js',     ['web']),
+    Mod('coords',     'src/parts/coords.js',     ['web']),
+    Mod('tube-render','src/parts/tube_render.js',['web']),
+    Mod('draw-frame', 'src/parts/draw_frame.js', ['web']),
     Mod('style',      'src/parts/style.js',      ['web']),
     Mod('ui-sync',    'src/parts/ui_sync.js',   ['web']),
     Mod('ui',         'src/parts/ui.js',        ['web']),
@@ -204,10 +208,10 @@ MODULES = [
 # Shared named module groups composed into BUNDLES (bundle_paths() emits in
 # MODULES order, so group ordering never changes concatenation output).
 _CORE_COMMON = [
-    'debug', 'math', 'sidechains', 'bonds', 'objstate', 'viewport', 'shadow',
+    'debug', 'scheduler', 'math', 'sidechains', 'bonds', 'objstate', 'viewport', 'shadow',
     'clip', 'focus', 'mol-sidechains', 'capture', 'savepanel', 'multi', 'panel',
     'selpanel', 'orient', 'camera', 'interaction', 'labels', 'slots',
-    'recording', 'edit', 'object-api', 'colors', 'halo', 'visibility', 'playback', 'picking', 'controls', 'residue-sets', 'frames', 'style', 'ui-sync', 'ui', 'plugins', 'mol',
+    'recording', 'edit', 'object-api', 'colors', 'halo', 'visibility', 'playback', 'picking', 'controls', 'residue-sets', 'frames', 'coords', 'tube-render', 'draw-frame', 'style', 'ui-sync', 'ui', 'plugins', 'mol',
     'geom-ss', 'geom-sticks', 'geom', 'heatmap', 'plddt',
 ]
 _IO_PARSE = ['bcif', 'parse-pdb', 'parse-cif', 'parse', 'parse-bcif', 'workerpool']

@@ -51,6 +51,7 @@ const ROOT = path.dirname(__dirname);
 // and pulling them in would make every `indexOf` ambiguous.
 const SOURCES = [
     'src/core/debug.js',
+    'src/core/scheduler.js',
     // The registry and the ligand cache moved out of core/mol.js; both are
     // still lifted from - the OBJECT_STATE slab by its markers, objectStateAbsent
     // by name - so this list is how the tests follow them.
@@ -85,6 +86,9 @@ const SOURCES = [
     'src/parts/controls.js',
     'src/parts/residue_sets.js',
     'src/parts/frames.js',
+    'src/parts/coords.js',
+    'src/parts/tube_render.js',
+    'src/parts/draw_frame.js',
     'src/parts/style.js',
     'src/parts/focus.js',
     'src/parts/labels.js',

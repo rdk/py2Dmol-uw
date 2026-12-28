@@ -874,7 +874,7 @@ t('every projection sizes a position through the same rule', () => {
     // ...across every file that draws. The cartoon list comes from lift.js
     // because it is two files now - the geometry and the 2D painter - and the
     // write this is counting moved into the second one.
-    const files = ['src/core/mol.js',
+    const files = [...L.SOURCES,
         ...L.CARTOON,
         'src/cartoon/paintgl.js'];
     let writes = 0;
