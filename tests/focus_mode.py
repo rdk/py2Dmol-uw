@@ -91,6 +91,7 @@ window.addEventListener('load', () => {
       r.setStyle('cartoon');
       await settle();
 
+      const settle1 = () => settle(1);
       // ...the flight has to land before anything is measured
       const landed = () => until(() => !r._focusAnim, 3000);
       const sidechainsOf = () => Object.fromEntries(
@@ -145,13 +146,13 @@ window.addEventListener('load', () => {
 
       // LEG ONE: ENTER WITH NOTHING SELECTED. Nothing may move.
       r.setResidueSelection(new Set());
-      r.render('bare'); await settle(); await settle();
+      r.render('bare'); await settle1();
       R.bareBefore = state();
       btnEl.click();
-      await settle(); await landed(); await settle();
+      await landed(); await settle1();
       R.bareEntered = state();
       btnEl.click();
-      await settle(); await landed(); await settle();
+      await landed(); await settle1();
 
       // LEG TWO: a messy state of the kind a reader actually builds - some
       // residues selected, side chains on OTHER ones, a slab, a turned camera.
@@ -164,32 +165,30 @@ window.addEventListener('load', () => {
       r.viewerState.rotation = [[0, -1, 0], [1, 0, 0], [0, 0, 1]];
       r.viewerState.zoom = 1.7;
       r._invalidateScreenProjection();
-      r.render('setup'); await settle(); await settle();
+      r.render('setup'); await settle1();
       R.before = state();
 
       // ENTER, with that selection standing
       const btn = btnEl;
       btn.click();
-      await settle(); await landed(); await settle();
+      await landed(); await settle1();
       R.entered = state();
 
       // A CLICK INSIDE THE MODE
       r.focusOn({positions: [40]});
-      await settle(); await landed(); await settle();
+      await landed(); await settle1();
       R.focused = state();
 
       // ...AND THE READER TURNS THE VIEW while they are in there, which is
       // the one thing the mode must NOT undo.
       r.viewerState.rotation = [[0, 0, 1], [0, 1, 0], [-1, 0, 0]];
       r._invalidateScreenProjection();
-      r.render('turned'); await settle();
+      r.render('turned'); await settle1();
       R.turned = state();
 
       // LEAVE
       btn.click();
-      await settle(); await landed(); await settle();
-      // the camera tween is what takes longest; give it a second landing
-      await landed(); await settle();
+      await landed(); await settle1();
       R.after = state();
 
       // LEG THREE: CLICKING AWAY inside the mode. That zooms back out and
@@ -197,16 +196,16 @@ window.addEventListener('load', () => {
       // re-mark what they had selected before they pressed the button. They
       // have moved on from it; the mode gives it back when they LEAVE.
       r.setResidueSelection(new Set([5, 6, 7, 8, 9]));
-      await settle();
+      await settle1();
       btn.click();                       // enter (focuses 5-9)
-      await settle(); await landed(); await settle();
+      await landed(); await settle1();
       r.focusOn({positions: [40]});      // look at something else
-      await settle(); await landed(); await settle();
+      await landed(); await settle1();
       r.clearFocus();                    // ...and click the background
-      await settle(); await landed(); await settle();
+      await landed(); await settle1();
       R.cleared = state();
       btn.click();                       // leave
-      await settle(); await landed(); await settle();
+      await landed(); await settle1();
       R.afterCleared = state();
 
       // LEG FOUR: the reader picks a mark THEMSELVES while inside the mode.
@@ -214,15 +213,15 @@ window.addEventListener('load', () => {
       // focus borrowed, so it has to survive the way out - the same line the
       // rotation is on.
       r.setResidueSelection(new Set([5, 6, 7]));
-      await settle();
+      await settle1();
       btn.click();                       // enter (focuses that selection)
-      await settle(); await landed(); await settle();
+      await landed(); await settle1();
       const mk = document.getElementById('selectionMarkSelect');
       mk.value = 'none'; mk.dispatchEvent(new Event('change'));
-      await settle();
+      await settle1();
       R.chose = state();
       btn.click();                       // leave
-      await settle(); await landed(); await settle();
+      await landed(); await settle1();
       R.afterChose = state();
 
       // LEG FIVE: THE SEQUENCE STRIP, AND A LOAD, BOTH INSIDE THE MODE.
@@ -250,22 +249,22 @@ window.addEventListener('load', () => {
           * bx.height / (cv.height / dpi);
         cv.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, clientX: x, clientY: y}));
         window.dispatchEvent(new MouseEvent('mouseup', {bubbles: true, clientX: x, clientY: y}));
-        await settle(); await landed(); await settle();
+        await landed(); await settle1();
         return null;
       };
       await until(() => document.getElementById('sequenceCanvas') && window.SEQ
         && window.SEQ.layout() && (window.SEQ.layout().residuePositions || []).length, 20000);
       r.clearResidueSelection();
-      await settle();
+      await settle1();
       // OUTSIDE the mode first, or the leg cannot tell "replaces" from "the
       // strip never adds": two clicks there must give TWO residues.
       R.stripErrA = await clickCell(20);
       R.stripErrB = await clickCell(50);
       R.stripPlain = state().sel;
       r.clearResidueSelection();
-      await settle();
+      await settle1();
       btn.click();                       // enter with nothing selected
-      await settle(); await settle();
+      await settle1();
       R.stripErrC = await clickCell(20);
       R.stripOne = state();
       R.stripErrD = await clickCell(50);
@@ -273,10 +272,10 @@ window.addEventListener('load', () => {
       // ...and now a second structure arrives while the mode is on.
       R.beforeLoad = state();
       await load('1UBQ.cif');
-      await settle(); await landed(); await settle();
+      await landed(); await settle1();
       R.afterLoad = state();
       R.afterLoad.objects = Object.keys(r.objectsData).length;
-      if (r._focusMode) { btn.click(); await settle(); await landed(); await settle(); }
+      if (r._focusMode) { btn.click(); await landed(); await settle1(); }
 
       // LEG SIX: ONE FOCUS PER OBJECT, remembered across a switch.
       //
@@ -288,16 +287,16 @@ window.addEventListener('load', () => {
       const names = Object.keys(r.objectsData);
       const settleObj = async (nm) => {
         r._switchToObject(nm); r.setFrame(0);
-        await settle(); await landed(); await settle();
+        await landed(); await settle1();
       };
       const focusIn = async (nm, i) => {
         await settleObj(nm);
         r.setResidueSelection(new Set([i]));
-        await settle(); await landed(); await settle();
+        await landed(); await settle1();
       };
       await settleObj(names[0]);
       btn.click();                       // enter, nothing selected
-      await settle(); await settle();
+      await settle1();
       await focusIn(names[0], 20);
       R.focusA = state();
       await focusIn(names[1], 10);
@@ -310,13 +309,13 @@ window.addEventListener('load', () => {
       // a decision; the switch's own clearing of the selection is not, and
       // the two arrive at the same place.
       r.clearResidueSelection();
-      await settle(); await landed(); await settle();
+      await landed(); await settle1();
       await settleObj(names[0]);
       await settleObj(names[1]);
       R.afterDismiss = state();
       // ...and the memory is the MODE'S: leaving and re-entering forgets it.
-      btn.click(); await settle(); await landed(); await settle();
-      btn.click(); await settle(); await settle();
+      btn.click(); await landed(); await settle1();
+      btn.click(); await settle1();
       await settleObj(names[0]);
       R.freshMode = state();
 
@@ -339,58 +338,40 @@ window.addEventListener('load', () => {
       await settleObj(names[1]);          // stores 20 against the first object
       await focusIn(names[1], 10);
       if (r.setShownObjects) r.setShownObjects(names.slice());
-      await settle(); await landed(); await settle();
+      await landed(); await settle1();
       R.mergedOn = !!((r.multiState && r.multiState.enabled)
         || (r._mergeWanted && r._mergeWanted()));
-      // 🔴 TURNING MULTI ON MID-FOCUS CLEARS THE FOCUS. A focus is a
-      // NEIGHBOURHOOD measured against the picture it was made in: the slab
-      // is cut to one residue's depth and would slice through the structure
-      // that has just arrived, and the camera sits in a pocket that is now a
-      // corner of a bigger scene. The mode stays on; this focus does not.
       R.mergedCleared = state();
       r.setResidueSelection(new Set([40]));
-      await settle(); await landed(); await settle();
+      await landed(); await settle1();
       await settleObj(names[0]);          // the switch the strip makes
       R.mergedBack = state();
       if (r.setShownObjects) r.setShownObjects([names[0]]);
-      await settle(); await landed(); await settle();
-      if (r._focusMode) { btn.click(); await settle(); await landed(); await settle(); }
+      await landed(); await settle1();
+      if (r._focusMode) { btn.click(); await landed(); await settle1(); }
 
-      // LEG EIGHT: THE API'S focusOn, WHICH IS NOT THE MODE. view.focus() and
-      // the embed's v.focus(sel) call focusOn directly and never set
-      // _focusMode - so the clear above, which is guarded on that flag, must
-      // not touch them. `view.focus(...)` then `view.show_objects([...])` is
-      // two instructions and both were asked for; the mode's clear is about a
-      // reader whose PICTURE changed under a focus they made by clicking.
-      if (r._focusMode) { btn.click(); await settle(); await landed(); await settle(); }
+      if (r._focusMode) { btn.click(); await landed(); await settle1(); }
       await settleObj(names[0]);
       r.focusOn(new Set([20]));
-      await settle(); await landed(); await settle();
+      await landed(); await settle1();
       R.apiFocus = state();
       if (r.setShownObjects) r.setShownObjects(names.slice());
-      await settle(); await landed(); await settle();
+      await landed(); await settle1();
       R.apiAfterMerge = state();
       r.clearFocus(false);
       if (r.setShownObjects) r.setShownObjects([names[0]]);
-      await settle(); await landed(); await settle();
+      await landed(); await settle1();
 
-      // LEG FIVE: CLEAR ALL while the mode is on. Nothing of it may survive -
-      // the snapshot names objects that are about to stop existing, and a
-      // latch that outlives the clear puts the NEXT structure straight into a
-      // mode nobody asked for, wearing this session's mark.
       r.setResidueSelection(new Set([5, 6, 7]));
-      await settle();
-      // ...WHAT THE READER'S MARK WAS BEFORE THE MODE TOOK IT. Not
-      // necessarily the default: the leg above left them on their own choice,
-      // and Clear All resets the STRUCTURE, not a preference.
+      await settle1();
       R.markBeforeClearLeg = r.selectionMark;
       btn.click();
-      await settle(); await landed(); await settle();
+      await landed(); await settle1();
       R.beforeClear = state();
       const clearBtn = document.getElementById('clearAllButton');
       R.hasClear = !!clearBtn;
       if (clearBtn) clearBtn.click();
-      await settle(); await settle();
+      await settle1();
       R.afterClear = {
         mode: !!r._focusMode, entry: !!r._focusEntry, prev: !!r._focusPrev,
         busy: !!r._focusBusy, anim: !!r._focusAnim,
@@ -501,7 +482,7 @@ window.addEventListener('load', () => {
           const i = Math.floor(N * at);
           if (i >= N) continue;
           r.focusOn(new Set([i]));
-          await new Promise((done) => setTimeout(done, 800));
+          await landed(); await settle1();
           products.push({at: i, ext: +r.viewerState.extent.toFixed(2),
             product: +r._viewScale.toFixed(2)});
         }
@@ -554,7 +535,7 @@ window.addEventListener('load', () => {
     } catch (e) { R.error = String((e && e.stack) || e); }
     await fetch('/_result', {method: 'POST', body: JSON.stringify(R)});
   };
-  setTimeout(go, 400);
+  setTimeout(go, 50);
 });
 </script>
 """
@@ -589,7 +570,7 @@ p, _cdp_prof = cdp.launch_url(f"http://127.0.0.1:{_port}/_focusmode.html?f=" + F
 # crash's clothes. The legs are the point, so the budget moves.
 end = time.time() + DEADLINE * 3
 while not box and time.time() < end:
-    time.sleep(0.5)
+    time.sleep(0.05)
 p.kill(); httpd.shutdown()
 try: os.remove(PROBE)
 except OSError: pass

@@ -984,14 +984,15 @@ def verify(fast=False, workers=None):
     return 0
 
 
-def release(workers=None, use_cache=False):
+def release(workers=None, use_cache=False, targets=None):
     """THE ONE COMMAND THAT WRITES THE COMMITTED BUNDLES - see the note above."""
     import shutil
     import tempfile
+    want = list(targets) if targets else list(BUNDLES)
     with tempfile.TemporaryDirectory(prefix='py2dmol-bundles-') as tmp:
-        built, texts, version = build_into(tmp, list(BUNDLES), workers, use_cache=use_cache)
+        built, texts, version = build_into(tmp, want, workers, use_cache=use_cache)
         os.makedirs(os.path.join(ROOT, BUNDLE_DIR), exist_ok=True)
-        for target in BUNDLES:
+        for target in want:
             name = bundle_file(target)
             dst = os.path.join(ROOT, name)
             new = open(built[target]['path'], 'rb').read()
@@ -1002,7 +1003,10 @@ def release(workers=None, use_cache=False):
             print(f"  {len(new):>9} {name}  ({built[target]['files']} files)"
                   f"{'' if same else '  REWRITTEN'}")
         dev = open(os.path.join(tmp, DEV_HTML), encoding='utf-8').read()
-    for path, text in ((DEV_HTML, dev), (RECORD, record_text(built, texts, version))):
+    writes = [(DEV_HTML, dev)]
+    if not targets:
+        writes.append((RECORD, record_text(built, texts, version)))
+    for path, text in writes:
         full = os.path.join(ROOT, path)
         same = os.path.exists(full) and open(full, encoding='utf-8').read() == text
         if not same:
@@ -1026,13 +1030,46 @@ def write_dev():
     return 0
 
 
-def stage(dest):
-    """Copy this working tree to DEST and build its bundles there - see the note above."""
+STAGE_SKIP_PREFIXES = (
+    'py2Dmol/resources/bundles/',
+    'docs/archive/',
+    'scratchpad/',
+    'results/',
+)
+STAGE_SKIP_EXACT = frozenset({
+    'py2Dmol_demo.ipynb',
+    'py2Dmol_demo_v2.ipynb',
+})
+STAGE_HARDLINK_PREFIXES = (
+    'tests/fixtures/',
+    'examples/data/',
+)
+
+
+def _stage_copy_file(src, dst, rel):
     import shutil
+    if os.path.islink(src):
+        os.symlink(os.readlink(src), dst)
+        return
+    if rel.startswith(STAGE_HARDLINK_PREFIXES):
+        try:
+            os.link(src, dst)
+            return
+        except OSError:
+            pass
+    shutil.copy2(src, dst)
+
+
+def stage(dest, targets=None):
+    """Copy this working tree to DEST and build its bundles there - see the note above."""
     import time
     t0 = time.time()
     if not dest:
-        sys.exit('usage: python3 tools/bundle.py stage DIR')
+        sys.exit('usage: python3 tools/bundle.py stage DIR [--targets t1,t2]')
+    want = [t.strip() for t in (targets or []) if t.strip()]
+    for t in want:
+        if t not in BUNDLES:
+            sys.exit(f'stage: unknown bundle target {t!r} (expected: {", ".join(BUNDLES)})')
     dest = os.path.abspath(dest)
     root, real = os.path.realpath(ROOT), os.path.realpath(dest)
     if real == root or real.startswith(root + os.sep):
@@ -1051,15 +1088,14 @@ def stage(dest):
     for rel in dict.fromkeys(n for n in r.stdout.decode('utf-8', 'surrogateescape').split('\0') if n):
         if rel == 'node_modules' or rel.startswith('node_modules/'):
             continue
+        if rel in STAGE_SKIP_EXACT or rel.startswith(STAGE_SKIP_PREFIXES):
+            continue
         src = os.path.join(ROOT, rel)
         if not os.path.lexists(src):        # deleted here, not yet in git
             continue
         dst = os.path.join(dest, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
-        if os.path.islink(src):
-            os.symlink(os.readlink(src), dst)
-        else:
-            shutil.copy2(src, dst)
+        _stage_copy_file(src, dst, rel)
         copied += 1
     if not copied:
         sys.exit(f'stage: git lists no files in {ROOT}')
@@ -1072,8 +1108,10 @@ def stage(dest):
     # or a dev.html left stale here would pass the gate.
     dev = os.path.join(dest, DEV_HTML)
     kept = open(dev, 'rb').read() if os.path.exists(dev) else None
-    r = subprocess.run([sys.executable, os.path.join(dest, 'tools', 'bundle.py'), 'stage-release'],
-                       cwd=dest, capture_output=True, text=True)
+    rel_cmd = [sys.executable, os.path.join(dest, 'tools', 'bundle.py'), 'stage-release']
+    if want:
+        rel_cmd += ['--targets', ','.join(want)]
+    r = subprocess.run(rel_cmd, cwd=dest, capture_output=True, text=True)
     if r.returncode != 0:
         sys.stdout.write(r.stdout + r.stderr)
         return r.returncode
@@ -1082,7 +1120,8 @@ def stage(dest):
     else:
         with open(dev, 'wb') as f:
             f.write(kept)
-    print(f'staged {copied} files in {dest} and built its {len(BUNDLES)} bundles'
+    built_n = len(want) if want else len(BUNDLES)
+    print(f'staged {copied} files in {dest} and built its {built_n} bundles'
           f' from them ({time.time() - t0:.1f} s)')
     return 0
 
@@ -1273,16 +1312,27 @@ if __name__ == '__main__':
     if cmd == 'build':
         sys.exit(build(args))
     if cmd == 'stage':
-        sys.exit(stage(args[0] if args else None))
+        targets = None
+        dest = None
+        it = iter(args)
+        for a in it:
+            if a == '--targets':
+                targets = [x.strip() for x in next(it, '').split(',') if x.strip()]
+            elif dest is None:
+                dest = a
+        sys.exit(stage(dest, targets=targets))
     if cmd == 'dev':
         sys.exit(write_dev())
     if cmd in ('release', 'stage-release', 'verify'):
         workers = None
+        targets = None
         if '--workers' in args:
             workers = int(args[args.index('--workers') + 1])
+        if '--targets' in args:
+            targets = [x.strip() for x in args[args.index('--targets') + 1].split(',') if x.strip()]
         if cmd == 'release':
-            sys.exit(release(workers, use_cache=False))
+            sys.exit(release(workers, use_cache=False, targets=targets))
         if cmd == 'stage-release':
-            sys.exit(release(workers, use_cache=True))
+            sys.exit(release(workers, use_cache=True, targets=targets))
         sys.exit(verify(fast='--fast' in args, workers=workers))
     sys.exit({'check': check, 'show': show}[cmd]())

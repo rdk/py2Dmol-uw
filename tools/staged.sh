@@ -21,8 +21,17 @@
 # the copy, with whatever the command left in it.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TARGETS="${PY2DMOL_STAGE_TARGETS:-}"
+if [ "${1:-}" = "--targets" ]; then
+  if [ $# -lt 3 ]; then
+    echo "usage: tools/staged.sh [--targets t1,t2] COMMAND [ARG...]" >&2
+    exit 2
+  fi
+  TARGETS="$2"
+  shift 2
+fi
 if [ $# -eq 0 ]; then
-  echo "usage: tools/staged.sh COMMAND [ARG...]" >&2
+  echo "usage: tools/staged.sh [--targets t1,t2] COMMAND [ARG...]" >&2
   exit 2
 fi
 if [ -n "${PY2DMOL_STAGE_OF:-}" ]; then
@@ -44,7 +53,11 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-python3 "$ROOT/tools/bundle.py" stage "$STAGE"
+STAGE_ARGS=("$STAGE")
+if [ -n "$TARGETS" ]; then
+  STAGE_ARGS+=(--targets "$TARGETS")
+fi
+python3 "$ROOT/tools/bundle.py" stage "${STAGE_ARGS[@]}"
 python3 "$STAGE/tools/ensure_fixtures.py" --dest "$STAGE"
 cd "$STAGE"
 status=0

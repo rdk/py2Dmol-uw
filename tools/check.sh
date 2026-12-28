@@ -5,17 +5,28 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 FAST=0
+AUTO=0
 BENCH=0
 for arg in "$@"; do
   case "$arg" in
     --fast) FAST=1 ;;
+    --auto) AUTO=1 ;;
     --bench) BENCH=1 ;;
     *)
-      echo "Unknown option: $arg (expected --fast or --bench)" >&2
+      echo "Unknown option: $arg (expected --fast, --auto, or --bench)" >&2
       exit 2
       ;;
   esac
 done
+
+PY_BIN="${PY2DMOL_PYTHON:-}"
+if [ -z "$PY_BIN" ]; then
+  if [ -x "$ROOT/.venv/bin/python" ]; then
+    PY_BIN="$ROOT/.venv/bin/python"
+  else
+    PY_BIN="python3"
+  fi
+fi
 
 # THE GATE TESTS THE BYTES IT BUILDS (decision Q2). It runs in a staged copy of
 # this working tree whose five bundles tools/staged.sh has just built from the
@@ -129,7 +140,7 @@ echo "[3/8] Bundles under test: built from these sources"
 python3 tools/bundle.py verify --fast
 
 echo "[4/8] Bundle free-variable check"
-if [ "$FAST" -eq 1 ]; then
+if [ "$FAST" -eq 1 ] || [ "$AUTO" -eq 1 ]; then
   FREE_TARGETS="$(python3 - "$REAL_ROOT" <<'PY'
 import os, subprocess, sys
 sys.path.insert(0, os.path.join(os.getcwd(), "tools"))
@@ -177,13 +188,39 @@ python3 tests/index.py --check
 
 if [ "$FAST" -eq 1 ]; then
   echo "[7/8] Gate-fast suite (tests/inventory.py via tests/run.py)"
-  python3 tests/run.py gate-fast --strict
+  "$PY_BIN" tests/run.py gate-fast --strict
   echo "[8/8] Headless WebGL2 browser & Python live stream checks (skipped via --fast)"
+elif [ "$AUTO" -eq 1 ]; then
+  AUTO_PLAN="$(node - "$REAL_ROOT" <<'JS'
+const { execFileSync } = require('child_process');
+const out = execFileSync('node', ['tools/where.js', 'changed', '--json'], { cwd: process.argv[1], encoding: 'utf8' });
+const d = JSON.parse(out);
+console.log(JSON.stringify({ fullGate: !!d.fullGate, gateTests: d.gateTests || [] }));
+JS
+)"
+  AUTO_FULL="$(python3 -c 'import json,sys; print("1" if json.loads(sys.argv[1])["fullGate"] else "0")' "$AUTO_PLAN")"
+  AUTO_IDS="$(python3 -c 'import json,sys; print(",".join(json.loads(sys.argv[1])["gateTests"]))' "$AUTO_PLAN")"
+  if [ "$AUTO_FULL" = "1" ]; then
+    echo "[7/8] Auto gate: core/tooling changed, preparing trajectory fixtures"
+    "$PY_BIN" tools/ensure_fixtures.py --traj --dest "$ROOT"
+    echo "[8/8] Auto gate: running full gate suite"
+    "$PY_BIN" tests/run.py gate --strict --allow-missing-optional gemmi
+  else
+    echo "[7/8] Auto gate: gate-fast suite"
+    "$PY_BIN" tests/run.py gate-fast --strict
+    if [ -n "$AUTO_IDS" ]; then
+      echo "[8/8] Auto gate: owner-matched gate tests ($AUTO_IDS)"
+      "$PY_BIN" tools/ensure_fixtures.py --traj --dest "$ROOT"
+      "$PY_BIN" tests/run.py --only "$AUTO_IDS" --strict --allow-missing-optional gemmi
+    else
+      echo "[8/8] Auto gate: no extra owner-matched gate tests"
+    fi
+  fi
 else
   echo "[7/8] Preparing trajectory fixtures"
-  python3 tools/ensure_fixtures.py --traj --dest "$ROOT"
+  "$PY_BIN" tools/ensure_fixtures.py --traj --dest "$ROOT"
   echo "[8/8] Full gate suite (tests/inventory.py via tests/run.py)"
-  python3 tests/run.py gate --strict --allow-missing-optional gemmi
+  "$PY_BIN" tests/run.py gate --strict --allow-missing-optional gemmi
 fi
 
 if [ "$BENCH" -eq 1 ]; then

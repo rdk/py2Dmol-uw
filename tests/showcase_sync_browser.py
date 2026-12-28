@@ -198,7 +198,7 @@ def main():
             timeout=90,
             what="p2rank showcase ready",
         )
-        time.sleep(0.25)
+        time.sleep(0.05)
 
         p2_res = cdp.evaluate(
             ws,
@@ -238,7 +238,6 @@ def main():
                 document.getElementById('sec-compare').scrollIntoView({ block: 'center' });
                 await raf();
                 await raf();
-                await new Promise((r) => setTimeout(r, 250));
 
                 const directBeforeDrag = window.py2dmolCartoonGPU && window.py2dmolCartoonGPU.directPresent
                     ? window.py2dmolCartoonGPU.directPresent() : null;
@@ -290,7 +289,6 @@ def main():
                 }));
                 vs.cmpA.spinVelocityX = 0;
                 vs.cmpA.spinVelocityY = 0;
-                await new Promise((r) => setTimeout(r, 320));
                 await raf();
                 await raf();
                 for (const [k, v] of Object.entries(targets)) v.render = origRender[k];
@@ -343,12 +341,19 @@ def main():
                 const selB = document.getElementById('cmpSelectB');
                 selB.value = 'atom_table.apRawValids';
                 selB.dispatchEvent(new Event('change', { bubbles: true }));
-                await new Promise((r) => setTimeout(r, 220));
+                {
+                    const t0 = performance.now();
+                    while (performance.now() - t0 < 2000) {
+                        if (document.getElementById('s-compare').textContent.includes('atom_table.apRawValids')) break;
+                        await new Promise((r) => setTimeout(r, 20));
+                    }
+                }
                 const propStatus = document.getElementById('s-compare').textContent.trim();
 
                 // Toggle Dark theme and check pixels in both directGroup panes (A/B/C) and Section 1 scratch viewer
                 document.getElementById('btnThemeToggle').click();
-                await new Promise((r) => setTimeout(r, 220));
+                await raf();
+                await raf();
                 document.getElementById('sec-compare').scrollIntoView({ block: 'center' });
                 await raf();
                 vs.cmpA.render('verify-group-a');
@@ -673,7 +678,7 @@ def main():
             timeout=90,
             what="surface-pointcloud-camera ready",
         )
-        time.sleep(0.25)
+        time.sleep(0.05)
 
         cam_res = cdp.evaluate(
             ws,
@@ -682,7 +687,6 @@ def main():
                 document.getElementById('sec-cam').scrollIntoView({ block: 'center' });
                 await raf();
                 await raf();
-                await new Promise((r) => setTimeout(r, 250));
 
                 const dp = window.py2dmolCartoonGPU && window.py2dmolCartoonGPU.directPresent
                     ? window.py2dmolCartoonGPU.directPresent() : null;
@@ -706,7 +710,13 @@ def main():
                 window.dispatchEvent(new MouseEvent('mouseup', {
                     bubbles: true, cancelable: true, clientX: x0 + 60, clientY: y0 + 24,
                 }));
-                await new Promise((r) => setTimeout(r, 260));
+                {
+                    const t0 = performance.now();
+                    while (performance.now() - t0 < 2000) {
+                        if (camBox.value !== camBefore && camBox.value.includes('"rotation"')) break;
+                        await new Promise((r) => setTimeout(r, 20));
+                    }
+                }
                 return {
                     errors: window.__testErrors.slice(),
                     directPresent: dp,
@@ -1044,7 +1054,7 @@ def main():
                 timeout=30,
                 what="two-heatmaps ready in assembled Pages site",
             )
-            time.sleep(0.25)
+            time.sleep(0.05)
             hm_res = cdp.evaluate(
                 ws,
                 """(async () => {
