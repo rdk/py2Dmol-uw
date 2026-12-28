@@ -7,17 +7,14 @@ const assert = require('assert');
 const fs = require('fs');
 const vm = require('vm');
 const L = require('./lift.js');
+const { createBrowserSandbox } = require('./lib/vm_loader.js');
 
 const rafQueue = [];
 let nextRafId = 1;
 let nowMs = 100;
 const storageMap = new Map();
 
-const sandbox = {
-    console,
-    Math, Number, Array, Object, Set, Map, JSON, Float32Array, Int32Array, Uint16Array, Uint8Array, ArrayBuffer,
-    Error, TypeError, Event: function Event() {},
-    setTimeout, clearTimeout,
+const sandbox = createBrowserSandbox({
     requestAnimationFrame(fn) {
         const id = ++nextRafId;
         fn.__rafId = id;
@@ -34,18 +31,9 @@ const sandbox = {
         setItem: (k, v) => storageMap.set(k, String(v)),
         removeItem: (k) => storageMap.delete(k),
     },
-    window: null,
-    document: {
-        createElement: () => ({ getContext: () => null, style: {}, appendChild() {}, setAttribute() {} }),
-        addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
-        querySelector: () => null, getElementById: () => null, body: { appendChild() {} },
-    },
     SELECTOR_KEYS: ['object', 'chain', 'residues', 'range', 'type'],
     positionsFor: () => [],
-};
-sandbox.window = sandbox;
-sandbox.globalThis = sandbox;
-vm.createContext(sandbox);
+});
 
 // Evaluate math.js + lifted halfSpanOf/setViewSpan/focalLengthFor + orient.js + camera.js + embed helpers
 vm.runInContext(fs.readFileSync('src/io/math.js', 'utf8'), sandbox);

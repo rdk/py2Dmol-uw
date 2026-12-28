@@ -247,7 +247,7 @@ scripts and the by-hand demonstrations; on anything else it is a question.
 | `sidechain_chain.js` | node | Side chains, end to end through the WEB APP's own chain: |
 | `sidechain_toggle.py` | ui | Side chains survive the eyes: toggling one object must not strip another's. |
 | `slots.py` | ui | N slots, every view, and nothing paid twice. |
-| `smoke.js` | node | Node smoke test for the cartoon renderer: loads cartoon/geom.js with |
+| `smoke.js` | node | Node smoke test runner for the cartoon renderer. |
 | `splice_window.py` | gpu | HOW BIG A PARTIAL REBUILD'S WINDOW WOULD ACTUALLY BE. |
 | `ss_agree.py` | gpu | THE ASSIGNMENT BEHIND THE COLOURS IS THE ONE BEHIND THE GEOMETRY. |
 | `ss_arrow_shape.py` | gpu | WHAT A SHORT STRAND IS SHAPED LIKE, at every Detail. |

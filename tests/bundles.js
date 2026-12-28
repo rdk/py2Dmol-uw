@@ -88,27 +88,12 @@ const EXPECT = {
 // A sandbox with no DOM. Everything above registers at load time without one;
 // anything that needs a document is a file that does not belong in a bundle
 // meant to be loaded before the page is ready.
-const makeSandbox = () => {
-    const sb = {
-        window: { addEventListener() {}, dispatchEvent() {}, removeEventListener() {} },
-        console: { log() {}, warn() {}, error() {} },
-        performance: { now: () => 0 },
-        navigator: {}, Event: function () {}, TextDecoder,
-        document: {
-            createElement: () => ({ getContext: () => null, style: {},
-                appendChild() {}, setAttribute() {} }),
-            addEventListener() {}, removeEventListener() {},
-            dispatchEvent() {}, querySelector: () => null,
-            getElementById: () => null, body: { appendChild() {} },
-            currentScript: { src: '' },
-        },
-    };
-    sb.window.window = sb.window;
-    sb.window.document = sb.document;
-    sb.self = sb.window;
-    sb.globalThis = sb;
-    return vm.createContext(sb);
-};
+const { createBrowserSandbox } = require('./lib/vm_loader.js');
+
+const makeSandbox = () => createBrowserSandbox({
+    window: { addEventListener() {}, dispatchEvent() {}, removeEventListener() {} },
+    console: { log() {}, warn() {}, error() {} },
+});
 
 // A TOP-LEVEL `const` IS NOT A PROPERTY OF THE GLOBAL OBJECT. `function f(){}`
 // and `var` become sb.f; `const OBJECT_STATE = [...]` does not, so reading the
