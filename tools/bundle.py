@@ -616,12 +616,42 @@ def strip_css_comments_only(src, marker):
     return re.sub(TEMPLATE_LITERAL, one, src, flags=re.S)
 
 
+def strip_embed(src):
+    """Strip HTML comments from SHELL and comments/layout whitespace from SHELL_CSS."""
+    def one(m):
+        t = m.group(0)
+        if len(t) < 200:
+            return t
+        if '<div id="viewerWrapper">' in t:
+            t = re.sub(r'<!--[\s\S]*?-->', '', t)
+            t = re.sub(r'[ \t]*\n(?:[ \t]*\n)+', '\n', t)
+            return t
+        if '${S} #viewerWrapper' in t:
+            t = re.sub(r'/\*.*?\*/', '', t, flags=re.S)
+            # Protect ${...} interpolations so whitespace after their closing `}`
+            # (e.g. `${S} #viewerWrapper` descendant combinator) is never stripped.
+            exprs = []
+            def _save_expr(em):
+                exprs.append(em.group(0))
+                return f'\x00E{len(exprs) - 1}\x00'
+            t = re.sub(r'\$\{[^}]+\}', _save_expr, t)
+            t = re.sub(r'\s+', ' ', t)
+            # Keep space before `:` intact (descendant selector vs pseudo-class).
+            t = re.sub(r'\s*([{};,])\s*', r'\1', t)
+            t = re.sub(r'\x00E(\d+)\x00', lambda em: exprs[int(em.group(1))], t)
+            return t
+        return t
+    return re.sub(TEMPLATE_LITERAL, one, src, flags=re.S)
+
+
 def source_for_bundle(path):
     text = open(os.path.join(ROOT, path), encoding='utf-8').read()
     if 'cartoon/paintgl' in path:
         return strip_glsl(text)
     if path.endswith('parts/panel.js'):
         return strip_css(text)
+    if path.endswith('parts/embed.js'):
+        return strip_embed(text)
     for suffix, marker in CSS_COMMENT_ONLY_MARKS.items():
         if path.endswith(suffix):
             return strip_css_comments_only(text, marker)
