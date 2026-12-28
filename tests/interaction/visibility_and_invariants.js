@@ -2201,9 +2201,9 @@ t('pLDDT selection signature changes when non-first selected residues change', (
 });
 
 t('stationMeshOf orders rib prims before side-chain stickFace and joint prims', () => {
-    const gpu = L.read('src/cartoon/paintgl.js');
+    const gpu = L.read('src/cartoon/paintgl_stations.js');
     const at = gpu.indexOf('function stationMeshOf(');
-    if (at < 0) throw new Error('stationMeshOf not found in cartoon/paintgl.js');
+    if (at < 0) throw new Error('stationMeshOf not found in cartoon/paintgl_stations.js');
     const body = gpu.slice(at, gpu.indexOf('\nfunction ', at + 1));
     if (!/for\s*\(\s*let\s+pass\s*=\s*0;\s*pass\s*<\s*2;\s*pass\+\+\s*\)/.test(body)
         || !/if\s*\(\s*pass\s*!==\s*0\s*\|\|\s*p\.kind\s*!==\s*'rib'/.test(body)) {

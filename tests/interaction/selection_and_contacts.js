@@ -324,6 +324,15 @@ t('a lone atom reaches the GPU, as a disc', () => {
         fs.readFileSync('src/cartoon/paintgl_direct.js', 'utf8'),
         sandbox, { filename: 'gpu_direct' });
     require('vm').runInContext(
+        fs.readFileSync('src/cartoon/paintgl_debug.js', 'utf8'),
+        sandbox, { filename: 'gpu_debug' });
+    require('vm').runInContext(
+        fs.readFileSync('src/cartoon/paintgl_stations.js', 'utf8'),
+        sandbox, { filename: 'gpu_stations' });
+    require('vm').runInContext(
+        fs.readFileSync('src/cartoon/paintgl_tube.js', 'utf8'),
+        sandbox, { filename: 'gpu_tube' });
+    require('vm').runInContext(
         readPaintGL(),
         sandbox, { filename: 'gpu' });
     const G = sandbox.window.py2dmolCartoonGPU;
@@ -1111,8 +1120,8 @@ t('the occlusion pass is shared, and stays off the low texture units', () => {
     const gpu = readPaintGL();
     const oc = gpu.indexOf('function ensureOcc(w, h) {');
     const ocBody = gpu.slice(oc, gpu.indexOf('\nfunction ', oc + 10));
-    if (!/getParameter\(gl\.TEXTURE_BINDING_2D\)/.test(ocBody)
-        || !/bindTexture\(gl\.TEXTURE_2D, hadBound\)/.test(ocBody)) {
+    if (!/getParameter\((?:_h\.)?gl\.TEXTURE_BINDING_2D\)/.test(ocBody)
+        || !/bindTexture\((?:_h\.)?gl\.TEXTURE_2D, hadBound\)/.test(ocBody)) {
         throw new Error('ensureOcc does not put back the texture binding it borrows');
     }
     H.G.releaseOwner(r);

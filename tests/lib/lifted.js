@@ -13,7 +13,9 @@ const L=require('../lift.js');
 const readNamed = (f) => (f === 'the web app' ? L.app
     : require('fs').readFileSync(f, 'utf8'));
 const readPaintGL = () => ['src/cartoon/paintgl_pack.js', 'src/cartoon/paintgl_mesh.js',
-    'src/cartoon/paintgl_direct.js', 'src/cartoon/paintgl.js']
+    'src/cartoon/paintgl_direct.js', 'src/cartoon/paintgl_debug.js',
+    'src/cartoon/paintgl_stations.js', 'src/cartoon/paintgl_tube.js',
+    'src/cartoon/paintgl.js']
     .map((f) => fs.readFileSync(f, 'utf8')).join('\n');
 
 const src=L.src;
