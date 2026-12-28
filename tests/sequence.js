@@ -135,8 +135,11 @@ global.requestAnimationFrame = (fn) => {
     return 1;
 };
 
-eval(fs.readFileSync(path.join(ROOT, 'src/core/debug.js'), 'utf8'));
-eval(fs.readFileSync(path.join(ROOT, 'src/panels/seq.js'), 'utf8'));
+const _vm = require('vm');
+_vm.runInThisContext(fs.readFileSync(path.join(ROOT, 'src/core/debug.js'), 'utf8'), { filename: 'src/core/debug.js' });
+_vm.runInThisContext(fs.readFileSync(path.join(ROOT, 'src/panels/seq_render.js'), 'utf8'), { filename: 'src/panels/seq_render.js' });
+_vm.runInThisContext(fs.readFileSync(path.join(ROOT, 'src/panels/seq_interact.js'), 'utf8'), { filename: 'src/panels/seq_interact.js' });
+_vm.runInThisContext(fs.readFileSync(path.join(ROOT, 'src/panels/seq.js'), 'utf8'), { filename: 'src/panels/seq.js' });
 const SEQ = global.window.SEQ;
 if (!SEQ || !SEQ.buildView) throw new Error('viewer-seq did not install window.SEQ');
 

@@ -68,6 +68,7 @@ const SOURCES = [
     'src/parts/clip.js',
     'src/parts/camera.js',
     'src/parts/interaction.js',
+    'src/surface/cache.js',
     'src/parts/surface.js',
     'src/parts/pointcloud.js',
     // ...and the side-chain verbs, which own showSidechains/hideSidechains and
@@ -119,7 +120,7 @@ const src = files.map((f) => f.text).join('\n');
 // sidechains.js, now bonds.js).
 const UTILS = ['src/io/math.js', 'src/io/sidechains.js', 'src/io/bonds.js',
                'src/io/bcif.js', 'src/io/parse_pdb.js', 'src/io/parse_cif.js',
-               'src/io/parse.js', 'src/io/parse_bcif.js',
+               'src/io/biounit.js', 'src/io/parse.js', 'src/io/parse_bcif.js',
                'src/io/worker_pool.js', 'src/io/gif.js'];
 // ...and the cartoon renderer, likewise split: cartoon/geom.js builds the
 // primitive list and cartoon/paint2d.js paints it. A scan for a drawing call
@@ -135,7 +136,7 @@ const CARTOON = ['src/cartoon/geom_ss.js', 'src/cartoon/geom_nucleic.js',
 // it is the selection panel's verbs, which every test that scans for one has
 // always found through this list, and the panel is still one of the app's.
 // Being shared changed where it lives, not what a scan for a handler must read.
-const APP = ['src/app/main.js', 'src/app/msa.js', 'src/app/upload.js',
+const APP = ['src/app/pending.js', 'src/app/main.js', 'src/app/msa.js', 'src/app/upload.js',
     'src/parts/selectpanel.js', 'src/app/objects.js',
     'src/app/fetch.js', 'src/app/scatter.js', 'src/app/session.js'];
 // ...and the best-view search, which used to be six hundred lines inside

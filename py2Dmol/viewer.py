@@ -25,6 +25,15 @@ import numpy as np
 from IPython.display import display, HTML, Javascript, update_display
 
 from . import resources as py2dmol_resources
+from ._html_builder import build_viewer_html as _build_viewer_html
+from ._mutators import (
+    add_bonds_impl as _add_bonds_impl,
+    add_contacts_impl as _add_contacts_impl,
+    add_plugin_impl as _add_plugin_impl,
+    set_color_impl as _set_color_impl,
+    set_slots_impl as _set_slots_impl,
+)
+from ._state_io import load_state_impl as _load_state_impl
 from ._loaders import (
     add_pdb_into as _add_pdb_into,
     crowded_ions as _crowded_ions_impl,
@@ -1364,260 +1373,31 @@ class view:
             str: The complete HTML string to be displayed.
         """
         html_template = _resource_text('viewer.html')
-
-        viewer_id = self.config["viewer_id"]
-        vid_attr = html.escape(str(viewer_id), quote=True)
-        vid_sq = _js_single_quoted(viewer_id)
-        vid_dq = _encode_script_json(str(viewer_id), separators=None)
-        self._display_nonce += 1
-        container_id = (
-            str(viewer_id)
-            if self._display_nonce == 1
-            else f"{viewer_id}__d{self._display_nonce}"
+        def _set_lent_state(share_key, here):
+            global _LENT_BUNDLE, _LENT_WHERE
+            _LENT_BUNDLE = share_key
+            _LENT_WHERE = here
+        return _build_viewer_html(
+            self,
+            html_template=html_template,
+            bundle_name=_EXPORT_BUNDLE,
+            static_data=static_data,
+            include_libs=include_libs,
+            mark_sent=mark_sent,
+            lent_bundle=_LENT_BUNDLE,
+            lent_where=_LENT_WHERE,
+            set_lent_fn=_set_lent_state,
+            plugin_sources=_PLUGIN_SOURCES,
+            resource_text=_resource_text,
+            share_key_fn=_share_key,
+            borrow_js_fn=_borrow_js,
+            lend_js_fn=_lend_js,
+            lender_on_page_fn=_lender_on_page,
+            cell_identity_fn=_cell_identity,
+            encode_script_json_fn=_encode_script_json,
+            js_single_quoted_fn=_js_single_quoted,
+            project_static_objects_fn=_project_static_objects,
         )
-        cid_attr = html.escape(container_id, quote=True)
-        cid_dq = _encode_script_json(container_id, separators=None)
-
-        if not getattr(self, "_heatmap_asked", False) and self._any_frame_has_map():
-            self.config.setdefault("heatmap", {})["enabled"] = True
-            if not getattr(self, "_slots_asked", False) and self._slots is None:
-                self._slots = {"views": [], "count": 1}
-
-        self._sync_viewer_settings_to_config(mark_sent=mark_sent)
-        if self._orient_request is not None:
-            self.config["orient"] = dict(self._orient_request, animate=False)
-            self._orient_request = None
-        else:
-            self.config.pop("orient", None)
-
-        config_script = f"""<script>
-window.py2dmol_configs = window.py2dmol_configs || {{}};
-window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=None)};
-</script>"""
-
-        data_script = ""
-
-        if static_data and isinstance(static_data, list):
-            serialized_objects = _project_static_objects(static_data)
-            data_json = _encode_script_json(serialized_objects, separators=(',', ':'))
-
-            data_script = f'''<script id="static-data-{vid_attr}">
-          window.py2dmol_staticData = window.py2dmol_staticData || {{}};
-          window.py2dmol_staticData[{vid_sq}] = {data_json};
-        </script>'''
-        else:
-            data_script = f'''<script id="protein-data-{vid_attr}">
-          window.py2dmol_proteinData = window.py2dmol_proteinData || {{}};
-          window.py2dmol_proteinData[{vid_sq}] = {{ "coords": [], "plddts": [], "chains": [], "position_types": [], "pae": null }};
-        </script>'''
-
-        # ...AND THE PLUGINS' PAYLOADS, a sibling of py2dmol_configs, read by the
-        # registry in src/parts/plugins.js. Written ONLY when the viewer has
-        # any: a viewer without a plugin emits the same bytes it always did.
-        # Every `<` is escaped (valid in a JSON string, and the only place one
-        # can be), so nothing in a payload can end or open anything in the
-        # script element it sits in.
-        plugin_script = ""
-        if self._plugins:
-            pj = _encode_script_json(self._plugins, separators=(',', ':'))
-            plugin_script = (
-                "<script>window.py2dmol_plugins = window.py2dmol_plugins || {};\n"
-                "window.py2dmol_plugins[" + vid_sq + "] = " + pj + ";</script>")
-
-        # Build injection scripts for config and data
-        injection_scripts = config_script + "\n" + data_script
-        if plugin_script:
-            injection_scripts += "\n" + plugin_script
-
-        # Inject config and data into the raw HTML template
-        final_html = html_template.replace("<!-- DATA_INJECTION_POINT -->", injection_scripts)
-
-        # ...AND THE CANVAS BOX, IN THE MARKUP. The stylesheet says 600x600 and
-        # parts/viewport.js corrects it - so the page is the wrong height until
-        # a script runs. Colab inserts output HTML with innerHTML, which never
-        # executes a script, and sizes the output iframe from what it measures
-        # in that window: a 2x2 grid of 300px viewers is 1,220px of unsized
-        # markup, and the frame kept ~1,000px around a 644px page. That is the
-        # white space under a grid, and it is gone on reopen because the
-        # measurement happens again after the scripts have run.
-        #
-        # An INLINE STYLE, not a per-viewer rule: ids repeat when a page holds
-        # several viewers, so a `#canvasContainer {...}` block would apply to
-        # all of them. This is also what viewport.js writes, so the two agree.
-        size = self.config.get("display", {}).get("size") or [400, 400]
-        token = "data-py2dmol-canvas-size"
-        if token not in final_html:
-            raise RuntimeError(
-                "viewer.html has no " + token + " on #canvasContainer - without"
-                " it the canvas box is the stylesheet's 600x600 until a script"
-                " runs, which is what Colab measures when it sizes the output"
-                " frame")
-        final_html = final_html.replace(
-            token, 'style="width:{}px;height:{}px"'.format(
-                int(size[0]), int(size[1])))
-
-        # Standard div approach
-        container_html = f"""
-        <div id="{cid_attr}" style="position: relative; display: inline-block; line-height: 0;">
-            {final_html}
-        </div>
-        <script>
-            (function() {{
-                const container = document.getElementById({cid_dq});
-
-                function init() {{
-                    if (container && typeof initializePy2DmolViewer === 'function') {{
-                        initializePy2DmolViewer(container, {vid_sq});
-                    }} else {{
-                        console.error("py2dmol: Failed to initialize viewer (container or function missing).");
-                    }}
-                }}
-
-                if (typeof initializePy2DmolViewer === 'function') {{
-                    init();
-                }} else {{
-                    // NOTHING DISPATCHES py2dmol_lib_loaded - not one line in
-                    // the tree - so this branch was a blank cell and silence.
-                    // It has never been reached, because the bundle above is
-                    // prepended synchronously and the branch above always
-                    // wins; a fallback that only runs when something has
-                    // already gone wrong is exactly the one that must not fail
-                    // quietly. Poll, briefly, and then SAY SO.
-                    var tries = 0;
-                    var t = setInterval(function () {{
-                        if (typeof initializePy2DmolViewer === 'function') {{
-                            clearInterval(t); init();
-                        }} else if (++tries > 100) {{
-                            clearInterval(t);
-                            // SAY IT WHERE IT CAN BE SEEN. An empty box is
-                            // indistinguishable from a structure that failed to
-                            // parse, and the likely cause is specific and
-                            // fixable: the cell that carries the library was
-                            // cleared or removed, so nothing on the page has
-                            // it to lend. Naming a flag here would be worse
-                            // than saying nothing - there is not one.
-                            var msg = "py2Dmol: the viewer library never"
-                                + " loaded. Re-run the first cell in this"
-                                + " notebook that created a viewer - it is the"
-                                + " one carrying the library, and the others"
-                                + " borrow it from there.";
-                            console.error(msg);
-                            if (container) {{
-                                var p = document.createElement('div');
-                                p.style.cssText = 'padding:8px;font:12px/1.5'
-                                    + ' ui-monospace,Menlo,monospace;color:#a11;'
-                                    + 'border:1px solid #e0b4b4;border-radius:6px;'
-                                    + 'background:#fdf4f4';
-                                p.textContent = msg;
-                                container.appendChild(p);
-                            }}
-                        }}
-                    }}, 20);
-                }}
-            }})();
-        </script>
-        """ # Inject JS: always use inline package scripts (offline mode)
-        # ...AND THE PLUGINS' OWN JAVASCRIPT, one <script> for each plugin this
-        # viewer carries a payload for, in every bundle mode. It is written
-        # BEFORE the library below is prepended, so on the page it comes after
-        # an inline library and before nothing - and the borrowed library of a
-        # later notebook cell arrives after it. Either order works: see
-        # register_plugin for the boilerplate a plugin uses to not care.
-        # register_plugin refused `</script` and `<!--`, so the source is
-        # inlined verbatim.
-        for _pname in self._plugins:
-            if _pname in _PLUGIN_SOURCES:
-                container_html = ('<script data-py2dmol-plugin="' + _pname + '">'
-                                  + _PLUGIN_SOURCES[_pname][0] + '</script>\n'
-                                  + container_html)
-        # the page now holds every payload and every source written above
-        if mark_sent:
-            self._publisher.mark_plugins_sent(self._plugins, _PLUGIN_SOURCES)
-        # Only include library scripts if requested (grid optimization)
-        if include_libs:
-            # ONE BUNDLE, NOT FIFTEEN SCRIPTS.
-            #
-            # The renderer is split across a dozen source files so it can be
-            # read; a notebook cell should not pay for that. tools/bundle.py
-            # concatenates the 'notebook' target in load order and minifies it
-            # once, which also retires the whole prepend-order hazard - inside a
-            # bundle the order is fixed at build time and cannot be got wrong by
-            # adding a read in the wrong place.
-            #
-            # What is in it: the renderer core and its parts, the cartoon
-            # geometry, BOTH painters, and the PAE and scatter panels.
-            #
-            # There were three notebook builds - GPU, 2D, and a tube-only one
-            # without the cartoon geometry - because this library is inlined
-            # into the .ipynb once per show() cell, so every kilobyte was paid
-            # again for every viewer. Sharing pays it once for the document
-            # instead, which removes the reason for all three.
-            #
-            # The second painter costs 26 KB and gives back everything that was
-            # traded for it: `gpu` is a runtime setting again rather than a
-            # choice of file (see useGPU in core/mol.js, which takes
-            # config.rendering.gpu when BOTH painters are present), a machine
-            # with no WebGL2 has something to fall back on, and the cartoon can
-            # export a vector - which needs the 2D painter, because a raster
-            # has none to give.
-            bundle = _EXPORT_BUNDLE
-            # SHARE IT, IF ASKED, AND IF SOMEONE ELSE ALREADY CARRIES IT.
-            #
-            # The first viewer of a session writes the library and offers it on
-            # a channel; every later one writes a two-line request instead. The
-            # bootstrap below already waits for initializePy2DmolViewer to
-            # appear before it starts, so a borrower needs nothing more than to
-            # make it appear.
-            global _LENT_BUNDLE
-            # THE ASK IS A CONFIRMATION, NEVER A VETO. A True lets a FRESH
-            # KERNEL borrow from a page that still has a lender, which this
-            # process cannot know on its own; anything else falls back to what
-            # this kernel wrote, which involves no browser and cannot fail
-            # quietly. A False is indistinguishable from a question that never
-            # arrived, and believing one is how this shipped writing the
-            # library into every cell - see CLAUDE.md, which tells the story,
-            # and tests/config.js, which fails if the shape comes back.
-            #
-            # ...UNDER A KEY THAT INCLUDES THE BUNDLE'S CONTENT, so a cell can
-            # only borrow a library that matches the payload it is writing -
-            # see _share_key.
-            share_key = _share_key(bundle)
-            global _LENT_WHERE
-            seen = _lender_on_page(share_key) if self._share_library else None
-            # ...AND NOT FROM AN OUTPUT THIS EXECUTION IS ABOUT TO REPLACE.
-            # See _LENT_WHERE: same cell, later run, so the lend is on its way
-            # out and borrowing from it leaves the page with no library at all.
-            here = _cell_identity()
-            overwriting = (_LENT_WHERE is not None and here is not None
-                           and here[0] == _LENT_WHERE[0]
-                           and here[1] != _LENT_WHERE[1])
-            can_borrow = ((seen is True) or (_LENT_BUNDLE == share_key)) \
-                and not overwriting
-            if self._share_library and can_borrow:
-                container_html = _borrow_js(share_key) + container_html
-            elif self._share_library:
-                _LENT_BUNDLE = share_key
-                _LENT_WHERE = here
-                # AS A JSON STRING, NOT AS SCRIPT TEXT. The lender has to hand
-                # the source on, and reading it back out of its own <script>
-                # element does not work: the bundle contains the text "<script"
-                # once, which puts the HTML parser into script data double
-                # escaped, and the element then reads back as 196 KB of 429 -
-                # an eval that fails with a SyntaxError saying nothing about
-                # why. Escaping that one sequence inside the JSON literal
-                # removes the hazard for a handful of bytes.
-                src = json.dumps(_resource_text(bundle))
-                for bad in ('<script', '</script', '<!--'):
-                    src = src.replace(bad, bad.replace('<', '\\u003c'))
-                container_html = (
-                    '<script>window.__py2dmolLib=' + src + ';'
-                    '(0,eval)(window.__py2dmolLib);' + _lend_js(share_key)
-                    + '</script>\n' + container_html)
-            else:
-                container_html = (f'<script>{_resource_text(bundle)}</script>\n'
-                                  + container_html)
-
-        return container_html
 
     def _display_html(self, html_string):
         """Displays the HTML simply, without widgets."""
@@ -2283,57 +2063,7 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
             nothing named the layout is automatic: the structure first, a map
             beside it, and a map first when there is no structure to draw.
         """
-        for v in views:
-            if v is not None and not isinstance(v, str):
-                raise ValueError(
-                    'a slot takes a view name - "structure", "scatter" or a'
-                    f" map's key - or None to leave it as it is, not {v!r}")
-        if small is not None and small is not False and not isinstance(small, str):
-            raise ValueError(
-                'small must be a view name, "none" for no second slot, or'
-                f' None to leave it as it is - not {small!r}')
-        if count is not None and (not isinstance(count, int)
-                                  or isinstance(count, bool) or count < 1):
-            raise ValueError(f"count is how many slots to use, 1 or more"
-                             f" - not {count!r}")
-        # NAMING ONE SLOT LEAVES THE OTHERS ALONE. With one box the default,
-        # `set_slots("pae")` must not quietly bring the second one back - the
-        # caller said which view they wanted first, not how many boxes they
-        # wanted. `set_slots()` with nothing is how you ask for automatic.
-        if not views and count is None and big is None and small is None:
-            self._slots = None
-            if self._is_live:
-                self._send_incremental_update()
-            return
-        # 🔴 A SLOT NAMED None IS AUTOMATIC; A SLOT NOT NAMED IS UNCHANGED,
-        # and those are different answers - `set_slots(None, "contact")` hands
-        # the first box back to the layout, where `set_slots("contact")` does
-        # not touch the second. So what is merged is the positions the caller
-        # WROTE, not the values they wrote there.
-        named = {i: v for i, v in enumerate(views)}
-        for i, v in ((0, big), (1, small)):
-            if v is None:
-                continue
-            if v is False or v == "none":
-                count = i if count is None else count
-            else:
-                named[i] = v
-        current = _normalize_slots(self._slots) or {"views": [], "count": None}
-        got = list(current["views"])
-        while named and len(got) <= max(named):
-            got.append(None)
-        for i, v in named.items():
-            got[i] = v
-        # NO TRAILING TRIM. An explicit null is "this slot is automatic" and
-        # has to travel: the browser's own `want` persists between calls (a
-        # reader's tab click writes it too), so a list that stops short of a
-        # slot leaves whatever was last asked for standing there.
-        current["views"] = got
-        if count is not None:
-            current["count"] = count
-        self._slots = current
-        if self._is_live:
-            self._send_incremental_update()
+        return _set_slots_impl(self, *views, count=count, big=big, small=small, normalize_slots_fn=_normalize_slots)
 
     def show_objects(self, names=None):
         """
@@ -2710,202 +2440,7 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
             # Legacy format still works
             viewer.set_color({"frames": {0: "red"}})
         """
-        # Any branch below may rewrite a frame's colour (frame=, a {frame: ...}
-        # spec, a removal), so the live path's frame-colour scan starts over.
-        self._frame_colors_cache.clear()
-        # Find the object
-        if name is None:
-            # Use last object
-            if not self.objects:
-                print("Error: No objects exist to color.")
-                return
-            target_obj = self.objects[-1]
-            name = target_obj.get("name", "")
-        else:
-            target_obj = self._find_object_by_name(name)
-            if target_obj is None:
-                print(f"Error: Object '{name}' not found.")
-                return
-
-        # CHAIN AND POSITION TOGETHER MEANT UNION, AND EVERY OTHER SURFACE
-        # NOW READS IT AS INTERSECTION.
-        #
-        # These are written as two independent maps and the renderer resolves
-        # them by hierarchy, so set_color("red", chain="A", position=10) has
-        # always coloured the WHOLE of chain A red and position 10 red - a
-        # union. The docstring called that "chain B AND position 10", which
-        # reads as the opposite, and py2Dmol.show's selector really does mean
-        # the opposite: {chain: 'A', residues: [10]} is one residue.
-        #
-        # Rather than change what this does under callers who may be relying
-        # on it, or leave one word meaning two things across two languages,
-        # the combination is refused and the two-call spelling named. Either
-        # key alone is unchanged.
-        if chain is not None and position is not None:
-            raise ValueError(
-                "set_color(chain=..., position=...) is ambiguous and no longer"
-                " accepted: it used to colour ALL of the chain and ALSO those"
-                " positions, while a selector elsewhere in py2Dmol reads the"
-                " same pair as an intersection. Say which you meant:\n"
-                "    set_color(color, chain=...)   # then\n"
-                "    set_color(color, position=...)\n"
-                " for the union - the two writes merge - or pass only"
-                " position=... for the residues themselves.")
-
-        # Handle intuitive chain/position/frame parameters
-        if chain is not None or position is not None:
-            # Build advanced color dict from simple parameters
-            advanced_color = {}
-
-            # Handle chain coloring
-            if chain is not None:
-                if chain is True:
-                    # Color is a dict: {"A": "red", "B": "blue"}
-                    if isinstance(color, dict):
-                        advanced_color["chain"] = copy.deepcopy(color)
-                    else:
-                        print("Error: When chain=True, color must be a dict like {'A': 'red', 'B': 'blue'}")
-                        return
-                else:
-                    # chain is a string like "A"
-                    advanced_color["chain"] = {str(chain): color}
-
-            # Handle position coloring
-            if position is not None:
-                if position is True:
-                    # Color is a dict: {0: "red", 5: "blue"}
-                    if isinstance(color, dict):
-                        advanced_color["position"] = {
-                            (int(k) if isinstance(k, np.integer) else k): copy.deepcopy(v)
-                            for k, v in color.items()
-                        }
-                    else:
-                        print("Error: When position=True, color must be a dict like {0: 'red', 5: 'blue'}")
-                        return
-                elif isinstance(position, (int, np.integer)) and not isinstance(position, bool):
-                    # Single position: position=5
-                    advanced_color["position"] = {int(position): color}
-                elif isinstance(position, (list, tuple, range, np.ndarray)):
-                    # Multiple positions or range
-                    position_dict = {}
-
-                    # Handle tuple as range (start, end)
-                    if isinstance(position, tuple) and len(position) == 2:
-                        position = range(int(position[0]), int(position[1]))
-
-                    # Convert to list if range
-                    if isinstance(position, range):
-                        position = list(position)
-
-                    # Build position dict
-                    for pos in position:
-                        position_dict[int(pos)] = color
-
-                    advanced_color["position"] = position_dict
-                else:
-                    print(f"Error: position must be int, list, tuple, range, or True, got {type(position)}")
-                    return
-
-            # If frame is specified, apply to that frame only
-            if frame is not None:
-                frames = target_obj.get("frames", [])
-                is_frame_int = isinstance(frame, (int, np.integer)) and not isinstance(frame, bool)
-                frame_i = int(frame) if is_frame_int else -1
-                idx = frame_i if (is_frame_int and frame_i >= 0) else (len(frames) + frame_i if is_frame_int else -1)
-                if is_frame_int and 0 <= idx < len(frames):
-                    if color is None:
-                        _strip_advanced_color(frames[idx], advanced_color)
-                        self._dirty_frame_colors.setdefault(name, set()).add(idx)
-                        if self._is_live:
-                            self._send_incremental_update()
-                        return
-                    normalized_color = _normalize_color(advanced_color)
-                    if normalized_color:
-                        frames[idx]["color"] = _merge_advanced_color(
-                            frames[idx].get("color"), normalized_color
-                        )
-                        self._dirty_frame_colors.setdefault(name, set()).add(idx)
-                else:
-                    print(f"Error: Frame {frame} does not exist (object has {len(frames)} frames)")
-                    return
-            else:
-                if color is None:
-                    _strip_advanced_color(target_obj, advanced_color)
-                    if self._is_live:
-                        self._send_incremental_update()
-                    return
-                normalized_color = _normalize_color(advanced_color)
-                if normalized_color:
-                    target_obj["color"] = _merge_advanced_color(
-                        target_obj.get("color"), normalized_color
-                    )
-        else:
-            # NO SELECTOR AND NO COLOUR IS "TAKE IT ALL OFF".
-            if color is None:
-                if frame is not None:
-                    frames = target_obj.get("frames", [])
-                    is_frame_int = isinstance(frame, (int, np.integer)) and not isinstance(frame, bool)
-                    frame_i = int(frame) if is_frame_int else -1
-                    idx = frame_i if (is_frame_int and frame_i >= 0) else (len(frames) + frame_i if is_frame_int else -1)
-                    if is_frame_int and 0 <= idx < len(frames):
-                        frames[idx].pop("color", None)
-                        self._dirty_frame_colors.setdefault(name, set()).add(idx)
-                    else:
-                        print(f"Error: Frame {frame} does not exist"
-                              f" (object has {len(frames)} frames)")
-                        return
-                else:
-                    target_obj["color"] = None
-                if self._is_live:
-                    self._send_incremental_update()
-                return
-            # Standard color normalization (backward compatible)
-            normalized_color = _normalize_color(color)
-            if normalized_color is None:
-                return
-
-            # Handle frame-level colors if specified in legacy format
-            if normalized_color.get("type") == "advanced" and normalized_color.get("value", {}).get("frames"):
-                frames_spec = normalized_color["value"]["frames"]
-                frames = target_obj.get("frames", [])
-
-                # Apply frame-level colors to each frame
-                for frame_idx, frame_color_spec in frames_spec.items():
-                    if isinstance(frame_idx, (int, np.integer)) and not isinstance(frame_idx, bool):
-                        frame_idx_i = int(frame_idx)
-                        idx = frame_idx_i if frame_idx_i >= 0 else len(frames) + frame_idx_i
-                        if 0 <= idx < len(frames):
-                            # Normalize the frame color
-                            frame_color = _normalize_color(frame_color_spec)
-                            if frame_color:
-                                frames[idx]["color"] = frame_color
-                                self._dirty_frame_colors.setdefault(name, set()).add(idx)
-
-            # Handle specific frame parameter
-            if frame is not None:
-                frames = target_obj.get("frames", [])
-                is_frame_int = isinstance(frame, (int, np.integer)) and not isinstance(frame, bool)
-                frame_i = int(frame) if is_frame_int else -1
-                idx = frame_i if (is_frame_int and frame_i >= 0) else (len(frames) + frame_i if is_frame_int else -1)
-                if is_frame_int and 0 <= idx < len(frames):
-                    frames[idx]["color"] = normalized_color
-                    self._dirty_frame_colors.setdefault(name, set()).add(idx)
-                else:
-                    print(f"Error: Frame {frame} does not exist (object has {len(frames)} frames)")
-                    return
-            else:
-                # Store at object level
-                target_obj["color"] = normalized_color
-
-        # Send update if in live mode.
-        #
-        # UNCONDITIONALLY. This used to read the resulting colour back and send
-        # only if there was one, so taking a colour OFF a live viewer changed
-        # Python and nothing else. _send_incremental_update decides for itself
-        # whether there is anything to say, and now knows a removal is
-        # something to say.
-        if self._is_live:
-            self._send_incremental_update()
+        return _set_color_impl(self, color, name, chain, position, frame, normalize_color_fn=_normalize_color, strip_advanced_color_fn=_strip_advanced_color, merge_advanced_color_fn=_merge_advanced_color)
 
 
     def add_pdb(self, filepath, chains=None, name=None, paes=None, align=True, use_biounit=True, biounit_name="1", load_ligands=True, filter_additives=True, contacts=None, scatter=None, color=None, scatter_config=None, maps=None):
@@ -3018,42 +2553,7 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
         A colour may be a name or a hex string in every form, as in a .cst
         file, or the `{"r": .., "g": .., "b": ..}` the renderer reads.
         """
-        # AN EMPTY LIST CLEARS. add_contacts has always REPLACED rather than
-        # appended, so passing nothing is the natural way to say "none" - and
-        # without it a contact could be drawn and never undrawn, from Python,
-        # by any spelling. It was refused with a warning instead.
-        if contacts is None or (isinstance(contacts, (list, tuple)) and not contacts):
-            processed_contacts = None
-        else:
-            processed_contacts = self._process_contacts(contacts)
-            if processed_contacts is None:
-                print("Warning: No valid contacts to add.")
-                return
-        
-        # Find target object
-        if name is None:
-            # Add to last object
-            if not self.objects:
-                print("Error: No objects available. Add a structure first.")
-                return
-            target_obj = self.objects[-1]
-        else:
-            # Find object by name
-            target_obj = None
-            for obj in self.objects:
-                if obj.get("name") == name:
-                    target_obj = obj
-                    break
-            if target_obj is None:
-                print(f"Error: Object '{name}' not found.")
-                return
-        
-        # Store contacts (replace existing)
-        target_obj["contacts"] = processed_contacts
-
-        # Send update if in live mode
-        if self._is_live:
-            self._send_incremental_update()
+        return _add_contacts_impl(self, contacts, name)
 
     def add_bonds(self, bonds, name=None):
         """
@@ -3084,53 +2584,7 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
             # ...and back to the automatic 2.0 A distance bonding these replace
             viewer.add_bonds([])
         """
-        # AN EMPTY LIST CLEARS, and here it restores the automatic distance
-        # bonding these replace - see add_contacts for why nothing meant
-        # nothing before.
-        clearing = bonds is None or (isinstance(bonds, (list, tuple, np.ndarray)) and len(bonds) == 0)
-
-        # Validate bond format (expects list/array format [[idx1, idx2], ...])
-        processed_bonds = []
-        if not clearing:
-            for bond in bonds:
-                if isinstance(bond, (list, tuple, np.ndarray)) and len(bond) >= 2:
-                    idx1, idx2 = bond[0], bond[1]
-                    if (
-                        isinstance(idx1, (int, np.integer)) and not isinstance(idx1, bool)
-                        and isinstance(idx2, (int, np.integer)) and not isinstance(idx2, bool)
-                        and int(idx1) >= 0 and int(idx2) >= 0
-                    ):
-                        processed_bonds.append([int(idx1), int(idx2)])
-
-            if not processed_bonds:
-                print("Warning: No valid bonds could be processed.")
-                return
-
-        # Find target object
-        if name is None:
-            # Add to last object
-            if not self.objects:
-                print("Error: No objects available. Add a structure first.")
-                return
-            target_obj = self.objects[-1]
-        else:
-            # Find object by name
-            target_obj = None
-            for obj in self.objects:
-                if obj.get("name") == name:
-                    target_obj = obj
-                    break
-            if target_obj is None:
-                print(f"Error: Object '{name}' not found.")
-                return
-
-        # Store bonds (replace existing); None rather than [] when clearing,
-        # so it reads as "unset" everywhere downstream like every other field.
-        target_obj["bonds"] = processed_bonds or None
-
-        # Send update if in live mode
-        if self._is_live:
-            self._send_incremental_update()
+        return _add_bonds_impl(self, bonds, name)
 
     def _get_filepath_from_pdb_id(self, pdb_id):
         """Return a local path for a PDB file or downloaded 4-char PDB code."""
@@ -3313,41 +2767,7 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
         Returns:
             view: self, so calls chain.
         """
-        _check_plugin_name(name)
-        # EVERY ARGUMENT IS CHECKED BEFORE ANYTHING IS STORED, so a refusal leaves
-        # no half-made entry behind. A bool is an int in Python and is not a frame.
-        if object is not None and not isinstance(object, str):
-            raise TypeError("add_plugin: object must be an object NAME (str) or None, not %r" % (object,))
-        if frame is not None:
-            if isinstance(frame, bool) or not isinstance(frame, (int, np.integer)):
-                raise TypeError("add_plugin: frame must be an int or None, not %r" % (frame,))
-            frame = int(frame)
-        if api_version is not None:
-            if isinstance(api_version, bool) or not isinstance(api_version, (int, np.integer)):
-                raise TypeError("add_plugin: api_version must be an int or None, not %r" % (api_version,))
-            api_version = int(api_version)
-        if version is not None and not isinstance(version, str):
-            raise TypeError("add_plugin: version must be a str or None, not %r" % (version,))
-        try:
-            # a COPY, through JSON: the caller may go on editing its own dict,
-            # and what is stored is exactly what will round-trip
-            payload = json.loads(json.dumps(_to_json_native(payload), allow_nan=False))
-            options = json.loads(json.dumps(_to_json_native(options or {}), allow_nan=False))
-        except ValueError as e:
-            raise ValueError("add_plugin(%r): the payload must be JSON (%s)" % (name, e)) from None
-        except TypeError as e:
-            raise TypeError("add_plugin(%r): the payload must be JSON (%s)" % (name, e)) from None
-        p = self._plugins.setdefault(name, {
-            "version": version, "apiVersion": api_version, "options": {}, "payloads": []})
-        if version is not None:
-            p["version"] = version
-        if api_version is not None:
-            p["apiVersion"] = api_version
-        p["payloads"].append({"object": object, "frame": frame, "payload": payload})
-        p["options"].update(options)
-        if self._is_live:
-            self._send_incremental_update()
-        return self
+        return _add_plugin_impl(self, name, payload, object, frame, options, version, api_version, check_plugin_name_fn=_check_plugin_name, to_json_native_fn=_to_json_native)
 
     def set_plugin_option(self, name, key, value):
         """Set one option of plugin ``name`` (it must have a payload already).
@@ -3424,86 +2844,7 @@ window.py2dmol_configs[{vid_sq}] = {_encode_script_json(self.config, separators=
         raise ValueError cleanly without partial mutation. Preserves destination
         ``viewer_id`` and live notebook handles when compatible.
         """
-        try:
-            with open(filepath, 'r') as f:
-                state_data = json.load(f)
-        except FileNotFoundError:
-            print(f"Error: State file '{filepath}' not found.")
-            return
-        except json.JSONDecodeError:
-            print(f"Error: State file '{filepath}' is not valid JSON.")
-            return
-
-        try:
-            scene = self._read_state(state_data)
-        except (ValueError, TypeError, KeyError, AttributeError, IndexError) as e:
-            raise ValueError(f"State file '{filepath}' could not be loaded, and"
-                             f" the viewer was not changed: {e}") from e
-
-        replaced = self.objects
-        self.objects = scene["objects"]
-        self._current_object_data = scene["current"]
-        self._frame_colors_cache.clear()
-        self._dirty_frame_colors.clear()
-        self._coords = None
-        self._center = None
-        self._align = True
-        self._allow_reflection = False
-        self._plddts = None
-        self._chains = None
-        self._position_types = None
-        self._pae = None
-        self._maps = None
-        self._scatter = None
-        self._position_names = None
-        self._position_residue_numbers = None
-        self._position_elements = None
-        self._sidechain_atoms = None
-        if scene["config"] is not None:
-            self.config = scene["config"]
-        if scene["viewer_fields"] is not None:
-            (self._clip, self._shown_objects, self._focus, self._slots,
-             self._sidechains) = scene["viewer_fields"]
-            self._sent_sidechains = 0
-        else:
-            self._clip = None
-            self._shown_objects = None
-            self._focus = None
-            self._slots = None
-            self._sidechains = []
-            self._sent_sidechains = 0
-        if scene.get("capture_sidechains") is not None:
-            self._capture_sidechains = bool(scene["capture_sidechains"])
-        self._plugins = scene["plugins"]
-        unknown = sorted(n for n in self._plugins if n not in _known_plugin_names())
-        if unknown:
-            import warnings
-            warnings.warn(
-                "state file carries payloads for plugin%s %s, which %s not"
-                " registered in this process (py2Dmol.register_plugin); %s kept"
-                " as-is and written back by save_state(), but nothing will draw"
-                " them until the plugin is registered" % (
-                    "s" if len(unknown) > 1 else "",
-                    ", ".join(repr(n) for n in unknown),
-                    "are" if len(unknown) > 1 else "is",
-                    "they are" if len(unknown) > 1 else "it is"),
-                stacklevel=2)
-
-        if self._is_live:
-            if self._page_shows_start_of(replaced):
-                handle = self._latest_output_handle
-                self._send_incremental_update()
-                if self._latest_output_handle is not handle:
-                    self._latest_output_handle = None
-            else:
-                self._publisher.reset_live_state()
-                print("Note: the viewer on screen still shows its previous scene."
-                      " A viewer on the page can be added to but not emptied, and"
-                      " this file's scene does not begin with what it shows;"
-                      " show() displays the restored scene.")
-
-        if not self.objects:
-            print("Warning: No objects loaded from state file.")
+        return _load_state_impl(self, filepath, known_plugin_names_fn=_known_plugin_names)
 
     # --- STANDALONE EXPORT ------------------------------------------------
     #

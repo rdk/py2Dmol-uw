@@ -85,7 +85,8 @@ const py = fs.readFileSync('py2Dmol/viewer.py', 'utf8');
 const pyCodec = fs.readFileSync('py2Dmol/_frame_codec.py', 'utf8');
 const pySnapshot = fs.readFileSync('py2Dmol/_scene_snapshot.py', 'utf8');
 const pyPublisher = fs.readFileSync('py2Dmol/_notebook_publisher.py', 'utf8');
-const pyAll = [py, pyCodec, pySnapshot, pyPublisher].join('\n');
+const pyHtml = fs.readFileSync('py2Dmol/_html_builder.py', 'utf8');
+const pyAll = [py, pyCodec, pySnapshot, pyPublisher, pyHtml].join('\n');
 const section = (name) => {
     const keys = new Set();
     const re = new RegExp('config\\["' + name + '"\\]\\["(\\w+)"\\]\\s*=', 'g');
@@ -504,7 +505,7 @@ if (!/def _can_ask_the_page\(/.test(py)) {
 // let one unanswered ping mean "nothing is lending", so every cell inlined and
 // a notebook shipped at 4 MB with the saving on. A False cannot be told apart
 // from a question that never arrived.
-if (!/\(seen is True\) or \(_LENT_BUNDLE == share_key\)/.test(py)) {
+if (!/\(seen is True\) or \(_LENT_BUNDLE == share_key\)/.test(pyAll)) {
     bad('the lender probe is a veto again - a False from it cannot be'
         + ' distinguished from a question that never arrived, and treating it'
         + ' as an answer stops every cell sharing');
@@ -528,7 +529,7 @@ if (!/hashlib\.sha1\(_resource_text\(bundle\)/.test(py)) {
 // page has no library, while this kernel still thinks it lent one. Python
 // cannot see the clear, but it can see that it is in the same cell and a later
 // execution - which is exactly when the lend is about to be overwritten.
-if (!/def _cell_identity\(/.test(py) || !/overwriting/.test(py)) {
+if (!/def _cell_identity\(/.test(py) || !/overwriting/.test(pyAll)) {
     bad('viewer.py no longer notices that the lending cell is being re-run -'
         + ' the second run borrows from the output it is replacing, and the'
         + ' viewer polls for two seconds and gives up');

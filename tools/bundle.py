@@ -95,6 +95,7 @@ MODULES = [
     Mod('bcif',       'src/io/bcif.js',                          ['web']),
     Mod('parse-pdb',  'src/io/parse_pdb.js',                     ['web']),
     Mod('parse-cif',  'src/io/parse_cif.js',                     ['web']),
+    Mod('biounit',    'src/io/biounit.js',                       ['web']),
     Mod('parse',      'src/io/parse.js',                         ['web']),
     Mod('parse-bcif', 'src/io/parse_bcif.js',                    ['web']),
     Mod('surface-mesher', 'src/surface/mesher.js',               ['web']),
@@ -129,6 +130,7 @@ MODULES = [
     Mod('camera',     'src/parts/camera.js',    ['web']),
     Mod('interaction','src/parts/interaction.js',['web']),
     Mod('colormaps',  'src/parts/colormaps.js', ['web']),
+    Mod('surface-cache','src/surface/cache.js', ['web']),
     Mod('surface',    'src/parts/surface.js',   ['web']),
     Mod('pointcloud', 'src/parts/pointcloud.js', ['web']),
     Mod('shapes',     'src/parts/shapes.js',    ['web']),
@@ -185,13 +187,17 @@ MODULES = [
     Mod('heatmap',    'src/panels/heatmap.js',  ['web']),
     Mod('plddt',      'src/panels/plddt.js',    ['web']),
     Mod('scatter',    'src/panels/scatter.js',  ['web']),
+    Mod('seq-render', 'src/panels/seq_render.js', ['web']),
+    Mod('seq-interact','src/panels/seq_interact.js',['web']),
     Mod('seq',        'src/panels/seq.js',      ['web']),
     Mod('msa-data',   'src/panels/msa_data.js', ['web']),
     Mod('msa-render', 'src/panels/msa_render.js',['web']),
+    Mod('msa-interact','src/panels/msa_interact.js',['web']),
     Mod('msa',        'src/panels/msa.js',      ['web']),
     # the browser UI, split by what each part is for. Load order is loose -
     # everything here is a top-level function called after the page is up - but
     # main.js declares the shared state, so it goes first.
+    Mod('app-pending','src/app/pending.js',                   ['web']),
     Mod('app',        'src/app/main.js',                      ['web']),
     Mod('app-msa',    'src/app/msa.js',                       ['web']),
     Mod('app-upload', 'src/app/upload.js',                    ['web']),
@@ -219,18 +225,18 @@ _CORE_COMMON = [
     'recording', 'edit', 'object-api', 'colors', 'halo', 'visibility', 'playback', 'picking', 'controls', 'residue-sets', 'frames', 'coords', 'tube-render', 'draw-frame', 'style', 'ui-sync', 'ui', 'plugins', 'mol',
     'geom-ss', 'geom-nucleic', 'geom-helpers', 'geom-sticks', 'geom', 'heatmap', 'plddt',
 ]
-_IO_PARSE = ['bcif', 'parse-pdb', 'parse-cif', 'parse', 'parse-bcif', 'workerpool']
+_IO_PARSE = ['bcif', 'parse-pdb', 'parse-cif', 'biounit', 'parse', 'parse-bcif', 'workerpool']
 _GPU_PAINTER = [
     'paintgl-shaders', 'paintgl-pack', 'paintgl-mesh', 'paintgl-direct',
     'paintgl-debug', 'paintgl-stations', 'paintgl-tube', 'paintgl',
 ]
 _GPU_LAYERS = [
-    'colormaps', 'surface-mesher', 'surface', 'pointcloud', 'shapes',
+    'colormaps', 'surface-mesher', 'surface-cache', 'surface', 'pointcloud', 'shapes',
     'paintgl-layers-aux', 'paintgl-layers-shaders', 'paintgl-shapes',
     'paintgl-layers-surface', 'paintgl-layers-points', 'paintgl-layers',
 ]
-_APP_MODULES = ['app', 'app-msa', 'app-upload', 'app-objects', 'app-fetch', 'app-scatter', 'app-session']
-_WEB_EXTRAS = ['gif', 'svg', 'mol-align', 'paint2d', 'scatter', 'seq', 'msa-data', 'msa-render', 'msa']
+_APP_MODULES = ['app-pending', 'app', 'app-msa', 'app-upload', 'app-objects', 'app-fetch', 'app-scatter', 'app-session']
+_WEB_EXTRAS = ['gif', 'svg', 'mol-align', 'paint2d', 'scatter', 'seq-render', 'seq-interact', 'seq', 'msa-data', 'msa-render', 'msa-interact', 'msa']
 
 BUNDLES = {
     # The notebook: everything a Jupyter cell can reach, panels included.

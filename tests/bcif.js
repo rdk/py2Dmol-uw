@@ -85,6 +85,7 @@ function loadSourceModules() {
         'src/io/bcif.js',
         'src/io/parse_pdb.js',
         'src/io/parse_cif.js',
+        'src/io/biounit.js',
         'src/io/parse.js',
         'src/io/parse_bcif.js',
         'src/parts/embed.js',

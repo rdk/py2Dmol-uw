@@ -1602,7 +1602,8 @@ t('asking for nothing and asking with a stale name are different', () => {
 // and the PAE map counted both.
 t('chain identity carries the object through every path that compares it', () => {
     const mol = L.src;
-    const seq = fs.readFileSync('src/panels/seq.js', 'utf8');
+    const seq = ['src/panels/seq_render.js', 'src/panels/seq_interact.js', 'src/panels/seq.js']
+        .map((f) => fs.readFileSync(f, 'utf8')).join('\n');
     const pae = fs.readFileSync('src/panels/heatmap.js', 'utf8');
     const app = L.app;
 
@@ -1654,7 +1655,8 @@ t('two objects with the same chain id are two different chains', () => {
 // reach a whole chain - the click, the toggle-off, and a shift range across
 // labels - and all three have to carry the object.
 t('every route to a whole chain names the object it belongs to', () => {
-    const seq = fs.readFileSync('src/panels/seq.js', 'utf8');
+    const seq = ['src/panels/seq_render.js', 'src/panels/seq_interact.js', 'src/panels/seq.js']
+        .map((f) => fs.readFileSync(f, 'utf8')).join('\n');
     if (!/const positionsOfChain = \(chainId, objectName\)/.test(seq)) {
         throw new Error('positionsOfChain does not take an object');
     }
@@ -1684,7 +1686,8 @@ t('every route to a whole chain names the object it belongs to', () => {
 //   * a drag across chain labels tracked "the chain we are over" by id, so
 //     moving from one object's chain A to another's looked like standing still.
 t('the strip looks a chain up by object and chain, never by chain alone', () => {
-    const seq = fs.readFileSync('src/panels/seq.js', 'utf8');
+    const seq = ['src/panels/seq_render.js', 'src/panels/seq_interact.js', 'src/panels/seq.js']
+        .map((f) => fs.readFileSync(f, 'utf8')).join('\n');
     if (!/function cellsOfChain\(layout, chainId, objectName\)/.test(seq)) {
         throw new Error('the shared (object, chain) lookup is gone');
     }
@@ -2041,7 +2044,8 @@ t('a contact belongs to the object that owns both its ends', () => {
 // another object's section whenever the edited object had no frames - a state
 // a Copy passes through.
 t('the strip reads a position from the object that owns it', () => {
-    const seq = fs.readFileSync('src/panels/seq.js', 'utf8');
+    const seq = ['src/panels/seq_render.js', 'src/panels/seq_interact.js', 'src/panels/seq.js']
+        .map((f) => fs.readFileSync(f, 'utf8')).join('\n');
     const at = seq.indexOf('const chainIdOfItem = ');
     if (at < 0) throw new Error('chainIdOfItem is gone');
     const body = seq.slice(at, seq.indexOf('\n        };', at));
