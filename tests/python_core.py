@@ -1324,10 +1324,222 @@ console.log('Node PY-8/10/11/13/16/22 checks: ok');
     print("PASS PY-8..22 Python protocol, compatibility, threading, and receiver checks")
 
 
+def test_wave10b_regressions():
+    """Verify Wave 10B P0 fixes: overlay center, stale _center, atomic load/download, batch slice, biounit, waters, nucleic sc."""
+    import http.server
+    import threading
+    import time
+    from py2Dmol import _loaders
+
+    rng = np.random.default_rng(10)
+    # 1. Overlay center parity + near-linear timing (200x400)
+    N, F = 400, 200
+    base = np.cumsum(rng.normal(size=(N, 3)) * 2.0, axis=0)
+    frames = [base + rng.normal(size=(N, 3)) * 0.5 for _ in range(F)]
+    vo = py2Dmol.view(overlay=True)
+    t0 = time.perf_counter()
+    for fr in frames:
+        vo.add(fr, align=False)
+    ov_ms = (time.perf_counter() - t0) * 1000.0
+    ref_parts = [np.asarray(f["coords"], dtype=np.float64) for f in vo.objects[0]["frames"][:-1]]
+    ref_parts.append(np.asarray(frames[-1], dtype=np.float64))
+    ref_center = np.vstack(ref_parts).mean(axis=0)
+    got_center = np.asarray(vo.objects[0]["center"], dtype=np.float64)
+    assert np.max(np.abs(got_center - ref_center)) < 1e-12, (got_center, ref_center)
+
+    # 2. Stale cross-object _center must not leak onto an empty existing object
+    vc = py2Dmol.view(overlay=True)
+    vc.add(base[:10] + 100.0, name="a", align=False)
+    vc.add(base[:10] + 200.0, name="a", align=False)
+    assert vc._center is not None
+    vc.new_obj("b")
+    vc.add(base[:10], name="a", align=False)
+    assert vc._center is not None
+    vc.add(base[:10] - 50.0, name="b", align=False)
+    assert vc.objects[1].get("center") is None, f"stale _center leaked onto object b: {vc.objects[1].get('center')}"
+
+    # 3. Batch _slice does not mangle shared (2, 2) maps/PAE/plddts/scatter/sidechain_atoms when batch_size == 2
+    b_coords = np.stack([
+        np.array([[0.0, 0.0, 0.0], [3.8, 0.0, 0.0]]),
+        np.array([[1.0, 0.0, 0.0], [4.8, 0.0, 0.0]]),
+    ], axis=0)
+    shared_pae = np.array([[0.0, 4.0], [4.0, 0.0]])
+    shared_map = [[0.0, 1.0], [1.0, 0.0]]
+    shared_sc = [
+        [0, "ALA", [["CB", 0.0, 1.5, 0.0, "C"]]],
+        [1, "ALA", [["CB", 3.8, 1.5, 0.0, "C"]]],
+    ]
+    vb = py2Dmol.view()
+    vb.add(
+        b_coords,
+        plddts=[85.0, 92.0],
+        pae=shared_pae,
+        maps={"contact": shared_map},
+        scatter=[1.5, 2.5],
+        sidechain_atoms=shared_sc,
+        align=False,
+    )
+    assert len(vb.objects[0]["frames"]) == 2
+    for fi in (0, 1):
+        fr = vb.objects[0]["frames"][fi]
+        assert fr.get("plddts") == [85, 92], f"frame {fi} plddts mangled: {fr.get('plddts')}"
+        assert fr.get("pae_n") == 2 and fr.get("pae"), f"frame {fi} shared 2x2 pae mangled: {fr.get('pae')}"
+        assert fr.get("maps", {}).get("contact", {}).get("n") == 2, f"frame {fi} shared 2x2 map mangled"
+        assert fr.get("scatter") == [1.5, 2.5], f"frame {fi} shared scatter mangled: {fr.get('scatter')}"
+        assert len(fr.get("sidechain_atoms") or []) == 2, f"frame {fi} shared sidechain_atoms mangled"
+
+    # 4. Atomic download cleans temp file and leaves no truncated dest when server closes early
+    class _TruncHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            self.wfile.write(b"partial")
+
+        def log_message(self, format, *args):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _TruncHandler)
+    port = srv.server_address[1]
+    thr = threading.Thread(target=srv.serve_forever, daemon=True)
+    thr.start()
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = os.path.join(tmp, "bad.cif")
+            failed = False
+            try:
+                _loaders._download_atomic(f"http://127.0.0.1:{port}/bad.cif", dest, timeout=5)
+            except IOError:
+                failed = True
+            assert failed, "expected IOError on truncated download"
+            assert not os.path.exists(dest), "truncated destination file must not exist"
+            assert os.listdir(tmp) == [], f"leftover temp file(s): {os.listdir(tmp)}"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    # 5. Failed add_pdb leaves viewer objects/contacts/scatter untouched
+    v_fail = py2Dmol.view(scatter=True)
+    v_fail.add(base[:4], name="existing", align=False)
+    before_objs = json.dumps(v_fail.objects)
+    with contextlib.redirect_stdout(io.StringIO()):
+        v_fail.add_pdb("definitely_missing_wave10b.cif", name="new_bad", contacts=[[0, 1, 1.0]])
+    assert json.dumps(v_fail.objects) == before_objs, "failed add_pdb mutated viewer state"
+
+    # 6. Subset biounit (2-chain ASU -> 1-chain biounit), water filtering, and nucleic sidechain_atoms
+    class _At:
+        def __init__(self, nm, pos, elem="C", b=80.0):
+            self.name = nm
+            self.pos = types.SimpleNamespace(
+                x=float(pos[0]), y=float(pos[1]), z=float(pos[2]),
+                tolist=lambda p=pos: [float(p[0]), float(p[1]), float(p[2])],
+            )
+            self.element = types.SimpleNamespace(name=elem)
+            self.b_iso = b
+
+    class _Res:
+        def __init__(self, nm, num, atoms):
+            self.name = nm
+            self.seqid = types.SimpleNamespace(num=num)
+            self._atoms = atoms
+
+        def __contains__(self, nm):
+            return any(a.name == nm for a in self._atoms)
+
+        def __getitem__(self, nm):
+            return [a for a in self._atoms if a.name == nm]
+
+        def __iter__(self):
+            return iter(self._atoms)
+
+        def __len__(self):
+            return len(self._atoms)
+
+    class _Ch:
+        def __init__(self, nm, residues):
+            self.name = nm
+            self._residues = residues
+
+        def __iter__(self):
+            return iter(self._residues)
+
+    class _Mod:
+        def __init__(self, chains):
+            self._chains = list(chains)
+
+        def __iter__(self):
+            return iter(self._chains)
+
+        def clone(self):
+            return _Mod([_Ch(c.name, list(c._residues)) for c in self._chains])
+
+        def remove_chain(self, nm):
+            self._chains = [c for c in self._chains if c.name != nm]
+
+    class _St:
+        def __init__(self, models, assemblies):
+            self._models = models
+            self.assemblies = assemblies
+
+        def __len__(self):
+            return len(self._models)
+
+        def __iter__(self):
+            return iter(self._models)
+
+        def __getitem__(self, idx):
+            return self._models[idx]
+
+    import py2Dmol.viewer as _vm
+    rna_res = _Res("A", 1, [
+        _At("P", (0, 0, 0), "P"),
+        _At("OP1", (0, 1, 0), "O"),
+        _At("C4'", (1, 0, 0), "C"),
+        _At("O4'", (2, 0, 0), "O"),
+        _At("C1'", (3, 0, 0), "C"),
+        _At("N9", (4, 0, 0), "N"),
+    ])
+    prot_res = _Res("ALA", 2, [_At("CA", (0, 0, 0), "C"), _At("CB", (0, 1.5, 0), "C")])
+    water_res = _Res("WAT", 3, [_At("O", (5, 5, 5), "O")])
+    sol_res = _Res("SOL", 4, [_At("OW", (6, 6, 6), "O")])
+    m_asu = _Mod([_Ch("A", [rna_res, water_res, sol_res]), _Ch("B", [prot_res])])
+    m_sub = _Mod([_Ch("A", [rna_res])])
+    orig_gemmi = _vm.gemmi
+    _vm.gemmi = types.SimpleNamespace(
+        HowToNameCopiedChain=types.SimpleNamespace(AddNumber=1),
+        read_structure=lambda fp: _St([m_asu], [types.SimpleNamespace(name="1")]),
+        make_assembly=lambda asm, m, how: m_sub,
+        find_tabulated_residue=lambda nm: types.SimpleNamespace(
+            is_amino_acid=lambda: nm == "ALA",
+            is_nucleic_acid=lambda: nm == "A",
+        ),
+    )
+    try:
+        vs = py2Dmol.view(sidechains=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            vs.add_pdb("subset_biounit.cif", use_biounit=True, biounit_name="1")
+        f0 = vs.objects[0]["frames"][0]
+        assert f0["chains"] == ["A"], f"subset biounit dropped to ASU: {f0['chains']}"
+        assert f0["position_types"] == ["R"], f0["position_types"]
+        sc_rows = f0.get("sidechain_atoms") or []
+        assert len(sc_rows) == 1 and sc_rows[0][0] == 0 and sc_rows[0][1] == "A", sc_rows
+        kept_names = [a[0] for a in sc_rows[0][2]]
+        assert kept_names == ["O4'", "C1'", "N9"], f"unexpected nucleic sidechain atoms: {kept_names}"
+
+        # Water filtering on direct _parse_model call
+        parsed = vs._parse_model(m_asu, chains_filter=None)
+        assert parsed[2] == ["A", "B"], f"WAT/SOL were not filtered as water: {parsed[2]}"
+    finally:
+        _vm.gemmi = orig_gemmi
+
+    print(f"PASS Wave 10B regressions (200x400 overlay={ov_ms:.1f} ms)")
+
+
 if __name__ == "__main__":
     test_py5_downloads()
     test_py6_c_locale_and_setup_metadata()
     test_py7_escaping()
     test_py_1_to_4_publisher_and_compat()
     test_py_8_to_22_protocol_and_api()
+    test_wave10b_regressions()
     print("python_core: ALL PASSED")

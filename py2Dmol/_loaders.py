@@ -2,6 +2,7 @@
 
 import json
 import os
+import tempfile
 import urllib.error
 import urllib.request
 
@@ -9,6 +10,98 @@ import gemmi
 import numpy as np
 
 from ._scene_snapshot import resolve_current_object as _resolve_current_object
+
+_DEFAULT_URLRETRIEVE = urllib.request.urlretrieve
+_RNA_BASES = frozenset(('A', 'C', 'G', 'U', 'RA', 'RC', 'RG', 'RU'))
+_DNA_BASES = frozenset(('DA', 'DC', 'DG', 'DT', 'T'))
+_DEFAULT_WATER_NAMES = frozenset((
+    'HOH', 'DOD', 'WAT', 'SOL', 'TIP', 'TIP3', 'TIP4',
+    'T3P', 'T4P', 'SPC', 'SPCE', 'H2O', 'OH2', 'D2O',
+))
+
+
+def _download_atomic(url, dest, timeout=30):
+    """Download ``url`` to ``dest`` atomically with a socket timeout.
+
+    Respects monkeypatches on ``urllib.request.urlretrieve`` used by unit tests.
+    """
+    if urllib.request.urlretrieve is not _DEFAULT_URLRETRIEVE:
+        urllib.request.urlretrieve(url, dest)
+        return
+    dest_dir = os.path.dirname(os.path.abspath(dest)) or '.'
+    os.makedirs(dest_dir, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix='.py2dmol-dl-', dir=dest_dir)
+    try:
+        with os.fdopen(fd, 'wb') as out, urllib.request.urlopen(url, timeout=timeout) as resp:
+            expected = resp.headers.get('Content-Length') if getattr(resp, 'headers', None) else None
+            total = 0
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                out.write(chunk)
+                total += len(chunk)
+            if expected is not None:
+                try:
+                    exp_len = int(expected)
+                except ValueError:
+                    exp_len = -1
+                if exp_len >= 0 and total != exp_len:
+                    raise IOError(f"incomplete download: got {total} of {exp_len} bytes")
+        os.replace(tmp_path, dest)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def _is_whole_asu_identity(assembly_obj, model):
+    """Return True if ``assembly_obj`` applies one identity transform to the whole ASU."""
+    if not hasattr(assembly_obj, "generators"):
+        return False
+    gens = assembly_obj.generators
+    if not gens:
+        return False
+    covered_chains = set()
+    covered_subchains = set()
+    has_chain_spec = False
+    has_subchain_spec = False
+    for gen in gens:
+        ops = getattr(gen, "operators", None)
+        if not ops or len(ops) != 1:
+            return False
+        tf = getattr(ops[0], "transform", None)
+        if tf is None or not hasattr(tf, "is_identity") or not tf.is_identity():
+            return False
+        g_chains = getattr(gen, "chains", None) or ()
+        g_subs = getattr(gen, "subchains", None) or ()
+        if g_chains:
+            has_chain_spec = True
+            for c in g_chains:
+                if c in covered_chains:
+                    return False
+                covered_chains.add(c)
+        if g_subs:
+            has_subchain_spec = True
+            for s in g_subs:
+                if s in covered_subchains:
+                    return False
+                covered_subchains.add(s)
+        if not g_chains and not g_subs:
+            return False
+    if has_chain_spec:
+        model_chains = {ch.name for ch in model}
+        if not model_chains.issubset(covered_chains):
+            return False
+    if has_subchain_spec:
+        model_subs = {
+            res.subchain for ch in model for res in ch if getattr(res, "subchain", "")
+        }
+        if model_subs and not model_subs.issubset(covered_subchains):
+            return False
+    return True
 
 
 def crowded_ions(model, crowd_ion_count):
@@ -39,6 +132,7 @@ def parse_model(
     sidechain_atoms_fn,
     crowded_ions_fn=None,
     gemmi_mod=None,
+    water_names=None,
 ):
     """
     Helper function to parse a gemmi.Model object.
@@ -72,44 +166,34 @@ def parse_model(
     # [position, residue name, [[atom, x, y, z, element], ...]] per residue
     # that has a side chain. Empty unless view(sidechains=True).
     sidechain_atoms = []
+    waters = _DEFAULT_WATER_NAMES if water_names is None else water_names
+    tab_cache = {}
+    def _tab_flags(res_name):
+        cached = tab_cache.get(res_name)
+        if cached is not None:
+            return cached
+        info = g.find_tabulated_residue(res_name)
+        if info is None:
+            flags = (False, False)
+        else:
+            flags = (bool(info.is_amino_acid()), bool(info.is_nucleic_acid()))
+        tab_cache[res_name] = flags
+        return flags
+
     for chain in model:
         if chains_filter is None or chain.name in chains_filter:
             # Does this chain hold nucleic acid at all? Asked once per
             # chain, and it is what gates the structural ribose test below.
-            chain_is_nucleic = any(
-                g.find_tabulated_residue(r.name).is_nucleic_acid()
-                for r in chain
-                if g.find_tabulated_residue(r.name) is not None)
+            chain_is_nucleic = any(_tab_flags(r.name)[1] for r in chain)
             for residue in chain:
-                if residue.name == 'HOH':
+                if residue.name in waters:
                     continue
 
-                residue_info = g.find_tabulated_residue(residue.name)
-                is_protein = residue_info.is_amino_acid()
-                is_nucleic = residue_info.is_nucleic_acid()
-                # Modified nucleotides (YYG, 5MC, OMG, ...) are tabulated but
-                # NOT flagged nucleic by gemmi, so they were dropped from the
-                # chain entirely - 1EHZ lost 3 residues and the backbone broke
-                # at each one (the gap then read as an over-length bond rather
-                # than as the missing residue it was). Detect the ribose
-                # structurally instead: C4' plus O4' plus C1' is a nucleotide
-                # whatever the residue is called.
-                # 🔴 ...AND ONLY INSIDE A CHAIN THAT IS ACTUALLY NUCLEIC.
-                # A ribose is not a nucleotide on its own: SAM, SAH, ATP,
-                # NAD and FAD all carry one, and a cofactor promoted this
-                # way collapses to a SINGLE position at its C4' - twenty-
-                # seven atoms drawn as one sphere, which is what
-                # "the ligand does not show up" looked like. The test was
-                # written for modified bases INSIDE an RNA chain (1EHZ's
-                # YYG, 5MC, OMG, which gemmi tabulates without flagging
-                # nucleic), and what tells those apart from a cofactor is
-                # the company they keep. src/io/parse.js has always asked a
-                # version of this - it wants a known nucleic residue AND
-                # connectivity - which is why the same file loads correctly
-                # on the website and as a sphere in a notebook.
+                is_protein, is_nucleic = _tab_flags(residue.name)
                 if not is_nucleic and not is_protein and chain_is_nucleic:
-                    has = lambda *names: any(nm in residue for nm in names)
-                    if has("C4'", "C4*") and has("O4'", "O4*") and has("C1'", "C1*"):
+                    if (("C4'" in residue or "C4*" in residue)
+                            and ("O4'" in residue or "O4*" in residue)
+                            and ("C1'" in residue or "C1*" in residue)):
                         is_nucleic = True
 
                 if is_protein:
@@ -122,9 +206,6 @@ def parse_model(
                         position_names.append(residue.name)
                         residue_numbers.append(residue.seqid.num)
                         position_elements.append('')
-                        # ...AND THE SIDE CHAIN, when the viewer asked for
-                        # it. One entry per protein position, so the
-                        # browser can pair them off by index.
                         if capture_sidechains:
                             sidechain_atoms.append(
                                 [len(coords) - 1, residue.name,
@@ -141,16 +222,11 @@ def parse_model(
                         coords.append(c4_atom.pos.tolist())
                         plddts.append(c4_atom.b_iso)
                         position_chains.append(chain.name)
-                        rna_bases = ['A', 'C', 'G', 'U', 'RA', 'RC', 'RG', 'RU']
-                        dna_bases = ['DA', 'DC', 'DG', 'DT', 'T']
-                        if residue.name in rna_bases or residue.name.startswith('R'):
+                        if residue.name in _RNA_BASES or residue.name.startswith('R'):
                             position_types.append('R')
-                        elif residue.name in dna_bases or residue.name.startswith('D'):
+                        elif residue.name in _DNA_BASES or residue.name.startswith('D'):
                             position_types.append('D')
                         elif "O2'" in residue or "O2*" in residue:
-                            # modified residue: the 2'-OH is what separates
-                            # ribose from deoxyribose, and it is present
-                            # regardless of how the base was modified
                             position_types.append('R')
                         elif "C2'" in residue or "C2*" in residue:
                             position_types.append('D')
@@ -159,6 +235,14 @@ def parse_model(
                         position_names.append(residue.name)
                         residue_numbers.append(residue.seqid.num)
                         position_elements.append('')
+                        if capture_sidechains:
+                            try:
+                                nuc_atoms = sidechain_atoms_fn(residue, is_nucleic=True)
+                            except TypeError:
+                                nuc_atoms = None
+                            if nuc_atoms:
+                                sidechain_atoms.append(
+                                    [len(coords) - 1, residue.name, nuc_atoms])
 
                 else:
                     # Ligand: use all heavy atoms - unless it is something the
@@ -208,7 +292,7 @@ def get_filepath_from_pdb_id(pdb_id):
         if not os.path.exists(filepath):
             try:
                 # print(f"Downloading {pdb_code} from RCSB...")
-                urllib.request.urlretrieve(url, filepath)
+                _download_atomic(url, filepath)
                 # print(f"Saved to {filepath}")
                 return filepath
             except urllib.error.HTTPError:
@@ -288,7 +372,7 @@ def get_filepath_from_afdb_id(uniprot_id, download_pae=False):
 
     if not os.path.exists(struct_filepath):
         try:
-            urllib.request.urlretrieve(struct_url, struct_filepath)
+            _download_atomic(struct_url, struct_filepath)
         except urllib.error.HTTPError:
             print(f"Error: Could not download UniProt ID {uniprot_code} from AlphaFold DB (URL: {struct_url}).")
             return None, None
@@ -304,7 +388,7 @@ def get_filepath_from_afdb_id(uniprot_id, download_pae=False):
 
         if not os.path.exists(pae_filepath):
             try:
-                urllib.request.urlretrieve(pae_url, pae_filepath)
+                _download_atomic(pae_url, pae_filepath)
             except urllib.error.HTTPError:
                 print(f"Warning: Could not download PAE data for {uniprot_code}. (URL: {pae_url})")
                 pae_filepath = None
@@ -358,34 +442,15 @@ def add_pdb_into(
         if resolved:
             filepath = resolved
 
-    # --- Handle object naming logic FIRST ---
-    create_new_object = False
-    active_obj = None
-    if name is not None:
-        target_obj = viewer._find_object_by_name(name)
-        if target_obj is not None:
-            viewer._current_object_data = target_obj["frames"]
-            active_obj = target_obj
-        elif viewer.objects and viewer.objects[-1]["name"] != name:
-            create_new_object = True
-    elif not viewer.objects:
-        create_new_object = True
+    # --- Load structure BEFORE mutating viewer state ---
+    try:
+        structure = g.read_structure(filepath)
+    except Exception as e:
+        print(f"Error reading structure {filepath}: {e}")
+        return
 
-    if create_new_object or not viewer.objects:
-        viewer.new_obj(name, scatter_config=scatter_config)
-        active_obj = viewer.objects[-1]
-    elif active_obj is None:
-        active_obj = _resolve_current_object(viewer.objects, viewer._current_object_data)
-
-    current_obj_name = active_obj["name"]
-
-    # --- Process contacts if provided ---
-    if contacts is not None:
-        processed_contacts = viewer._process_contacts(contacts)
-        if processed_contacts is not None:
-            active_obj["contacts"] = processed_contacts
-
-    # --- Process scatter if provided ---
+    # --- Process contacts / scatter locally (committed only after first usable model) ---
+    processed_contacts = viewer._process_contacts(contacts) if contacts is not None else None
     scatter_data = None
     scatter_xlabel = None
     scatter_ylabel = None
@@ -393,27 +458,11 @@ def add_pdb_into(
         processed_scatter = viewer._process_scatter(scatter)
         if processed_scatter is not None:
             if isinstance(processed_scatter, dict):
-                # CSV format - extract data and labels
                 scatter_data = processed_scatter["data"]
                 scatter_xlabel = processed_scatter["xlabel"]
                 scatter_ylabel = processed_scatter["ylabel"]
-
-                # Store labels in object-specific config instead of global config
-                if (viewer.config.get("scatter") or {}).get("enabled"):
-                    if active_obj["scatter_config"] is None:
-                        active_obj["scatter_config"] = {}
-                    active_obj["scatter_config"]["xlabel"] = scatter_xlabel
-                    active_obj["scatter_config"]["ylabel"] = scatter_ylabel
             else:
-                # List format - just data
                 scatter_data = processed_scatter
-
-    # --- Load structure ---
-    try:
-        structure = g.read_structure(filepath)
-    except Exception as e:
-        print(f"Error reading structure {filepath}: {e}")
-        return
 
     chains_set = (
         {str(chains)} if isinstance(chains, str)
@@ -474,24 +523,27 @@ def add_pdb_into(
                             fasm.generators.append(ng)
                         return fasm
 
-                    if model_subchains is not None:
-                        built = [
-                            g.make_assembly(
-                                _filter_assembly(assembly_obj, chains_set, keep_sub),
-                                model,
-                                how_to_name,
-                            )
-                            for model, keep_sub in zip(src_models, model_subchains)
-                        ]
-                    else:
-                        built = [g.make_assembly(assembly_obj, model, how_to_name)
-                                 for model in src_models]
-                    def _atoms(m):
-                        return sum(len(res) for ch in m for res in ch)
-                    if built and _atoms(built[0]) > _atoms(src_models[0]):
-                        models_to_process = built
-                    else:
+                    if src_models and all(_is_whole_asu_identity(assembly_obj, m) for m in src_models):
                         models_to_process = src_models
+                    else:
+                        if model_subchains is not None:
+                            built = [
+                                g.make_assembly(
+                                    _filter_assembly(assembly_obj, chains_set, keep_sub),
+                                    model,
+                                    how_to_name,
+                                )
+                                for model, keep_sub in zip(src_models, model_subchains)
+                            ]
+                        else:
+                            built = [g.make_assembly(assembly_obj, model, how_to_name)
+                                     for model in src_models]
+                        def _atoms(m):
+                            return sum(len(res) for ch in m for res in ch)
+                        if built and _atoms(built[0]) > 0:
+                            models_to_process = built
+                        else:
+                            models_to_process = src_models
                 except Exception as e:
                     print(f"Warning: Could not generate biounit '{biounit_name}' for {filepath}. Falling back to asymmetric unit. Error: {e}")
                     models_to_process = [model for model in structure]
@@ -512,6 +564,8 @@ def add_pdb_into(
         print(f"Warning: No models selected or generated for {filepath}, but structure was loaded.")
 
     added_any = False
+    current_obj_name = None
+    active_obj = None
     for i, model in enumerate(models_to_process):
         (coords, plddts, position_chains, position_types, position_names,
          residue_numbers, position_elements,
@@ -519,6 +573,35 @@ def add_pdb_into(
                                                 filter_additives=filter_additives)
 
         if coords:
+            if not added_any:
+                # Commit object selection/creation and metadata only once a usable model exists.
+                create_new_object = False
+                if name is not None:
+                    target_obj = viewer._find_object_by_name(name)
+                    if target_obj is not None:
+                        if viewer._current_object_data is not target_obj["frames"]:
+                            viewer._center = None
+                            viewer._overlay_center_acc = None
+                        viewer._current_object_data = target_obj["frames"]
+                        active_obj = target_obj
+                    elif viewer.objects and viewer.objects[-1]["name"] != name:
+                        create_new_object = True
+                elif not viewer.objects:
+                    create_new_object = True
+
+                if create_new_object or not viewer.objects:
+                    viewer.new_obj(name, scatter_config=scatter_config)
+                    active_obj = viewer.objects[-1]
+                elif active_obj is None:
+                    active_obj = _resolve_current_object(viewer.objects, viewer._current_object_data)
+                current_obj_name = active_obj["name"]
+                if processed_contacts is not None:
+                    active_obj["contacts"] = processed_contacts
+                if scatter_xlabel is not None and (viewer.config.get("scatter") or {}).get("enabled"):
+                    if active_obj["scatter_config"] is None:
+                        active_obj["scatter_config"] = {}
+                    active_obj["scatter_config"]["xlabel"] = scatter_xlabel
+                    active_obj["scatter_config"]["ylabel"] = scatter_ylabel
             added_any = True
             coords_np = np.array(coords)
             plddts_np = np.array(plddts) if plddts else np.full(len(coords), 50.0)

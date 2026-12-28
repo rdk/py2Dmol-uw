@@ -15,7 +15,7 @@ def load_state_impl(self, filepath, *, known_plugin_names_fn):
         return
 
     try:
-        scene = self._read_state(state_data)
+        scene = self._read_state(state_data, consume=True)
     except (ValueError, TypeError, KeyError, AttributeError, IndexError) as e:
         raise ValueError(f"State file '{filepath}' could not be loaded, and"
                          f" the viewer was not changed: {e}") from e
@@ -27,6 +27,7 @@ def load_state_impl(self, filepath, *, known_plugin_names_fn):
     self._dirty_frame_colors.clear()
     self._coords = None
     self._center = None
+    self._overlay_center_acc = None
     self._align = True
     self._allow_reflection = False
     self._plddts = None

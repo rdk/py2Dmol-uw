@@ -890,6 +890,42 @@ if len(bad) == n0:
     print("frozen A6 fixture and S6 regressions (sidechain_atoms, current_object, missing overlay): ok")
 
 
+# --- WAVE 10B: FRAME BONDS OVERRIDE + HOISTED FIELD ROUND-TRIP -------------
+n0 = len(bad)
+wb = py2Dmol.view()
+wb_xyz = helix(4)
+for k in range(2):
+    quiet(
+        wb.add,
+        wb_xyz + k * 0.5,
+        position_names=["ALA", "GLY", "SER", "VAL"],
+        residue_numbers=[10, 11, 12, 13],
+        position_elements=["C", "C", "C", "C"],
+        align=False,
+    )
+    wb.objects[0]["frames"][-1]["bonds"] = [[0, 1]]
+wb.objects[0]["bonds"] = [[1, 2]]
+quiet(wb.save_state, path("wave10b_hoist_bonds.json"))
+wb_json = json.load(open(path("wave10b_hoist_bonds.json")))
+wb_obj = wb_json["objects"][0]
+for field in ("position_names", "residue_numbers", "position_elements"):
+    if field not in wb_obj:
+        fail(f"Wave 10B: {field} was not hoisted to object level")
+    if any(field in fr for fr in wb_obj["frames"]):
+        fail(f"Wave 10B: {field} remained duplicated on frames")
+if wb_obj["frames"][0].get("bonds") != [[0, 1]] or wb_obj.get("bonds") != [[1, 2]]:
+    fail(f"Wave 10B: differing frame bonds were clobbered by obj['bonds']: {wb_obj}")
+wb_dst = py2Dmol.view()
+quiet(wb_dst.load_state, path("wave10b_hoist_bonds.json"))
+wb_diff = first_difference(wb, wb_dst)
+if wb_diff:
+    fail(f"Wave 10B round-trip mismatch: {wb_diff}")
+if wb_dst.objects[0].get("bonds") != [[1, 2]]:
+    fail(f"Wave 10B obj['bonds'] lost: {wb_dst.objects[0].get('bonds')}")
+if len(bad) == n0:
+    print("Wave 10B bonds-override preservation and hoisted position_names/residue_numbers/position_elements: ok")
+
+
 if bad:
     print(f"{len(bad)} check(s) failed")
     sys.exit(1)

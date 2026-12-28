@@ -83,9 +83,7 @@ def detect_redundant_fields(frames: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         return {}
 
     redundant: Dict[str, Any] = {}
-    for field in ("chains", "position_types", "bonds"):
-        if field not in REDUNDANT_OBJECT_FIELDS and field not in ("chains", "position_types", "bonds"):
-            continue
+    for field in ("chains", "position_types", "bonds", "position_names", "residue_numbers", "position_elements"):
         if not any(field in frame and frame[field] is not None for frame in frames):
             continue
 
@@ -269,13 +267,16 @@ def project_save_snapshot(
     """Project the viewer scene into a version 2.0 JSON-serializable state dict."""
     objects: List[Dict[str, Any]] = []
     for obj in viewer.objects:
-        frames = [project_saved_frame(frame) for frame in obj["frames"]]
+        frames = [project_saved_frame(frame, trusted_rounded=True) for frame in obj["frames"]]
 
         redundant_fields = detect_redundant_fields(frames)
+        # Preserve frame-level bonds when object-level bonds differs, so obj["bonds"]
+        # cannot overwrite a promoted frame override.
+        if obj.get("bonds") and "bonds" in redundant_fields and redundant_fields["bonds"] != obj["bonds"]:
+            del redundant_fields["bonds"]
         for frame in frames:
             for field in redundant_fields:
-                if field in frame and frame[field] == redundant_fields[field]:
-                    del frame[field]
+                del frame[field]
 
         obj_to_serialize: Dict[str, Any] = {
             "name": obj["name"],
@@ -336,6 +337,7 @@ def decode_state_snapshot(
     default_config: Dict[str, Any],
     render_state_keys: Sequence[Tuple[str, str]] = RENDER_STATE_KEYS,
     warn: Callable[[str], None] = print,
+    consume: bool = False,
 ) -> Dict[str, Any]:
     """Validate and decode a saved state payload into a temporary scene dict.
 
@@ -403,6 +405,7 @@ def decode_state_snapshot(
         raise ValueError("'objects' is not a list")
 
     decoded_objects: List[Dict[str, Any]] = []
+    matrix_cache: Dict[str, str] = {}
     for obj_data in raw_objects or []:
         if (
             not isinstance(obj_data, dict)
@@ -415,23 +418,27 @@ def decode_state_snapshot(
         obj_name = obj_data["name"]
         obj_defaults = {
             key: obj_data[key]
-            for key in ("chains", "position_types")
+            for key in ("chains", "position_types", "position_names", "residue_numbers", "position_elements")
             if key in obj_data
         }
         frames: List[Dict[str, Any]] = []
 
-        for i, frame_data in enumerate(obj_data["frames"]):
+        raw_frames = obj_data["frames"]
+        for i, frame_data in enumerate(raw_frames):
             try:
                 decoded = decode_saved_frame(
                     frame_data,
                     object_defaults=obj_defaults,
                     map_cap_val=effective_cap,
                     warn=warn,
+                    matrix_cache=matrix_cache,
                 )
                 if decoded is not None:
                     frames.append(decoded)
             except (ValueError, TypeError, KeyError, AttributeError, IndexError) as exc:
                 raise ValueError(f"object {obj_name!r}, frame {i}: {exc}") from exc
+            if consume:
+                raw_frames[i] = None
 
         target: Dict[str, Any] = {
             "name": obj_name,

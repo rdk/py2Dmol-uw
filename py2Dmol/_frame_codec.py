@@ -9,6 +9,7 @@ frame projections for static HTML and state snapshots, and sparse
 import base64
 import copy
 import math
+import re
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -177,17 +178,39 @@ def encode_map(
     return base64.b64encode(scaled.flatten().tobytes()).decode("ascii"), n
 
 
-def validate_saved_matrix(data: str, what: str) -> str:
+_B64_VALID_RE = re.compile(
+    r"\A(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?\Z",
+    re.ASCII,
+)
+
+
+def validate_saved_matrix(
+    data: str,
+    what: str,
+    *,
+    cache: Optional[Dict[str, str]] = None,
+) -> str:
     """Validate that ``data`` is base64 text of a non-empty square byte matrix."""
-    try:
-        raw = base64.b64decode(data, validate=True)
-    except ValueError as exc:
-        raise ValueError(f"{what} is not base64 text ({exc})") from None
-    side = math.isqrt(len(raw))
-    if not raw or side * side != len(raw):
+    if cache is not None:
+        cached = cache.get(data)
+        if cached is not None:
+            return cached
+    if isinstance(data, str) and data and _B64_VALID_RE.match(data):
+        pad = 2 if data.endswith("==") else (1 if data.endswith("=") else 0)
+        raw_len = (len(data) // 4) * 3 - pad
+    else:
+        try:
+            raw = base64.b64decode(data, validate=True)
+        except ValueError as exc:
+            raise ValueError(f"{what} is not base64 text ({exc})") from None
+        raw_len = len(raw)
+    side = math.isqrt(raw_len)
+    if raw_len <= 0 or side * side != raw_len:
         raise ValueError(
-            f"{what} holds {len(raw)} bytes, which is not a square matrix"
+            f"{what} holds {raw_len} bytes, which is not a square matrix"
         )
+    if cache is not None:
+        cache[data] = data
     return data
 
 
@@ -710,7 +733,13 @@ def normalize_frame_input(
 # ---------------------------------------------------------------------------
 
 
-def _decode_saved_maps(maps: Any, cap: int, *, warn: Any = print) -> Optional[Dict[str, Any]]:
+def _decode_saved_maps(
+    maps: Any,
+    cap: int,
+    *,
+    warn: Any = print,
+    matrix_cache: Optional[Dict[str, str]] = None,
+) -> Optional[Dict[str, Any]]:
     """Decode saved frame ``maps`` (base64, flat byte list, or numeric 2D matrix)."""
     if not maps:
         return None
@@ -727,7 +756,7 @@ def _decode_saved_maps(maps: Any, cap: int, *, warn: Any = print) -> Optional[Di
         if isinstance(data, str):
             if not data:
                 continue
-            text = validate_saved_matrix(data, f"map {key!r}")
+            text = validate_saved_matrix(data, f"map {key!r}", cache=matrix_cache)
             out = dict(opts)
             out["data"] = text
             if out.get("n"):
@@ -771,6 +800,7 @@ def decode_saved_frame(
     object_defaults: Optional[Dict[str, Any]] = None,
     map_cap_val: int = 300,
     warn: Any = print,
+    matrix_cache: Optional[Dict[str, str]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Decode one frame from saved JSON / wire format without going through ``add()``.
 
@@ -819,9 +849,9 @@ def decode_saved_frame(
     for key, obj_fallback_key, label in (
         ("chains", "chains", "Chains"),
         ("position_types", "position_types", "Position types"),
-        ("position_names", None, "Position names"),
-        ("residue_numbers", None, "Residue numbers"),
-        ("position_elements", None, "Elements"),
+        ("position_names", "position_names", "Position names"),
+        ("residue_numbers", "residue_numbers", "Residue numbers"),
+        ("position_elements", "position_elements", "Elements"),
     ):
         if key in frame_data:
             val = frame_data[key]
@@ -866,7 +896,7 @@ def decode_saved_frame(
     if raw_pae is not None:
         if isinstance(raw_pae, str):
             if raw_pae:
-                out["pae"] = validate_saved_matrix(raw_pae, "the PAE")
+                out["pae"] = validate_saved_matrix(raw_pae, "the PAE", cache=matrix_cache)
         elif is_flat_number_list(raw_pae):
             out["pae"] = flat_bytes_to_base64(raw_pae, "the PAE")
         else:
@@ -881,7 +911,9 @@ def decode_saved_frame(
     if out.get("pae") is not None and frame_data.get("pae_n"):
         out["pae_n"] = validate_saved_count(frame_data["pae_n"], "pae_n")
 
-    decoded_maps = _decode_saved_maps(frame_data.get("maps"), map_cap_val, warn=warn)
+    decoded_maps = _decode_saved_maps(
+        frame_data.get("maps"), map_cap_val, warn=warn, matrix_cache=matrix_cache
+    )
     if decoded_maps:
         out["maps"] = decoded_maps
 
@@ -919,13 +951,22 @@ def project_static_frame(
     return light_frame
 
 
-def project_saved_frame(frame: Dict[str, Any]) -> Dict[str, Any]:
+def project_saved_frame(
+    frame: Dict[str, Any],
+    *,
+    trusted_rounded: bool = False,
+) -> Dict[str, Any]:
     """Project one frame for ``save_state`` JSON serialization."""
-    frame_data: Dict[str, Any] = {
-        "coords": [[round(c, 2) for c in coord] for coord in frame["coords"]],
-    }
-    if "plddts" in frame and frame["plddts"] is not None:
-        frame_data["plddts"] = [round(p) for p in frame["plddts"]]
+    if trusted_rounded:
+        frame_data: Dict[str, Any] = {"coords": frame["coords"]}
+        if "plddts" in frame and frame["plddts"] is not None:
+            frame_data["plddts"] = frame["plddts"]
+    else:
+        frame_data = {
+            "coords": [[round(c, 2) for c in coord] for coord in frame["coords"]],
+        }
+        if "plddts" in frame and frame["plddts"] is not None:
+            frame_data["plddts"] = [round(p) for p in frame["plddts"]]
     if frame.get("name") is not None:
         frame_data["name"] = frame["name"]
     for key in SAVED_COPY_FIELDS:

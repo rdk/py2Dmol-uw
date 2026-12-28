@@ -575,6 +575,9 @@ async function loadViewerState(stateData, options = {}) {
                 // Get object-level defaults (may be undefined)
                 const objChains = objData.chains;
                 const objPositionTypes = objData.position_types;
+                const objPositionNames = objData.position_names;
+                const objPositionElements = objData.position_elements;
+                const objResidueNumbers = objData.residue_numbers;
                 const objBonds = objData.bonds;
                 const objScatterConfig = objData.scatter_config;
 
@@ -609,9 +612,9 @@ async function loadViewerState(stateData, options = {}) {
                         pae_n: frameData.pae_n,
                         maps: frameData.maps,
                         scatter: frameData.scatter,  // undefined if missing (will use inheritance or default)
-                        position_names: frameData.position_names,  // undefined if missing (will default)
-                        position_elements: frameData.position_elements,
-                        residue_numbers: frameData.residue_numbers,  // undefined if missing (will default)
+                        position_names: frameData.position_names || objPositionNames,
+                        position_elements: frameData.position_elements || objPositionElements,
+                        residue_numbers: frameData.residue_numbers || objResidueNumbers,
                         bonds: frameData.bonds || objBonds,  // undefined if both missing
                         // The THIRD field-by-field frame build in this codebase
                         // (frameObj on load, extractedFrame on copy, this one on

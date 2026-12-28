@@ -117,7 +117,7 @@ const STATIC_INHERITED_FIELDS = new Set([
  * @param {Array} coords the frame's positions, [[x,y,z], ...]
  * @param {Array} atoms  [[position, resName, [[name,x,y,z,element], ...]], ...]
  */
-function sidechainsFromAtoms(coords, atoms) {
+function sidechainsFromAtoms(coords, atoms, positionTypes) {
     if (typeof buildSidechainTable !== 'function') return null;
     if (!coords || !coords.length || !atoms || !atoms.length) return null;
     const entries = [];
@@ -127,19 +127,28 @@ function sidechainsFromAtoms(coords, atoms) {
         if (!(pos >= 0) || !list || !list.length) continue;
         const c = coords[pos];
         if (!c) continue;
-        // The shape the builder reads: a residue with .resName, .atoms and a
-        // .caAtom to anchor on. The anchor IS the position - a protein
-        // position is its CA - so it is made from the coordinate rather than
-        // looked for among the atoms, which no longer carry the backbone.
-        const caAtom = {atomName: 'CA', x: c[0], y: c[1], z: c[2], element: 'C'};
-        const residue = {
-            resName,
-            caAtom,
-            atoms: [caAtom].concat(list.map((a) => ({
-                atomName: a[0], x: a[1], y: a[2], z: a[3], element: a[4],
-            }))),
-        };
-        entries.push({pos, residue});
+        const pt = positionTypes ? positionTypes[pos] : 'P';
+        if (pt === 'R' || pt === 'D') {
+            const c4Atom = { atomName: "C4'", x: c[0], y: c[1], z: c[2], element: 'C' };
+            const residue = {
+                resName,
+                c4Atom,
+                atoms: [c4Atom].concat(list.map((a) => ({
+                    atomName: a[0], x: a[1], y: a[2], z: a[3], element: a[4],
+                }))),
+            };
+            entries.push({ pos, residue, nucleic: true });
+        } else {
+            const caAtom = { atomName: 'CA', x: c[0], y: c[1], z: c[2], element: 'C' };
+            const residue = {
+                resName,
+                caAtom,
+                atoms: [caAtom].concat(list.map((a) => ({
+                    atomName: a[0], x: a[1], y: a[2], z: a[3], element: a[4],
+                }))),
+            };
+            entries.push({ pos, residue });
+        }
     }
     if (!entries.length) return null;
     return buildSidechainTable(coords, entries);
@@ -148,7 +157,7 @@ function sidechainsFromAtoms(coords, atoms) {
 function prepareNotebookFrame(frame) {
     if (!frame || typeof frame !== 'object') return frame;
     if (frame.sidechain_atoms && !frame.sidechains) {
-        const sc = sidechainsFromAtoms(frame.coords, frame.sidechain_atoms);
+        const sc = sidechainsFromAtoms(frame.coords, frame.sidechain_atoms, frame.position_types);
         if (sc) return Object.assign({}, frame, { sidechains: sc });
     }
     return frame;

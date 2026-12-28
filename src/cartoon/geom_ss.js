@@ -1042,9 +1042,11 @@ function _ssEnsureN(n) {
 function _ssEnsureGrid(need) {
     if (need <= _ssGridCap) return;
     const cap = Math.max(1024, need);
+    const counts = new Int32Array(cap);
+    const fill = new Int32Array(cap);
+    _ssCounts = counts;
+    _ssFill = fill;
     _ssGridCap = cap;
-    _ssCounts = new Int32Array(cap);
-    _ssFill = new Int32Array(cap);
 }
 
 function _ssGrowEdges() {
@@ -1220,9 +1222,55 @@ function _ssComputeHAndPhiPsi(coords, n, positionTypes, links, bb, mirrored, loP
     }
 }
 
+function _ssAddHBondPair(
+    i, j, ocx, ocy, ocz, oox, ooy, ooz, bb, H, hasH, groups, cutoff,
+    coords, spanHb, edgeCount
+) {
+    const d = i - j;
+    if (d < 3 && d > -3) return edgeCount;
+    if (!hasH[j]) return edgeCount;
+    if (groups && groups[i] !== groups[j]) return edgeCount;
+    const jo = j * 9;
+    const jnx = bb[jo + 6], jny = bb[jo + 7], jnz = bb[jo + 8];
+    const ox = oox - jnx, oy = ooy - jny, oz = ooz - jnz;
+    const dON2 = ox * ox + oy * oy + oz * oz;
+    if (dON2 > 30.25) return edgeCount;
+    const dON = Math.sqrt(dON2);
+    const hq = j * 3;
+    const hjx = H[hq], hjy = H[hq + 1], hjz = H[hq + 2];
+    const dx1 = ocx - hjx, dy1 = ocy - hjy, dz1 = ocz - hjz;
+    const dCH = Math.sqrt(dx1 * dx1 + dy1 * dy1 + dz1 * dz1);
+    const dx2 = oox - hjx, dy2 = ooy - hjy, dz2 = ooz - hjz;
+    const dOH = Math.sqrt(dx2 * dx2 + dy2 * dy2 + dz2 * dz2);
+    const dx3 = ocx - jnx, dy3 = ocy - jny, dz3 = ocz - jnz;
+    const dCN = Math.sqrt(dx3 * dx3 + dy3 * dy3 + dz3 * dz3);
+    if (dON < 0.5 || dCH < 0.5 || dOH < 0.5 || dCN < 0.5) return edgeCount;
+    const e = HB_COUPLING * (1 / dON + 1 / dCH - 1 / dOH - 1 / dCN);
+    if (e < cutoff) {
+        if (edgeCount >= _ssEdgeCap) _ssGrowEdges();
+        const eid = edgeCount++;
+        _ssHbTo[eid] = j;
+        _ssHbNext[eid] = _ssHbHead[i];
+        _ssHbHead[i] = eid;
+        _ssHbInTo[eid] = i;
+        _ssHbInNext[eid] = _ssHbInHead[j];
+        _ssHbInHead[j] = eid;
+        if (spanHb) {
+            const p = coords[i];
+            const pj = coords[j];
+            const dpx = p.x - pj.x, dpy = p.y - pj.y, dpz = p.z - pj.z;
+            const dd = Math.sqrt(dpx * dpx + dpy * dpy + dpz * dpz);
+            if (dd > spanHb.max) spanHb.max = dd;
+        }
+    }
+    return edgeCount;
+}
+
+const _SS_MAX_DENSE_CELLS = 262144;
+
 function _ssFindHBonds(
     coords, n, positionTypes, groups, bb, H, hasH, cutoff,
-    loP, hiP, mnx, mny, mnz, mxx, mxy, mxz, nProt
+    loP, hiP, mnx, mny, mnz, mxx, mxy, mxz, nProt, forceSparse
 ) {
     _ssHbHead.fill(-1, 0, n);
     _ssHbInHead.fill(-1, 0, n);
@@ -1232,6 +1280,49 @@ function _ssFindHBonds(
     const ny = Math.max(1, Math.floor((mxy - mny) * inv) + 1);
     const nz = Math.max(1, Math.floor((mxz - mnz) * inv) + 1);
     const nCell = nx * ny * nz;
+    const spanHb = (typeof window !== 'undefined') ? _DBG.hbSpan : null;
+    if (forceSparse || !(nCell <= _SS_MAX_DENSE_CELLS)) {
+        const buckets = new Map();
+        const resIx = new Int32Array(n);
+        const resIy = new Int32Array(n);
+        const resIz = new Int32Array(n);
+        const hasRes = new Uint8Array(n);
+        for (let i = loP; i <= hiP; i++) {
+            if (positionTypes && positionTypes[i] !== 'P') continue;
+            const p = coords[i];
+            const ix = Math.floor((p.x - mnx) * inv);
+            const iy = Math.floor((p.y - mny) * inv);
+            const iz = Math.floor((p.z - mnz) * inv);
+            if (!Number.isFinite(ix) || !Number.isFinite(iy) || !Number.isFinite(iz)) continue;
+            resIx[i] = ix; resIy[i] = iy; resIz[i] = iz; hasRes[i] = 1;
+            const key = `${ix},${iy},${iz}`;
+            let b = buckets.get(key);
+            if (!b) { b = []; buckets.set(key, b); }
+            b.push(i);
+        }
+        for (let i = loP; i <= hiP; i++) {
+            if (!hasRes[i] || !_ssHasBb(bb, i, 0) || !_ssHasBb(bb, i, 3)) continue;
+            const bx = resIx[i], by = resIy[i], bz = resIz[i];
+            const o = i * 9;
+            const ocx = bb[o], ocy = bb[o + 1], ocz = bb[o + 2];
+            const oox = bb[o + 3], ooy = bb[o + 4], ooz = bb[o + 5];
+            for (let cz = bz - 1; cz <= bz + 1; cz++) {
+                for (let cy = by - 1; cy <= by + 1; cy++) {
+                    for (let cx = bx - 1; cx <= bx + 1; cx++) {
+                        const list = buckets.get(`${cx},${cy},${cz}`);
+                        if (!list) continue;
+                        for (let q = 0; q < list.length; q++) {
+                            edgeCount = _ssAddHBondPair(
+                                i, list[q], ocx, ocy, ocz, oox, ooy, ooz,
+                                bb, H, hasH, groups, cutoff, coords, spanHb, edgeCount
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        return edgeCount;
+    }
     _ssEnsureGrid(nCell + 1);
     const cellOf = _ssCellOf;
     cellOf.fill(-1, 0, n);
@@ -1255,7 +1346,6 @@ function _ssFindHBonds(
         const c = cellOf[i];
         if (c >= 0) { items[fill[c]] = i; fill[c] += 1; }
     }
-    const spanHb = (typeof window !== 'undefined') ? _DBG.hbSpan : null;
     const nxy = nx * ny;
     for (let i = loP; i <= hiP; i++) {
         const c = cellOf[i];
@@ -1264,7 +1354,6 @@ function _ssFindHBonds(
         const rem = c - bz * nxy;
         const by = (rem / nx) | 0;
         const bx = rem - by * nx;
-        const p = spanHb ? coords[i] : null;
         const o = i * 9;
         const ocx = bb[o], ocy = bb[o + 1], ocz = bb[o + 2];
         const oox = bb[o + 3], ooy = bb[o + 4], ooz = bb[o + 5];
@@ -1280,43 +1369,10 @@ function _ssFindHBonds(
                 const from = counts[rowBase + x0];
                 const to = counts[rowBase + x1 + 1];
                 for (let q = from; q < to; q++) {
-                    const j = items[q];
-                    const d = i - j;
-                    if (d < 3 && d > -3) continue;
-                    if (!hasH[j]) continue;
-                    if (groups && groups[i] !== groups[j]) continue;
-                    const jo = j * 9;
-                    const jnx = bb[jo + 6], jny = bb[jo + 7], jnz = bb[jo + 8];
-                    const ox = oox - jnx, oy = ooy - jny, oz = ooz - jnz;
-                    const dON2 = ox * ox + oy * oy + oz * oz;
-                    if (dON2 > 30.25) continue;
-                    const dON = Math.sqrt(dON2);
-                    const hq = j * 3;
-                    const hjx = H[hq], hjy = H[hq + 1], hjz = H[hq + 2];
-                    const dx1 = ocx - hjx, dy1 = ocy - hjy, dz1 = ocz - hjz;
-                    const dCH = Math.sqrt(dx1 * dx1 + dy1 * dy1 + dz1 * dz1);
-                    const dx2 = oox - hjx, dy2 = ooy - hjy, dz2 = ooz - hjz;
-                    const dOH = Math.sqrt(dx2 * dx2 + dy2 * dy2 + dz2 * dz2);
-                    const dx3 = ocx - jnx, dy3 = ocy - jny, dz3 = ocz - jnz;
-                    const dCN = Math.sqrt(dx3 * dx3 + dy3 * dy3 + dz3 * dz3);
-                    if (dON < 0.5 || dCH < 0.5 || dOH < 0.5 || dCN < 0.5) continue;
-                    const e = HB_COUPLING * (1 / dON + 1 / dCH - 1 / dOH - 1 / dCN);
-                    if (e < cutoff) {
-                        if (edgeCount >= _ssEdgeCap) _ssGrowEdges();
-                        const eid = edgeCount++;
-                        _ssHbTo[eid] = j;
-                        _ssHbNext[eid] = _ssHbHead[i];
-                        _ssHbHead[i] = eid;
-                        _ssHbInTo[eid] = i;
-                        _ssHbInNext[eid] = _ssHbInHead[j];
-                        _ssHbInHead[j] = eid;
-                        if (spanHb) {
-                            const pj = coords[j];
-                            const dpx = p.x - pj.x, dpy = p.y - pj.y, dpz = p.z - pj.z;
-                            const dd = Math.sqrt(dpx * dpx + dpy * dpy + dpz * dpz);
-                            if (dd > spanHb.max) spanHb.max = dd;
-                        }
-                    }
+                    edgeCount = _ssAddHBondPair(
+                        i, items[q], ocx, ocy, ocz, oox, ooy, ooz,
+                        bb, H, hasH, groups, cutoff, coords, spanHb, edgeCount
+                    );
                 }
             }
         }
@@ -1496,7 +1552,7 @@ function assignSecondaryOpen(coords, n, positionTypes, opts) {
 
     _ssPredictBackbone(coords, n, positionTypes, links, loP, hiP, bb, mirrored);
     _ssComputeHAndPhiPsi(coords, n, positionTypes, links, bb, mirrored, loP, hiP, H, hasH, phiH, phiE);
-    _ssFindHBonds(coords, n, positionTypes, groups, bb, H, hasH, cutoff, loP, hiP, mnx, mny, mnz, mxx, mxy, mxz, nProt);
+    _ssFindHBonds(coords, n, positionTypes, groups, bb, H, hasH, cutoff, loP, hiP, mnx, mny, mnz, mxx, mxy, mxz, nProt, !!(opts && opts.forceSparse));
     _ssAssignHelices(n, loP, hiP, phiH, helix);
     _ssFindBridgesAndExtend(coords, n, positionTypes, phiE, helix, strand, ladders, LADDER_EXTEND, extendGate, loP, hiP);
     for (let i = loP; i <= hiP; i++) {

@@ -162,4 +162,33 @@ if (bOpen !== bRing) {
 }
 
 if (!fail) console.log('  ok: no structure lost, partner untouched');
+
+// Wave 10B: atomic _ssEnsureGrid + sparse H-bond fallback parity
+const sparseRes = C.assignSecondary(coords, n, types, Object.assign({ forceSparse: true }, opts));
+if (sparseRes.sec.join('') !== open.sec.join('')) {
+    bad(`forceSparse sec mismatch: ${sparseRes.sec.join('')} vs ${open.sec.join('')}`);
+}
+if (JSON.stringify(sparseRes.ladders) !== JSON.stringify(open.ladders)) {
+    bad(`forceSparse ladders mismatch: ${JSON.stringify(sparseRes.ladders)} vs ${JSON.stringify(open.ladders)}`);
+}
+const hugeCoords = [
+    { x: 0, y: 0, z: 0 },
+    { x: 3.8, y: 0, z: 0 },
+    { x: 7.6, y: 0, z: 0 },
+    { x: 11.4, y: 0, z: 0 },
+    { x: 90000, y: 0, z: 0 },
+];
+let hugeOk = false;
+try {
+    const hugeRes = C.assignSecondary(hugeCoords, hugeCoords.length, ['P', 'P', 'P', 'P', 'P']);
+    hugeOk = hugeRes && hugeRes.sec && hugeRes.sec.length === hugeCoords.length;
+} catch (err) {
+    bad(`huge-span assignSecondary threw: ${err && err.message}`);
+}
+if (!hugeOk) bad('huge-span assignSecondary returned invalid result');
+const afterHuge = C.assignSecondary(coords, n, types, opts);
+if (afterHuge.sec.join('') !== open.sec.join('')) {
+    bad('normal assignSecondary after huge-span call differed from open');
+}
+if (!fail) console.log('  ok: huge-span sparse fallback and forceSparse parity');
 process.exit(fail ? 1 : 0);

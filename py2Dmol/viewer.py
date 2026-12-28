@@ -35,6 +35,7 @@ from ._mutators import (
 )
 from ._state_io import load_state_impl as _load_state_impl
 from ._loaders import (
+    _DEFAULT_WATER_NAMES as WATER_NAMES,
     add_pdb_into as _add_pdb_into,
     crowded_ions as _crowded_ions_impl,
     from_afdb_into as _from_afdb_into,
@@ -719,9 +720,15 @@ def _share_key(bundle):
 # owned by py2Dmol._frame_codec and py2Dmol._scene_snapshot.
 
 _SIDECHAIN_BACKBONE = frozenset(('N', 'CA', 'C', 'O', 'OXT'))
+# Matches NUCLEIC_BACKBONE_ATOMS in src/io/sidechains.js (keeps O4' and C1' for ribose/base).
+_NUCLEIC_SIDECHAIN_BACKBONE = frozenset((
+    'P', 'OP1', 'OP2', 'OP3', 'O1P', 'O2P', 'O3P',
+    "O5'", "C5'", "C4'", "C3'", "O3'", "C2'", "O2'",
+    'O5*', 'C5*', 'C4*', 'C3*', 'O3*', 'C2*', 'O2*',
+))
 
 
-def _sidechain_atoms(residue):
+def _sidechain_atoms(residue, is_nucleic=False):
     """One residue's side chain, as the browser's table builder wants it.
 
     RAW ATOMS, not a table. buildSidechainTable (src/io/sidechains.js) stores
@@ -735,11 +742,16 @@ def _sidechain_atoms(residue):
     their N, which the builder needs to close the ring - it asks for it by name
     through SIDECHAIN_KEEP_BACKBONE, so this cannot drop it.
     """
-    keep = 'N' if residue.name in ('PRO', 'HYP') else None
+    if is_nucleic:
+        backbone = _NUCLEIC_SIDECHAIN_BACKBONE
+        keep = None
+    else:
+        backbone = _SIDECHAIN_BACKBONE
+        keep = 'N' if residue.name in ('PRO', 'HYP') else None
     out = []
     for a in residue:
         nm = a.name
-        if nm in _SIDECHAIN_BACKBONE and nm != keep:
+        if nm in backbone and nm != keep:
             continue
         if a.element.name.upper() in ('H', 'D'):
             continue
@@ -1173,6 +1185,7 @@ class view:
         self._data_display_id = None      # For updating data cell only (not viewer)
         self._coords = None
         self._center = None
+        self._overlay_center_acc = None
         self._align = True
         self._allow_reflection = False
         self._plddts = None
@@ -1412,6 +1425,7 @@ class view:
         self._current_object_data = None
         self._coords = None
         self._center = None
+        self._overlay_center_acc = None
         self._align = True
         self._allow_reflection = False
         self._plddts = None
@@ -1466,6 +1480,7 @@ class view:
         # This is a new object, reset the alignment reference
         self._coords = None
         self._center = None
+        self._overlay_center_acc = None
         self._align = True
         self._allow_reflection = False
         self._plddts = None
@@ -1586,17 +1601,62 @@ class view:
                     pass  # Fall back to single-frame handling
 
             if batch_size is not None and batch_size > 0:
-                def _slice(feature, idx):
+                def _slice_pos(feature, idx):
                     if feature is None:
                         return None
                     if isinstance(feature, np.ndarray):
-                        if feature.ndim >= 1 and feature.shape[0] == batch_size:
+                        if feature.ndim >= 2 and feature.shape[0] == batch_size:
                             return feature[idx]
                         return feature
-                    if isinstance(feature, (list, tuple)):
-                        if len(feature) == batch_size:
+                    if isinstance(feature, (list, tuple)) and len(feature) == batch_size:
+                        if any(isinstance(x, (list, tuple, np.ndarray)) for x in feature):
+                            return feature[idx]
+                    return feature
+
+                def _slice_mat(feature, idx):
+                    if feature is None:
+                        return None
+                    if isinstance(feature, np.ndarray):
+                        if feature.ndim >= 3 and feature.shape[0] == batch_size:
                             return feature[idx]
                         return feature
+                    if isinstance(feature, (list, tuple)) and len(feature) == batch_size:
+                        non_none = [x for x in feature if x is not None]
+                        if non_none and all(
+                            isinstance(x, dict)
+                            or (isinstance(x, np.ndarray) and x.ndim == 2)
+                            or (
+                                isinstance(x, (list, tuple))
+                                and (len(x) == 0 or isinstance(x[0], (list, tuple, np.ndarray)))
+                            )
+                            for x in non_none
+                        ):
+                            return feature[idx]
+                    return feature
+
+                def _slice_scatter(feature, idx):
+                    if feature is None:
+                        return None
+                    if isinstance(feature, np.ndarray):
+                        if feature.ndim >= 2 and feature.shape[0] == batch_size:
+                            return feature[idx]
+                        return feature
+                    if isinstance(feature, (list, tuple)) and len(feature) == batch_size:
+                        if any(isinstance(x, (list, tuple, dict, np.ndarray)) for x in feature):
+                            return feature[idx]
+                    return feature
+
+                def _slice_sidechains(feature, idx):
+                    if feature is None:
+                        return None
+                    if isinstance(feature, (list, tuple)) and len(feature) == batch_size:
+                        non_none = [x for x in feature if x is not None]
+                        if non_none and all(
+                            isinstance(x, (list, tuple))
+                            and (len(x) == 0 or isinstance(x[0], (list, tuple)))
+                            for x in non_none
+                        ):
+                            return feature[idx]
                     return feature
 
                 # Suppress per-frame live sends and emit one incremental update at the end
@@ -1608,23 +1668,23 @@ class view:
                     for i in range(batch_size):
                         self.add(
                             coords_batch[i],
-                            _slice(plddts, i),
-                            _slice(chains, i),
-                            _slice(position_types, i),
-                            pae=_slice(pae, i),
+                            _slice_pos(plddts, i),
+                            _slice_pos(chains, i),
+                            _slice_pos(position_types, i),
+                            pae=_slice_mat(pae, i),
                             # ...and each named map on its own, so `maps={"contact":
                             # [m0, m1, ...]}` fans out the way `pae=[...]` does while
                             # `maps={"contact": m}` is shared by every frame.
-                            maps=({k: _slice(v, i) for k, v in maps.items()}
+                            maps=({k: _slice_mat(v, i) for k, v in maps.items()}
                                   if maps else None),
-                            scatter=_slice(scatter, i),
+                            scatter=_slice_scatter(scatter, i),
                             name=name,
                             align=align,
-                            position_names=_slice(position_names, i),
-                            residue_numbers=_slice(residue_numbers, i),
-                            atom_types=_slice(atom_types, i),
-                            position_elements=_slice(position_elements, i),
-                            sidechain_atoms=_slice(sidechain_atoms, i),
+                            position_names=_slice_pos(position_names, i),
+                            residue_numbers=_slice_pos(residue_numbers, i),
+                            atom_types=_slice_pos(atom_types, i),
+                            position_elements=_slice_pos(position_elements, i),
+                            sidechain_atoms=_slice_sidechains(sidechain_atoms, i),
                             contacts=contacts,  # contacts/bonds/color assumed shared across batch
                             bonds=bonds,
                             color=color,
@@ -1678,7 +1738,19 @@ class view:
                     if isinstance(ylim, (list, tuple)) and len(ylim) == 2:
                         validated_config["ylim"] = [float(ylim[0]), float(ylim[1])]
 
-            _encode_script_json(data_dict)
+            # Validate only caller-provided nested JSON fields (coords/maps data/etc. are
+            # already normalized into finite JSON-safe primitives by _normalize_frame_input).
+            if "color" in data_dict:
+                _encode_script_json(data_dict["color"])
+            if "maps" in data_dict:
+                for m_entry in data_dict["maps"].values():
+                    if isinstance(m_entry, dict):
+                        extra = {
+                            k: v for k, v in m_entry.items()
+                            if k not in ("data", "n", "vmin", "vmax")
+                        }
+                        if extra:
+                            _encode_script_json(extra)
             if processed_contacts is not None:
                 _encode_script_json(processed_contacts)
             if processed_bonds is not None:
@@ -1692,6 +1764,10 @@ class view:
             if name is not None:
                 target_obj = self._find_object_by_name(name)
                 if target_obj is not None:
+                    if self._current_object_data is not target_obj["frames"]:
+                        # Do not leak the previous object's center onto a different object.
+                        self._center = None
+                        self._overlay_center_acc = None
                     self._current_object_data = target_obj["frames"]
                     active_obj = target_obj
                 elif self.objects and self.objects[-1]["name"] != name:
@@ -1708,19 +1784,38 @@ class view:
             is_first_frame = len(self._current_object_data) == 0 if self._current_object_data is not None else False
             self._apply_frame_state(state_attrs)
 
+            next_overlay_acc = None
             if is_first_frame:
                 if self._center is not None and active_obj is not None:
                     active_obj["center"] = self._center.tolist()
             else:
                 if (self.config.get("overlay") or {}).get("enabled") and active_obj is not None:
-                    all_coords = [np.array(frame["coords"]) for frame in self._current_object_data]
-                    all_coords.append(self._coords)
-                    combined_coords = np.vstack(all_coords)
-                    updated_center = combined_coords.mean(axis=0)
+                    acc = self._overlay_center_acc
+                    n_prev = len(self._current_object_data)
+                    if acc is not None and acc[0] is self._current_object_data and acc[1] == n_prev:
+                        prev_count, prev_sum = acc[2], acc[3]
+                    else:
+                        prev_count = 0
+                        prev_sum = np.zeros(3, dtype=np.float64)
+                        for frame in self._current_object_data:
+                            fc = np.asarray(frame["coords"], dtype=np.float64)
+                            prev_count += fc.shape[0]
+                            prev_sum += fc.sum(axis=0)
+                    cur_count = int(self._coords.shape[0])
+                    updated_center = (prev_sum + self._coords.sum(axis=0)) / (prev_count + cur_count)
                     self._center = updated_center
                     active_obj["center"] = updated_center.tolist()
+                    rc = np.asarray(data_dict["coords"], dtype=np.float64)
+                    next_overlay_acc = (
+                        self._current_object_data,
+                        n_prev + 1,
+                        prev_count + int(rc.shape[0]),
+                        prev_sum + rc.sum(axis=0),
+                    )
 
             self._current_object_data.append(data_dict)
+            if next_overlay_acc is not None:
+                self._overlay_center_acc = next_overlay_acc
 
             if processed_contacts is not None and active_obj is not None:
                 active_obj["contacts"] = processed_contacts
@@ -2518,6 +2613,7 @@ class view:
             sidechain_atoms_fn=_sidechain_atoms,
             crowded_ions_fn=self._crowded_ions,
             gemmi_mod=gemmi,
+            water_names=WATER_NAMES,
         )
 
     def add_contacts(self, contacts, name=None):
@@ -2797,12 +2893,13 @@ class view:
             self._sent_plugin_sources[name] = src
         return out
 
-    def save_state(self, filepath):
+    def save_state(self, filepath, indent=None):
         """
         Saves the current viewer state (objects, frames, viewer settings, selection) to a JSON file.
 
         Args:
             filepath (str): Path to save the state file.
+            indent (int, optional): JSON indentation level. Defaults to None (compact JSON).
         """
         try:
             dir_path = os.path.dirname(filepath) if os.path.dirname(filepath) else '.'
@@ -2814,17 +2911,21 @@ class view:
         state_data = _project_save_snapshot(self, render_state_keys=_RENDER_STATE_KEYS)
 
         with open(filepath, 'w') as f:
-            json.dump(state_data, f, indent=2)
+            if indent is None:
+                f.write(json.dumps(state_data, separators=(",", ":")))
+            else:
+                json.dump(state_data, f, indent=indent)
 
         print(f"State saved to {filepath}")
 
-    def _read_state(self, state_data):
+    def _read_state(self, state_data, *, consume=False):
         """Decode and validate a saved state dict without mutating this viewer."""
         return _decode_state_snapshot(
             state_data,
             receiver_config=self.config,
             default_config=DEFAULT_CONFIG,
             render_state_keys=_RENDER_STATE_KEYS,
+            consume=consume,
         )
 
     def _page_shows_start_of(self, replaced):
