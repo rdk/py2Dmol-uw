@@ -418,26 +418,8 @@ function setSelectionSidechains(positions, on) {
     }
 }
 
-// WHAT THE TOGGLES SHOW. Each reflects the selection it applies to, so a
-// press is never a guess about the current state - which the +/- pairs it
-// replaced could not do at all: a selection already showing its side chains
-// looked exactly like one that was not.
-//
-// THREE STATES, because a selection is a set. All of it has the thing, none
-// of it does, or some does - and "some" is neither, so it reads
-// indeterminate rather than picking a side. Clicking an indeterminate box
-// checks it, so the mixture resolves by turning everything on.
-// IS THIS ROW ABOUT A LIGAND? A ligand atom is a position of the file's
-// own: it owns no side chain and has no base plate, so a selection made
-// only of them reaches the side-chain row for one reason - its elements -
-// and every control on that row then means the LIGAND rather than a side
-// chain nothing in the selection has. One definition, read by the panel and
-// by the handlers behind it, so the row and its controls cannot disagree
-// about which of the two it is.
-//
-// A MIXED selection is a side-chain row. Renaming the row the moment one
-// ligand atom joined a dozen residues would take the side-chain controls
-// away from the residues that do have them.
+// INVARIANT: WHAT THE TOGGLES SHOW. Each reflects the selection it applies to, so a press is never a guess about the current state - which...
+// Full note: docs/INCIDENT_HISTORIES.md#selectpanel-l421-what-the-toggles-show-each
 function ligandRowPositions(positions) {
     const renderer = selectionHost.renderer();
     if (!renderer || !positions || !positions.length) return null;
@@ -642,28 +624,8 @@ function syncSelectionToggles(picked, none) {
     const modes = new Set(res.map(modeOf));
     const mode = modes.size === 1 ? [...modes][0] : '';
     const scTog = byId('sidechainPair');
-    // WHICH OF THE TWO IS ON THE ROW. A protein side chain is drawn or it
-    // is not; only a nucleotide has the plate as well, and only there is a
-    // menu worth reading. Never both - two controls for one question is
-    // what this row stopped being.
-    // BY ITS LABEL, NOT ITS CHECKBOX. The input is invisible on its own -
-    // absolutely positioned at zero opacity, with the label carrying the
-    // word - so hiding it left "Show" on the row beside the menu that had
-    // replaced it. The select IS its own visible element and hides itself.
-    // ...and on a LIGAND row the switch stays, meaning the ligand itself:
-    // drawn or not drawn, which is the same two states a protein side chain
-    // has. The menu never appears there - a ligand has no plate.
-    // SHOW FIRST, ALWAYS, AND THE STYLE AFTER IT.
-    //
-    // Every row on this panel answers "is this drawn" with a Show switch,
-    // and the side-chain row answered it with a three-way menu instead
-    // wherever the selection had a nucleotide - so the same question had
-    // two shapes depending on what you had picked, and None hid inside a
-    // list where every other row has a switch. The switch is the question
-    // now; the menu is the second question, WHICH WAY, and it appears
-    // beside it only where there is a choice to make - a nucleotide, which
-    // can be a plate or its real atoms. A protein side chain and a ligand
-    // have one way of being drawn, so they have no menu.
+    // INVARIANT: WHICH OF THE TWO IS ON THE ROW.
+    // Full note: docs/INCIDENT_HISTORIES.md#selectpanel-l645-which-of-the-two-is-on-the-r
     const ligPos = ligandRowPositions(live);
     const ligShown = ligPos ? visibleState(ligPos) : false;
     const scNothing = !scAble.length && !hasNuc;
@@ -733,21 +695,8 @@ function syncSelectionToggles(picked, none) {
     // and a no-op.
     const mcRow = byId('mainchainRow');
     if (mcRow) mcRow.hidden = !!ligPos;
-    // WHETHER THE MAIN CHAIN IS DRAWN, which two separate things can
-    // answer no to, and the control has to mean both:
-    //
-    //   the per-residue switch  (backboneHiddenSet - this row's own),
-    //   and the visibility mask (a box drawn on the PAE matrix, a chain
-    //   hidden, Hide pressed on a selection).
-    //
-    // Reading only the switch, a residue hidden by a PAE box sat there
-    // saying "Show" while nothing of it was on screen - reported exactly
-    // that way. The set names what is HIDDEN, so a position in it is a
-    // toggle that is off; the mask names what is VISIBLE, and null is
-    // everything.
-    // ...over residues too: an appended atom is not a backbone position, so
-    // it is never in the hidden set, and a chain whose backbone is hidden
-    // read as Mixed as soon as its side chains were drawn.
+    // INVARIANT: WHETHER THE MAIN CHAIN IS DRAWN, which two separate things can answer no to, and the control has to mean both: the per-residue...
+    // Full note: docs/INCIDENT_HISTORIES.md#selectpanel-l736-whether-the-main-chain-is-dr
     const hidBB = renderer.backboneHiddenSet ? renderer.backboneHiddenSet() : null;
     const vis = renderer.visiblePositions;
     const mcDrawn = (i) => (!hidBB || !hidBB.has(i)) && (!vis || vis.has(i));
@@ -794,25 +743,8 @@ function setSelectionSidechainMode(positions, mode) {
     if (nuc.length && renderer.setBasesFor) {
         renderer.setBasesFor(nuc, mode === 'plate');
     }
-    // 🔴 AND `plate` IS AN ANSWER ONLY A NUCLEOTIDE HAS, so it is applied only
-    // to the nucleotides. This asked `mode === 'full'` of the whole selection,
-    // which is right while a selection is all one kind and silently destructive
-    // the moment it is not: a protein residue has ONE way of being drawn, so
-    // "draw it as a plate" resolves to "do not draw it".
-    //
-    // Reported as github.com/sokrypton/py2Dmol#28 - 3Q0R, select chain B, Find
-    // interactions, press Show, nothing happens. Chain B there is an
-    // 8-nucleotide RNA rather than the ligand it looks like, so the 48 residues
-    // the Find had just gathered were 8 nucleotides and 40 protein; Show asks
-    // hasBasesFor about the SET, gets true, picks `plate` - and that then turned
-    // the side chains OFF for all 48, including the 40 the reader was looking
-    // for. On 121P, whose chain C is a ligand and carries no nucleotide, the
-    // same press picks `full` and works, which is exactly the report.
-    //
-    // So the style question is per KIND, not per selection: the nucleotides
-    // take the plate-or-atoms answer, and everything else is drawn whenever
-    // anything is. `none` is still every residue, because "nothing drawn" is
-    // an answer they all have.
+    // INVARIANT: AND `plate` IS AN ANSWER ONLY A NUCLEOTIDE HAS, so it is applied only to the nucleotides.
+    // Full note: docs/INCIDENT_HISTORIES.md#selectpanel-l797-and-plate-is-an-answer-onl
     const wantAtoms = (i) => (mode === 'full')
         || (mode === 'plate' && !(t[i] === 'D' || t[i] === 'R'));
     const on = positions.filter(wantAtoms);
@@ -1057,23 +989,8 @@ function updateSelectionToolsState() {
     // rather than something the reader built up to act on.
     const inFocus = !!(selectionHost.renderer()?._focusMode);
     if (panel) panel.hidden = none || inFocus;
-    // HOW MANY, AND ACROSS HOW MANY OBJECTS - and no more than that. The
-    // count changes what pressing a button does, so it earns its place;
-    // the residue ranges beside it ("A 11-13, 20-21; B 5, 7") did not. In
-    // a 340px panel they were set small, ran past the edge of the head and
-    // were cut short, and the tooltip that held the rest is not something
-    // anybody hovers a header for. The strip below shows what is selected,
-    // in the place made for showing it.
-    // 🔴 AND THE COUNT IS GONE TOO. It was the last thing left in the head
-    // after the residue ranges came out, and it is the same kind of thing: the
-    // sequence strip below already shows what is selected, in the place made
-    // for showing it, and a number over the top of that is a second answer to a
-    // question nobody asked twice. What the head keeps is the word Selection
-    // and the three actions.
-    //
-    // The element stays, because the head's flex layout uses it as the
-    // stretching middle between the title and the actions - and because
-    // something else may yet want to say something there. It is left empty.
+    // INVARIANT: HOW MANY, AND ACROSS HOW MANY OBJECTS - and no more than that.
+    // Full note: docs/INCIDENT_HISTORIES.md#selectpanel-l1060-how-many-and-across-how-man
     const count = byId('selectionPanelCount');
     if (count) {
         count.textContent = '';
@@ -1214,24 +1131,8 @@ window.updateSelectionToolsState = updateSelectionToolsState;
 // a notebook.
 // ============================================================================
 function wireSelectionPanel() {
-    // 🔴 THE PANEL A GESTURE CAME FROM IS THE CURRENT ONE.
-    //
-    // The host is module scope, so naming a root at wire time only changes
-    // WHICH viewer wins on a page with two of them - the last to be built
-    // instead of the first in document order. Neither is the one that was
-    // clicked.
-    //
-    // So each panel claims the host on the way in, from a CAPTURING listener
-    // on its own container: capture runs before any listener on a descendant,
-    // so by the time a control's own handler executes, `byId` and
-    // `selectionHost.renderer()` already answer for the viewer the reader is
-    // touching. One hook per panel rather than a wrapper around forty
-    // handlers, and it covers the controls built later too - the colour cells
-    // are made on the first open of a menu.
-    //
-    // The canvas is inside the container as well, so a PICK claims it too,
-    // which is what makes the right panel open when the right structure is
-    // clicked.
+    // INVARIANT: THE PANEL A GESTURE CAME FROM IS THE CURRENT ONE.
+    // Full note: docs/INCIDENT_HISTORIES.md#selectpanel-l1217-the-panel-a-gesture-came-fro
     const myRoot = selectionHost.root;
     const myRenderer = selectionHost.renderer;
     const claim = () => py2dmolSelectionHost({ root: myRoot, renderer: myRenderer });
@@ -1344,29 +1245,8 @@ function wireSelectionPanel() {
         // should show.
         const colorPickers = [];
 
-        // THE COLOUR MODES, FROM THE ONE LIST THAT ALREADY EXISTS.
-        //
-        // The Style panel's #colorSelect is built from parts/panel.js and is
-        // the project's list of colour modes; reading its options here means a
-        // mode added there appears in the picker too, and - the part that
-        // cannot be rewritten from a table - the picker inherits the panel's
-        // decision about which are HIDDEN UNTIL USEFUL. `object` means nothing
-        // with one structure on screen and `entropy` means nothing without an
-        // MSA, and both are hidden by the same code that hides them above.
-        //
-        // 'auto' is dropped because the select's own first entry is Auto and
-        // means something STRONGER: not "resolve the global mode here" but
-        // "have no opinion at all", which is a cleared override.
-        // 🔴 AND `ss:pymol` IS A COMPOSITE, WHICH THIS LIST MUST COLLAPSE.
-        // It is the only value the Style dropdown carries that says two
-        // things - the mode `ss` AND the viewer-wide `ssPalette` - and
-        // resolveColorHierarchy knows only the first: stored at a position it
-        // is not a mode name, so applySpec files it as a LITERAL and the
-        // residues draw from hexToRgb('ss:pymol'), which is grey. Splitting it
-        // the way parts/ui.js does is no better here, because the palette is
-        // the VIEWER's: picking Jmol for four residues would repaint every
-        // sheet on the page. The picker chooses the SCHEME and leaves the
-        // palette where it belongs, so both options collapse to one `ss`.
+        // INVARIANT: THE COLOUR MODES, FROM THE ONE LIST THAT ALREADY EXISTS.
+        // Full note: docs/INCIDENT_HISTORIES.md#selectpanel-l1347-the-colour-modes-from-the-o
         const colorModeOptions = () => {
             const src = byId('colorSelect');
             if (!src) return [];
@@ -1393,24 +1273,8 @@ function wireSelectionPanel() {
             // set, which swaps wholesale with colourblind mode.
             const buildSwatches = () => {
                 menu.textContent = '';
-                // A MODE IS A COLOUR ANSWER, NOT A COLOUR, so it cannot be a
-                // swatch - and a selection can hold one. The hierarchy has
-                // taken a mode name at position level since it was written
-                // (applySpec in core/mol.js), and obj.sidechainColor takes one
-                // too; nothing could SAY one. Set the backbone to Chain and a
-                // pocket's side chains to Hydropathy and both answers are on
-                // one picture.
-                //
-                // AUTO IS THIS CONTROL'S FIRST ENTRY, not a button beside it.
-                // It used to be a row of its own, which was right while the
-                // menu held colours and nothing else; with a mode list in the
-                // same menu, two things reading Auto a few pixels apart is a
-                // coin toss over which one you want. Auto here is the same
-                // action it always was - CLEAR the override - which is what
-                // makes it stronger than the 'auto' MODE: that one resolves
-                // the global scheme at this position, this one leaves the
-                // position with no opinion, so an object-wide colour still
-                // reaches it.
+                // INVARIANT: A MODE IS A COLOUR ANSWER, NOT A COLOUR, so it cannot be a swatch - and a selection can hold one.
+                // Full note: docs/INCIDENT_HISTORIES.md#selectpanel-l1396-a-mode-is-a-colour-answer-n
                 const options = modes ? colorModeOptions() : [];
                 if (modes) {
                     const modeRow = document.createElement('div');

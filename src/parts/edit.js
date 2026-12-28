@@ -142,25 +142,8 @@
             for (let i = 0; i < selectedIndices.length; i++) {
                 renumber.set(selectedIndices[i], i);
             }
-            // THE FRAME A COEFFICIENT IS EXPRESSED IN MAY NOT EXIST IN THE COPY,
-            // and where it does exist it may not be the SAME frame: it is built
-            // from the anchor's neighbours, and a selection with a gap in it
-            // puts a different residue next door. Both cases used to go
-            // unnoticed - the rows were carried across with their numbers
-            // renumbered and their coefficients untouched, so a copy of one
-            // residue drew no side chain at all (measured: 3 rows in the table,
-            // 0 atoms on screen), four residues drew one of four, and two runs
-            // of three drew five of thirteen.
-            //
-            // So each row is taken back to a world offset using the frame it
-            // was built in, and then put into whichever frame the copy can
-            // actually build at that anchor - or left as a world offset, with
-            // anchor -1, when the copy can build none.
-            // BOTH coordinate arrays are required, and deliberately not
-            // defaulted: the whole job here is comparing the frame the copy can
-            // build against the one the source had, and a caller that passed
-            // neither would get a table that renumbers cleanly and draws
-            // nothing - which is the bug this exists to fix.
+            // INVARIANT: THE FRAME A COEFFICIENT IS EXPRESSED IN MAY NOT EXIST IN THE COPY, and where it does exist it may not be the SAME frame: it is...
+            // Full note: docs/INCIDENT_HISTORIES.md#edit-l145-the-frame-a-coefficient-is-e
             const C = window.py2dmolCartoon;
             const localFrame = C && C.localFrame;
             // A NUCLEIC TRACE STEPS 5.5-6.5 A, and localFrame's default range is
@@ -423,21 +406,8 @@
          */
         _recomputeObjectStats(object, moveCamera = true) {
             if (!object || !object.frames) return;
-            // 🔴 THE CENTRE, SPREAD AND EXTENT OF EVERY FRAME, ON EVERY addFrame -
-            // AND IT WAS A WALK OVER EVERY POSITION OF EVERY FRAME, two Vec3s a
-            // point. So a live trajectory paid O(frames) per add() and O(frames^2)
-            // in all: measured on the ProteinEBM notebook's pattern (34 CA, one
-            // add() per Langevin step) at 4.3 ms an add by 10,000 frames, part of
-            // an add() that reached 30 ms by 20,000 - and the sampler produces
-            // faster than that, so the page fell behind until the tab died.
-            //
-            // Each frame is summarised ONCE (sum, sum of squares, a bounding
-            // sphere), cached against its coords array, which nothing edits in
-            // place. The centre and the spread are exact sums of those. The
-            // EXTENT stays exact too: a frame's sphere bounds its farthest point
-            // from any centre, so only frames whose bound beats the best distance
-            // found so far are walked - and the frame that held the extent last
-            // time is walked first, which on a trajectory means almost no others.
+            // INVARIANT: THE CENTRE, SPREAD AND EXTENT OF EVERY FRAME, ON EVERY addFrame - AND IT WAS A WALK OVER EVERY POSITION OF EVERY FRAME, two...
+            // Full note: docs/INCIDENT_HISTORIES.md#edit-l426-the-centre-spread-and-exten
             const sums = this._frameSums || (this._frameSums = new WeakMap());
             const summaryOf = (co) => {
                 let s = sums.get(co);

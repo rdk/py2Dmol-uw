@@ -1000,22 +1000,8 @@ function updateObjectNavigationButtons() {
 // BEST VIEW ROTATION ANIMATION
 // ============================================================================
 
-// PyMOL's clip, as ONE control: two handles on a single track, Far on the left
-// and Near on the right. They cannot cross - the renderer keeps them half an
-// Angstrom apart - so the range always names a slab that exists.
-//
-// The travel is the structure's reach plus half of it at either end, so a
-// handle can be pushed right through (drawing nothing, a legible mistake) or
-// pulled clear of it (cutting nothing).
-// The RANGE is what this object can span - its rest state, which is the reach
-// of the structure - and the VALUES are where the planes currently are. Taking
-// the range from the current slab instead shrinks the track every time it is
-// refilled: after switching away from a clipped object and back, the handles
-// could not be pulled out past the cut they were already at.
-// THE TRACK IS THE STRUCTURE'S DEPTH IN THIS VIEW, so moving a knob cuts
-// something straight away. The ENDS mean off - a knob at its limit stores the
-// rest state (a radius) rather than this number, so parking it there cuts
-// nothing however the structure is then turned. See clipViewExtent.
+// INVARIANT: PyMOL's clip, as ONE control: two handles on a single track, Far on the left and Near on the right.
+// Full note: docs/INCIDENT_HISTORIES.md#main-l1003-pymol-s-clip-as-one-control
 function fillClipPanel() {
     const r = viewerApi?.renderer;
     if (!r) return;
@@ -1502,29 +1488,8 @@ async function addMetadataToExistingObject({ msaFiles, jsonFiles, contactFiles, 
 
 // Moved to src/app/pending.js: buildPendingObject
 
-// THE PAGE OPENS ON CARTOON, so a structure can arrive that the cartoon build
-// cannot survive - a capsid asks for gigabytes of prims and takes the tab with
-// it. setStyle refuses that switch, but nothing refuses a structure loaded into
-// a viewer already in cartoon, which before the default changed could not
-// happen. Same test setStyle uses, same escape hatch (renderer.cartoonForce).
-// TUBE IS THE DEFAULT PAST TWO THOUSAND RESIDUES.
-//
-// Not the same rule as dropToTubeIfCartoonWontFit below, which is about a
-// cartoon that cannot be BUILT - tens of thousands of positions and a heap
-// that will not hold them. This one is about what is worth looking at: past
-// a couple of thousand residues the ribbon is a tangle at any zoom that fits
-// it on screen, it costs several times a tube to draw, and the first thing to
-// do with it is turn it down. Starting there and letting the user reach for
-// the cartoon is the better of the two wrong-by-default choices.
-//
-// It was a thousand, which took the cartoon away from structures that still
-// read perfectly well as one - a ribosomal subunit is a tangle, a couple of
-// ordinary chains is not.
-//
-// ONLY WHILE NOBODY HAS CHOSEN. Picking a style in the Style panel sets
-// renderer.styleChosen, and a restored session sets it too - a saved view says
-// what it wants. Without that, loading a second structure would undo a choice
-// made after the first.
+// INVARIANT: THE PAGE OPENS ON CARTOON, so a structure can arrive that the cartoon build cannot survive - a capsid asks for gigabytes of...
+// Full note: docs/INCIDENT_HISTORIES.md#main-l1505-the-page-opens-on-cartoon-s
 const BIG_STRUCTURE_RESIDUES = 2000;
 
 /**

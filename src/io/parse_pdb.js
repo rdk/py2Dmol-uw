@@ -172,22 +172,8 @@ function parsePDB(text, opts = null) {
         }
 
         if (line.startsWith('CONECT')) {
-            // CONECT is fixed-width: the record name in columns 1-6, this
-            // atom's serial in 7-11, and up to FOUR partners in 12-16, 17-21,
-            // 22-26 and 27-31. Zero-based that is 6..11, then 11..16 and every
-            // five after it.
-            //
-            // 🔴 THE PARTNERS STARTED AT 12, ONE COLUMN LATE, and `trim()` hid
-            // it for nine thousand nine hundred and ninety-nine atoms. A field
-            // is RIGHT-justified, so a serial of four digits or fewer sits at
-            // 12..16 with a space in front and reading 12..17 gives the same
-            // number with a space after it. At five digits there is no padding
-            // left: `12346` written at 11..16 is read as `23461` - the leading
-            // digit of the serial dropped and the first digit of the NEXT
-            // partner picked up. What comes back is a bond to an atom that is
-            // usually not there (dropped in silence) and occasionally is
-            // (drawn between the wrong two atoms). Every structure past 9,999
-            // atoms, which is most of the ones that carry CONECT at all.
+            // INVARIANT: CONECT is fixed-width: the record name in columns 1-6, this atom's serial in 7-11, and up to FOUR partners in 12-16, 17-21,...
+            // Full note: docs/INCIDENT_HISTORIES.md#parse-pdb-l175-conect-is-fixed-width-the-r
             const serial = _parseHybrid36(line.substring(6, 11), 5);
             if (!isNaN(serial)) {
                 const bonded = [];
@@ -313,28 +299,6 @@ const CIF_LOOPS_READ = [
     '_pdbx_struct_oper_list.',
 ];
 
-// PARSING, IN SLICES YOU CAN STOP BETWEEN.
-//
-// The body below is a generator so the same code can be drained two ways: all
-// at once by parseCIF, which is what the tests and any synchronous caller
-// want, or a slice at a time by parseCIFAsync, which hands control back to the
-// browser between slices so the tab stays alive and the progress line can move
-// on something real - the cursor's position in the file, not a timer.
-//
-// It yields a number in [0,1]: how much of the text the atom walk has passed.
-// A slice is a fixed number of BYTES rather than of rows, since that is what
-// the fraction is measured in and what makes each slice take about the same
-// time.
-// HOW OFTEN THE BAR CAN MOVE, which is the same question as how much the
-// smoothness costs. Every yield lets the browser produce a frame, and a frame
-// on this page is not free. Measured end to end on a 242 MB capsid through the
-// real fetch button, counting the DISTINCT values the bar actually showed at
-// frame time:
-//
-//   3 MB slices, timer yield    47 steps   3,650 ms
-//   12 MB slices, timer yield   34 steps   3,225 ms
-//   8 MB slices, scheduler.yield 17 steps  3,125 ms
-//
-// 12 MB is a step roughly every 90 ms - plainly moving - for about 100 ms over
-// the cheapest option that still yields at all.
+// INVARIANT: PARSING, IN SLICES YOU CAN STOP BETWEEN.
+// Full note: docs/INCIDENT_HISTORIES.md#parse-pdb-l316-parsing-in-slices-you-can-s
 const PARSE_SLICE_BYTES = 12 << 20;

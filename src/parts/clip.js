@@ -47,23 +47,8 @@ function _parseClipPoint(raw) {
 (window.py2dmolMolParts = window.py2dmolMolParts || []).push({
     name: 'clip',
     proto: {
-        // ====================================================================
-        // CLIP, THE WAY PyMOL DOES IT
-        //
-        // A slab in CAMERA space: keep what lies between clipFar and clipNear
-        // along the view's own z, and cut everything else. Not a selection and
-        // not a visibility state - the geometry is CUT, so a ribbon that
-        // crosses the plane is drawn up to it and stops, and the interior it
-        // exposes is open to the camera. That is what "clip" means in PyMOL,
-        // and it is why this lives in the draw rather than in the mask.
-        //
-        // Being camera space it follows the view for nothing: turn the
-        // structure and the slab stays where the camera is, which is the whole
-        // point of clipping into something.
-        //
-        // Nothing is committed and nothing is remembered per object: switch it
-        // off and the drawing is whole again.
-        // ====================================================================
+        // INVARIANT: CLIP, THE WAY PyMOL DOES IT A slab in CAMERA space: keep what lies between clipFar and clipNear along the view's own z, and...
+        // Full note: docs/INCIDENT_HISTORIES.md#clip-l50-clip-the-way-pymol-does-it
 
         /**
          * How far the drawing reaches from the view centre, in Angstrom: the
@@ -215,23 +200,8 @@ function _parseClipPoint(raw) {
             // geometry and the rest is context - enough to see what the site
             // sits in, not so much that the cut stops being one.
             const pad = 1.5 + 0.5 * (this.lineWidth || 3);
-            // ...AND THE THICKNESS IS A DEPTH, NOT A RADIUS.
-            //
-            // This used to be the selection's 3D bounding radius, on the
-            // reasoning that a radius does not rotate and so the slab could
-            // track by moving one point. True, and the price is that a radius
-            // is the WORST-CASE depth over every possible view: measured on a
-            // trypsin pocket, radius 8.2 A against an actual depth of 4.2 -
-            // so the slab came out 22 A thick on a 40 A protein and left three
-            // quarters of the model standing. The cut did not go far enough,
-            // and could not, at any angle.
-            //
-            // So the SET is remembered rather than a radius, and the half
-            // thickness is recomputed from its extent along the view - which
-            // is the same arithmetic _autoClipDepth already does for the
-            // centre, over a handful more points. Capped, because a selection
-            // can be the whole ribosome and this runs every frame; beyond the
-            // cap it samples, which can only widen the slab slightly.
+            // INVARIANT: ...AND THE THICKNESS IS A DEPTH, NOT A RADIUS.
+            // Full note: docs/INCIDENT_HISTORIES.md#clip-l218-and-the-thickness-is-a-de
             const CAP = 2048;
             const pts = [];
             const list = [...sel].filter((i) => i >= 0 && i < n && co[i]);

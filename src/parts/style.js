@@ -102,22 +102,8 @@
                     + Object.keys(STYLE_ALIASES).join(', ') + '.');
                 return;
             }
-            // A NAMED PRESET IS TWO STEPS FROM TUBE, IN THIS ORDER.
-            //
-            // setPreset assigns this.style = 'cartoon' but does none of the work
-            // of ARRIVING there - the heap check, the recalled per-style
-            // settings, the cache invalidation below. Called from tube it left
-            // every field saying cartoon while the canvas went on showing the
-            // tube, and only a second switch repainted.
-            //
-            // Setting stylePreset and falling through does not work either: the
-            // path below short-circuits on _recallStyleSettings, which restores
-            // whatever cartoon was last set to and returns - so tube -> ribbon
-            // drew richardson, the remembered one, while reporting ribbon.
-            //
-            // So: enter the cartoon by the normal route, then switch preset. The
-            // guard is `style !== 'cartoon'`, because 'cartoon' resolves to
-            // richardson too and would recurse here forever.
+            // INVARIANT: A NAMED PRESET IS TWO STEPS FROM TUBE, IN THIS ORDER.
+            // Full note: docs/INCIDENT_HISTORIES.md#style-l105-a-named-preset-is-two-steps
             if (named.preset && style !== 'cartoon') {
                 if (this.style !== 'cartoon') {
                     this.setStyle('cartoon');

@@ -208,23 +208,8 @@
                 return;
             }
 
-            // THE TUBE STYLE ON THE GPU, TAKEN BEFORE THE 2D RECKONING.
-            //
-            // It used to be taken at the bottom, beside the stroking loop it
-            // replaces, on the reasoning that everything it needs is decided by
-            // then. That was true and it was still wrong: almost nothing it
-            // needs is decided there. Measured on 4UG0 (17,789 positions), a
-            // 60 ms GPU tube frame spent 15.5 ms sorting by depth, 10.7 ms
-            // deciding which endpoints get round caps, 6.3 ms projecting
-            // positions and 3.8 ms on depth normalisation - 36 ms of a 60 ms
-            // frame computing answers the GPU throws away. The depth buffer
-            // sorts, buildTube derives its own caps from the topology, and the
-            // vertex shader projects. The actual GL work was 0.4 ms.
-            //
-            // So the branch moved up here, beside the cartoon one, and the
-            // whole block below it is now what runs only when the GPU declines
-            // the frame - which it still can, and then nothing above has been
-            // skipped that the 2D pass needs.
+            // INVARIANT: THE TUBE STYLE ON THE GPU, TAKEN BEFORE THE 2D RECKONING.
+            // Full note: docs/INCIDENT_HISTORIES.md#draw-frame-l211-the-tube-style-on-the-gpu-t
             const tubeGPUTook = deferRot
                 && this._tubeGPUFrame(ctx, displayWidth, displayHeight, colors, object);
             // see gpuDrewLastFrame in the cartoon branch: the two paths differ
@@ -420,32 +405,8 @@
                 }
             }
 
-            // WILL THE GPU TAKE THIS FRAME? It changes when the occlusion is
-            // worth computing, not whether.
-            //
-            // `shadows` and `tints` ARE the style: every segment tested against
-            // everything in front of it, which is what makes a buried loop sit
-            // behind an exposed one. Nothing cheap looks like it - a depth ramp
-            // darkens the whole back of the structure including the parts that
-            // are plainly in the open - so the GPU keeps using these exact
-            // numbers rather than an approximation of them.
-            //
-            // What it does not do is recompute them mid-gesture. The pass is
-            // ~90% of a tube frame (9FOG: 67 ms against 6.8 ms without), and
-            // this is already the policy for large structures, where the
-            // occlusion is allowed to go stale during a drag and is brought up
-            // to date the moment the view settles. Occlusion changes slowly
-            // under rotation, so the staleness is nearly invisible; the cost is
-            // not. On the GPU path the drawing itself is ~1 ms, so that policy
-            // has to apply at EVERY size or the occlusion is the whole frame.
-            //
-            // Deliberately a guess, not a promise: renderTube may still decline
-            // the frame, and the 2D pass then draws with whatever these hold -
-            // possibly a gesture out of date, never wrong.
-            //
-            // ...ASKED OF THIS CONTEXT. An export context is one the GPU will
-            // refuse, and skipping the occlusion for it is not a stale guess
-            // but a missing pass - see _gpuWillDraw.
+            // INVARIANT: WILL THE GPU TAKE THIS FRAME? It changes when the occlusion is worth computing, not whether.
+            // Full note: docs/INCIDENT_HISTORIES.md#draw-frame-l423-will-the-gpu-take-this-frame
             const gpuWillDraw = this._gpuWillDraw(ctx);
             // The GPU computes its own occlusion now - a depth prepass and one
             // screen-space pass, whose cost is a function of pixels rather than
@@ -897,22 +858,8 @@
                 }
             }
 
-            // 4. Final render if needed
-            //
-            // 🔴 NOT WHILE THE CANVAS CANNOT BE SEEN. A viewer in a container
-            // that is display:none (a closed dialog, a collapsed panel) went on
-            // drawing every frame it had a reason to, auto-rotation being one -
-            // and the GPU painter keeps ONE mesh for the page, so each of its
-            // draws replaced the visible viewer's mesh and each of the visible
-            // viewer's draws rebuilt it back. Measured on protein_fighter: a
-            // closed preview dialog left spinning beside a 1,068-residue arena
-            // turned every arena draw into a full rebuild ("the topological key
-            // moved at 0: preview -> arena"), 1.9 frames a second at CPU x4
-            // against 4.3 with no second viewer. The draw is owed, not dropped:
-            // held until the canvas is shown, then made, frame change included.
-            // ...and which view is in which slot, before anything is drawn -
-            // a signature compare that returns at once unless a structure, a
-            // map or scatter data came or went (parts/slots.js).
+            // INVARIANT: 4. Final render if needed NOT WHILE THE CANVAS CANNOT BE SEEN.
+            // Full note: docs/INCIDENT_HISTORIES.md#draw-frame-l900-4-final-render-if-needed-no
             if (this._slots) this._slots.refresh();
             if (!needsRender && this._needsAOSettle && !this._isInMotion()) {
                 this._needsAOSettle = false;

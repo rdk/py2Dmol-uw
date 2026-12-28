@@ -30,54 +30,8 @@ if (!window.py2dmol_customColors) {
 /**
  * Get all valid color modes (including custom ones)
  */
-// ============================================================================
-// ONE WAY TO SAY WHICH RESIDUES
-// ============================================================================
-//
-// AT MODULE SCOPE IN core/mol.js, NOT IN THE EMBED. It started in
-// parts/embed.js because the embed was the only caller, and that put the
-// project's one way of naming residues inside a file the notebook and the
-// website do not load. Three things need it: the embed's verbs, contact
-// ENDPOINTS - which are an address of one residue and were drifting their own
-// key names - and eventually the web app, whose panel does this by hand.
-//
-// Declared bare here, which is what core/mol.js's module scope is for: those
-// declarations ARE the interface (see CLAUDE.md, two kinds of file).
-//
-// There were four, and no two agreed. setColor took {chain}/{positions}/{range}
-// on an object; select took a bare array of indices; setVisibility took Sets of
-// what STAYS plus a mode; and contacts named endpoints by chain and AUTHOR
-// RESIDUE NUMBER, which nothing else accepted at all. Four spellings of one
-// idea, each with its own edge cases, is most of what made this API hard to
-// hold - and the visibility one was documented backwards for a year without
-// anything noticing.
-//
-// So: ONE selector, understood everywhere, resolved to a Set of position
-// indices. The forms are
-//
-//     'B'                          a chain, by id
-//     [3, 4, 5]  /  new Set(...)   positions outright
-//     {chain: 'B'}                 the same, spelled out
-//     {positions: [3, 4, 5]}
-//     {range: [0, 20]}             positions 0..19, half open, as in Python
-//     {residues: [12, 13]}         AUTHOR residue numbers, what the file says
-//     {object: 'A', ...}           within that object, not the merged array
-//     {type: 'L'}                  ligands ('P' protein, 'N' nucleic)
-//     {near: sel}                  within 5 A of that, atom to atom
-//     {near: sel, angstroms: 8}    ...or another distance
-//     'all' / null                 everything drawn
-//
-// KEYS COMBINE BY AND, index keys first: {chain: 'B', residues: [12, 13]} is
-// two residues of one chain, not a chain plus two residues. positions and range
-// union with each other because both name indices, then the chain and residue
-// tests narrow what is left.
-//
-// 🔴 positions AND residues ARE NOT THE SAME NUMBERS, and both are integers, so
-// nothing will tell you when you pass one for the other. A POSITION is an index
-// into what is drawn, counting from zero across every chain. A RESIDUE is the
-// number in the file - it starts wherever the depositor started, repeats across
-// chains and skips gaps. `residues` is here because contacts already worked
-// this way and there was no way to say it anywhere else.
+// INVARIANT: ONE WAY TO SAY WHICH RESIDUES AT MODULE SCOPE IN core/mol.js, NOT IN THE EMBED.
+// Full note: docs/INCIDENT_HISTORIES.md#mol-l33-one-way-to-say-which-residue
 
 // `object`, NOT `name`. Two different questions were both spelled name:
 // which object do you mean (this), and what shall I call the one you are
@@ -287,44 +241,8 @@ if (typeof window !== 'undefined') {
     window.py2dmolFocalLengthFor = focalLengthFor;
 }
 
-// 'object' only means anything with more than one object merged in, and is what
-// 'auto' resolves to there - see setCoords.
-//
-// 🔴 AT MODULE SCOPE, AND RETURNED AS IT STANDS WHERE THERE ARE NO CUSTOM
-// COLOURS. This was two array literals and a concat per call, and the call is
-// inside resolveColorHierarchy's applySpec - which runs up to six times per
-// POSITION. On a capsid that is twelve million rebuilds of a constant list, and
-// it cost 208 ms of a load.
-//
-// Not memoised against window.py2dmol_customColors, deliberately: that is a
-// user-facing extension point and nothing stops it being MUTATED rather than
-// reassigned, so a cache keyed on its identity would go stale in exactly the
-// way this codebase has already been bitten by three times. Where it is absent
-// - which is almost always - there is nothing to build.
-// 🔴 LEFT EXACTLY AS IT WAS, AND THAT IS A MEASUREMENT RATHER THAN NEGLECT.
-//
-// The profile puts 208 ms here on a capsid load, because resolveColorHierarchy
-// runs per POSITION and its applySpec asks this on every string spec. Two ways
-// to make it cheaper were tried and BOTH were worse:
-//
-//   the list at module scope, returned frozen where there are no custom
-//   colours - avoids the two literals and the concat, and cost 537 ms. The
-//   `typeof window` and the global property read are slower than letting V8
-//   allocate a small literal array it can see the lifetime of.
-//
-//   the answer hoisted to the top of resolveColorHierarchy - one call per
-//   position instead of up to six. 318 ms, because applySpec sees a string
-//   about once per position anyway, so it bought nothing and cost the calls
-//   where no spec exists at all.
-//
-// Restored, and 211 ms - the number it started at. A memo per resolution is
-// still in the history if anyone wants it; it measured as noise.
-//
-// 🔴 AND IT CANNOT USE A MODULE-LEVEL CONSTANT EVEN IF SOMEONE WANTS TO.
-// tests/interaction.js LIFTS this function on its own - L.topFunction pulls
-// the source out and evals it into a sandbox - so a const beside it is not
-// there, and the attempt failed two node tests with
-// "BUILTIN_COLOR_MODES is not defined".
+// INVARIANT: 'object' only means anything with more than one object merged in, and is what 'auto' resolves to there - see setCoords.
+// Full note: docs/INCIDENT_HISTORIES.md#mol-l290-object-only-means-anything
 /**
  * 🔴 CALLED TWO MILLION TIMES ON A CAPSID LOAD, AND IT BUILT THREE ARRAYS EACH
  * TIME. `_getEffectiveColorMode(atIndex)` asks for the list on every call and
@@ -379,23 +297,8 @@ function getAllValidColorModes() {
  * @param {HTMLElement} containerElement The root <div> element for this viewer.
  */
 
-// ============================================================================
-// THE VOCABULARY, at module scope.
-// ============================================================================
-// Vector maths, the colour palettes and their converters, the colour-resolution
-// hierarchy, the drawing constants and the config schema. All pure: no DOM, no
-// viewer, no state.
-//
-// It lived inside initializePy2DmolViewer, which meant it was rebuilt on every
-// viewer and - the reason it moved - was invisible to any sibling file. A
-// method extracted from Pseudo3DRenderer into a file of its own cannot see a
-// local of the factory, and almost every method reaches one of these: hexToRgb,
-// Vec3, DEFAULT_CONFIG, a SHADOW_ constant. Hoisting them is what makes the
-// rest of the split possible.
-//
-// Measured with tools/free_vars.js before the move: zero enclosing-scope
-// locals over all 607 lines, one global (getAllValidColorModes, already at
-// module scope here).
+// INVARIANT: THE VOCABULARY, at module scope.
+// Full note: docs/INCIDENT_HISTORIES.md#mol-l382-the-vocabulary-at-module-sc
 
 // Helper function to normalize ortho value from old (50-200) or new (0-1) format
 function normalizeOrthoValue(value) {
@@ -463,24 +366,8 @@ const PICK_WIDTH_SCALE = 2.2;
 
 const SELECTION_INK_CSS = 'rgb(255, 190, 0)';
 const SELECTION_INK_EXTRA = 5;
-// SELECTION HALO. Painted as a translucent band OVER the finished drawing
-// rather than inked into the geometry, so it does not go behind anything.
-// The old indicator was part of the depth sort - a selected residue on the
-// far side of the molecule was hidden by everything in front of it, which
-// is exactly when you most need to see where it is.
-// The SAME yellow the sequence viewer uses for its hover highlight
-// (rgba(255,255,0) in panels/seq.js), so pointing at a residue there and
-// selecting it here read as the same colour of feedback rather than two
-// different signals. Lower alpha than the hover: this one lies over the
-// structure and has to leave it legible, where hover marks bare canvas.
-// A side chain rides the ligand path but is part of its residue, so it is
-// drawn heavier than a ligand - and thinner than the backbone it hangs off,
-// so the backbone still reads as the main line.
-//
-// An ABSOLUTE baseline, on the same scale as TYPE_BASELINES ('P' is 1.0),
-// rather than a multiplier on the ligand's 0.4: this number is the thing
-// anyone would want to tune, and expressing it as a boost meant retuning
-// the LIGAND width would silently move side chains with it.
+// INVARIANT: SELECTION HALO. Painted as a translucent band OVER the finished drawing rather than inked into the geometry, so it does not go...
+// Full note: docs/INCIDENT_HISTORIES.md#mol-l466-selection-halo-painted-as-a
 const SIDECHAIN_WIDTH = 0.5;
 // How far an atom can sit from its residue's trace point: an arginine's tip
 // is ~7 A from its CA and a purine's ~7 from its C4'. Used to widen a
@@ -523,36 +410,8 @@ const SELECTION_HALO_ALPHA = 0.45;
 const HOVER_TEXT_LIGHT_CSS = 'rgba(40, 40, 40, 0.9)';    // on white paper
 const HOVER_TEXT_DARK_CSS = 'rgba(235, 235, 235, 0.9)';  // on the 3d preset's black
 const HOVER_TEXT_MARGIN = 10;
-// HOW FAR THE BAND REACHES PAST THE GEOMETRY, as a multiple of what is
-// drawn rather than a number of pixels.
-//
-// It was a flat 7 px, which is a band around the ribbon at the zoom the
-// number was chosen at and a stripe with a ribbon inside it anywhere else:
-// zoomed out on 1TIM the drawn radius is 2 px and the band was 18 px wide -
-// four and a half times the thing it was marking - and on a structure big
-// enough to pin the radius at its floor (3J3Q) it was 18 px at every zoom.
-//
-// PROPORTION, AND NOTHING ELSE. The band is 1.3 x the radius of whatever
-// it marks, so a highlight looks the same at every zoom and on every kind
-// of thing - and the two clamps that used to bound it were exactly where it
-// stopped doing that:
-//
-//   the FLOOR was added to the margin, so a small mark got a band far wider
-//   than its proportion - 2.5 px around a 1.7 px zinc, which is why a
-//   selected metal started out looking too heavy;
-//   the CEILING held the margin at 14 px, so a big mark stopped growing -
-//   2.30x the radius at 7 px and 1.52x at 27, which is why it then refused
-//   to keep up on the way in.
-//
-// Between the two it was proportional only in the middle, which is where a
-// ribbon happens to live (2-7 px) - so the rule looked right for years and
-// was wrong for the first thing drawn at a size of its own.
-//
-// What survives is a floor on the WHOLE BAND rather than on the margin: a
-// hairline still has to be markable, and 2.5 px of band around a half-pixel
-// strand does that without touching anything bigger. Nothing else needs a
-// bound - a band around a big thing is big, and that is what proportion
-// means. The default view is unchanged either way (12.5 px, as before).
+// INVARIANT: HOW FAR THE BAND REACHES PAST THE GEOMETRY, as a multiple of what is drawn rather than a number of pixels.
+// Full note: docs/INCIDENT_HISTORIES.md#mol-l526-how-far-the-band-reaches-pas
 const SELECTION_HALO_RADIUS_FRAC = 0.5;
 /**
  * How wide the band over something of drawn radius `rad` is - a DIAMETER,
@@ -603,22 +462,8 @@ const namedColorsMap = {
 // they join the end of the same run rather than sitting in a row of their own.
 const PALETTE_NEUTRALS = ['#FFFFFF', '#808080', '#000000'];
 
-// ...AND THE PICKER'S OWN COLOURS ARE PyMOL'S, ORGANISED AS PyMOL ORGANISES
-// THEM: one ROW PER FAMILY, each running its own shades - reds, greens, blues,
-// yellows, magentas, cyans, oranges, tints, grays. That is the structure of
-// PyMOL's colour menu (`all_colors_list` in modules/pymol/menu.py) and these
-// are its values (`reg_named_color` in layer1/Color.cpp), the greys from its
-// own `grey<NN> = NN/99` loop.
-//
-// It used to be the CHAIN CYCLE - the 40 colours PyMOL hands to chains, in the
-// order it hands them, which is deliberately unlike itself from one entry to
-// the next so that neighbouring chains contrast. As a chain palette that is
-// exactly right and it still is one; as a grid to pick from it was confetti,
-// and finding "a darker red" meant reading all 43 squares. The two lists
-// answer different questions, which is why they are now two lists.
-//
-// The rows are what src/app/main.js draws, one <div> each, so the layout is
-// the data - nothing there had to change.
+// INVARIANT: ...AND THE PICKER'S OWN COLOURS ARE PyMOL'S, ORGANISED AS PyMOL ORGANISES THEM: one ROW PER FAMILY, each running its own...
+// Full note: docs/INCIDENT_HISTORIES.md#mol-l606-and-the-picker-s-own-colo
 const PYMOL_COLOR_FAMILIES = [
     // reds
     ['#ff0000', '#ff3333', '#b24c66', '#ba8c85', '#ff9999', '#ff8080', '#d93380', '#b22121', '#993333', '#8e391c', '#a6522b'],
@@ -710,22 +555,8 @@ function getRainbowColor(value, min, max, colorblind = false, cyclic = false) {
         return lightenColor(hsvToRgb(hue, 1.0, 1.0));
     }
     if (cyclic && colorblind) {
-        // A dichromat has roughly TWO usable dimensions - luminance and the
-        // blue-yellow axis - and the ordinary colourblind ramp is a LINE
-        // along one of them. A line cannot close: running blue to yellow
-        // and back would give every colour twice over. Hue alone therefore
-        // cannot make a cyclic ramp that a dichromat can read.
-        //
-        // A closed LOOP in that plane can. Blue to yellow on the way out at
-        // high lightness, yellow to blue on the way back at low lightness,
-        // so position round the ring is (blue-yellow, light-dark) and every
-        // point is unique. Simulated against deuteranopia, protanopia and
-        // tritanopia, the closest pair more than a sixth of the ring apart
-        // scores 0.105 / 0.130 / 0.041 - better on every axis than the
-        // straight ramp this replaces (0.057 / 0.078 / 0.008), because the
-        // loop uses a second dimension the line left idle. The amplitude
-        // below is the measured optimum; more lightness helps tritanopes
-        // and costs the far more common red-green cases.
+        // INVARIANT: A dichromat has roughly TWO usable dimensions - luminance and the blue-yellow axis - and the ordinary colourblind ramp is a...
+        // Full note: docs/INCIDENT_HISTORIES.md#mol-l713-a-dichromat-has-roughly-two
         const th = 2 * Math.PI * Math.max(0, Math.min(1, (value - min) / (max - min + 1)));
         const u = (1 - Math.cos(th)) / 2;         // 0 blue -> 1 yellow -> 0 blue
         const L = 0.5 + 0.38 * Math.sin(th);      // out in the light, back in the dark
@@ -1065,22 +896,8 @@ const DEFAULT_CONFIG = {
     }
 };
 
-// Normalize legacy flat configs into the nested structure expected by the renderer
-// THE NAMES A CALLER USES, AND THE PAIR THEY MEAN.
-//
-// Inside, a look is a STYLE (which draw path: the backbone trace, or the
-// cartoon) and a PRESET (which profile the cartoon draws with). That split is
-// real and stays - they are different questions, and setPreset only makes sense
-// for one of the two paths.
-//
-// It is not a distinction a caller should have to hold. `cartoon` on its own is
-// not a look at all: setStyle('cartoon') immediately delegates to
-// setPreset(stylePreset || 'richardson'), so choosing it means choosing a
-// preset with extra steps - and having to keep two fields agreeing is what let
-// a viewer report richardson and draw ribbon for as long as both existed.
-//
-// So the API takes ONE name from a flat list, and this is where it becomes a
-// pair. 'cartoon' is still accepted and still means richardson.
+// INVARIANT: Normalize legacy flat configs into the nested structure expected by the renderer THE NAMES A CALLER USES, AND THE PAIR THEY MEAN.
+// Full note: docs/INCIDENT_HISTORIES.md#mol-l1068-normalize-legacy-flat-config
 const STYLE_ALIASES = {
     tube: { style: 'tube', preset: null },
     cartoon: { style: 'cartoon', preset: 'richardson' },
@@ -1129,23 +946,8 @@ function normalizeConfig(rawConfig = {}) {
             autoplay: cfg.display?.autoplay ?? cfg.autoplay ?? DEFAULT_CONFIG.display.autoplay,
             controls: cfg.display?.controls ?? cfg.controls ?? DEFAULT_CONFIG.display.controls,
             box: cfg.display?.box ?? cfg.box ?? DEFAULT_CONFIG.display.box,
-            // A LOOK CARRIES ITS PAGE, AND THE CONFIG PATH WAS THE ONE THAT
-            // MISSED IT. `3d` is solid shaded geometry meant to be seen on
-            // black, and _applyLookBackground says so - but that runs from
-            // setStyle and setPreset only, and a viewer built from a config
-            // never calls either. So py2Dmol.show({style: '3d'}) came up as
-            // solid geometry on white paper, which is the one background it is
-            // not drawn for. viewer.py already worked around this in Python
-            // ("bg = black if is3d"); this is the same rule one layer down, so
-            // the embed and the notebook agree without either restating it.
-            //
-            // AN EXPLICIT bg STILL WINS, which is why the default is computed
-            // here rather than assigned in the constructor: by the time the
-            // renderer reads this field, 'white' from a caller and 'white' from
-            // a default are the same string.
-            // ...the EFFECTIVE preset, because an outright `preset` beats the
-            // one the style name implies (see _rawPreset below) - so
-            // {style: 'ribbon', preset: '3d'} is a 3d look and gets 3d's page.
+            // INVARIANT: A LOOK CARRIES ITS PAGE, AND THE CONFIG PATH WAS THE ONE THAT MISSED IT.
+            // Full note: docs/INCIDENT_HISTORIES.md#mol-l1132-a-look-carries-its-page-and
             background: cfg.display?.background ?? cfg.bg
                 ?? ((_rawPreset ?? _styleName.preset) === '3d' ? 'black' : 'white')
         },
@@ -1162,24 +964,8 @@ function normalizeConfig(rawConfig = {}) {
             outline: cfg.rendering?.outline ?? cfg.outline ?? DEFAULT_CONFIG.rendering.outline,
             ortho: cfg.rendering?.ortho ?? cfg.ortho ?? DEFAULT_CONFIG.rendering.ortho,
             cyclic: cfg.rendering?.cyclic ?? cfg.cyclic ?? DEFAULT_CONFIG.rendering.cyclic,
-            // THE BACKEND, AND IT WAS MISSING FROM THIS LIST.
-            //
-            // This block is rebuilt field by field, so a key absent from it is
-            // a key thrown away - and `gpu` was absent. viewer.py sets
-            // config["rendering"]["gpu"], the constructor reads
-            // `config.rendering?.gpu === true`, and in between this function
-            // dropped it: py2Dmol.view(gpu=True) turned nothing on, for as long
-            // as the flag has existed. The carry-over loop below did not save
-            // it either - that walks TOP-LEVEL keys, and `rendering` is already
-            // in knownKeys.
-            //
-            // The web app never noticed because it does not come through here:
-            // src/app/main.js assigns renderer.useGPU straight from the
-            // checkbox.
-            //
-            // DEFAULTS TO OFF, and `=== true` in the constructor means only an
-            // explicit true counts. A build with no WebGL2 painter must ask for
-            // the GPU deliberately.
+            // INVARIANT: THE BACKEND, AND IT WAS MISSING FROM THIS LIST.
+            // Full note: docs/INCIDENT_HISTORIES.md#mol-l1165-the-backend-and-it-was-miss
             gpu: cfg.rendering?.gpu ?? cfg.gpu ?? DEFAULT_CONFIG.rendering.gpu ?? false
         },
         color: {
@@ -1300,31 +1086,8 @@ function normalizeConfig(rawConfig = {}) {
     return normalized;
 }
 
-// ============================================================================
-// PARTS OF Pseudo3DRenderer THAT LIVE IN SIBLING FILES
-// ============================================================================
-// A part file pushes `{name, proto, statics}` onto window.py2dmolMolParts and
-// this installs it. That is how a coherent block of methods - shadows, clip,
-// capture - can be its own file without the class being split in two.
-//
-// WHY NOT JUST DECLARE THEM IN THE CLASS. Because the class is inside
-// initializePy2DmolViewer, one per viewer, and a sibling file at module scope
-// cannot reach into a closure. Installing onto the prototype from in here is
-// the only way round that which does not require hoisting the class - see the
-// commit that hoisted the vocabulary for why the class stays put.
-//
-// defineProperties AND NOT Object.assign: assign READS a getter and copies its
-// value, which would turn `static get ELEMENT_COLORS()` from a fresh object per
-// access into one shared mutable table. Descriptors keep the getter a getter.
-//
-// A DUPLICATE NAME IS AN ERROR, not a last-one-wins. Two parts defining the
-// same method is a merge accident, and the symptom - one of them silently not
-// running - is unfindable.
-//
-// THE PARTS MUST ALL BE LOADED BEFORE THE FIRST VIEWER IS CREATED. The manifest
-// guarantees it by load order, and after the first install the array's `push`
-// is replaced with one that says so rather than accepting a part nobody will
-// ever apply.
+// INVARIANT: PARTS OF Pseudo3DRenderer THAT LIVE IN SIBLING FILES A part file pushes `{name, proto, statics}` onto window.py2dmolMolParts...
+// Full note: docs/INCIDENT_HISTORIES.md#mol-l1303-parts-of-pseudo3drenderer-th
 function installMolParts(Cls) {
     const parts = (typeof window !== 'undefined' && window.py2dmolMolParts) || [];
     if (parts._cachedProtoDesc && parts._sealed) {
@@ -1599,40 +1362,11 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             this.lineWidth = (typeof config.rendering?.width === 'number')
                 ? config.rendering.width
                 : (_d.width !== undefined ? _d.width : 3.0);
-            // Width is a SHARED control - ribbon uses it too - so a style switch
-            // has to decide whether to impose the new style's preset on it. The
-            // rule is "until the user says otherwise": a switch adopts the
-            // preset, and stops doing so once the Width slider has been dragged.
-            // Keying this off the CONFIG instead was wrong: both shipped pages
-            // and every py2Dmol.view() send a width whether or not anyone chose
-            // it, so richardson kept ribbon's 3.0 while taking every other
-            // preset value.
-            // WIDTH IS REMEMBERED PER STYLE. The slider is one control but it
-            // is not one quantity: in tube it is the radius of the tube, in
-            // cartoon it scales the ribbon. A width dragged in tube used to
-            // follow the switch into cartoon and arrive as a ribbon several
-            // times too wide - invisible until opening a second, smaller
-            // structure started switching style on its own, and then it looked
-            // like the tube's settings being copied into cartoon, which is
-            // what it was.
+            // INVARIANT: Width is a SHARED control - ribbon uses it too - so a style switch has to decide whether to impose the new style's preset on it.
+            // Full note: docs/INCIDENT_HISTORIES.md#mol-l1602-width-is-a-shared-control
             this._widthByStyle = {};
-            // Same idea for THICKNESS, and for the ligand's sake. The plain
-            // cartoon preset sets thickness 0 because a flat ribbon is the look
-            // it means; a ligand stick at 0 is not a thinner stick, it is a
-            // sheet. So a ligand falls back to the richardson default whenever
-            // the 0 came from a preset rather than from the user - see
-            // cartoon/geom.js. Once the control has been touched, it is the
-            // user's, 0 included.
-            // The reader's own thickness needs no flag: cartoon/geom.js compares
-            // the value with the look's own default, which is the whole of
-            // "did a person ask for this". See thicknessIsChosen there.
-            // ...FROM THE LOOK, like every other style-owned default above it.
-            // This was a bare 3.0, so a viewer built as richardson came up with
-            // a 3.0 outline where the preset asks for 1.0 - "the outline states
-            // the edge, it does not weigh it down" - while one SWITCHED to
-            // richardson got the 1.0, because _applyLookDefaults reads the
-            // table and this did not. Python sends the outline MODE and never a
-            // width, so nothing else could have corrected it.
+            // INVARIANT: Same idea for THICKNESS, and for the ligand's sake.
+            // Full note: docs/INCIDENT_HISTORIES.md#mol-l1619-same-idea-for-thickness-and
             this.relativeOutlineWidth = (typeof _d.outlineWidth === 'number')
                 ? _d.outlineWidth : 3.0;
             this.shadowIntensity = 0.95;
@@ -1806,28 +1540,8 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             this.highlightedAtom = null; // To store position index for highlighting (property name kept for API compatibility)
             this.highlightedAtoms = null; // To store Set of position indices for highlighting multiple positions (property name kept for API compatibility)
 
-            // Unified selection model (sequence/chain + PAE)
-            // positions: Set of position indices (0, 1, 2, ...) - one position per entry in frame data
-            // chains: Set of chain IDs (empty => all chains)
-            // heatmapBoxes: selection rectangles dragged on the heatmap panel,
-            //   in RESIDUE space - {i_start,i_end,j_start,j_end}. Not cells: see
-            //   cellsToResidues in src/panels/heatmap.js.
-            // visibilityMode: 'default' = empty selection means "show all" (initial state)
-            //                'explicit' = empty selection means "show nothing" (user cleared)
-            // CLICK-SELECTION IS OFF UNLESS SOMETHING TURNS IT ON.
-            //
-            // The Python path loads core/mol.js and the cartoon plugin and
-            // nothing else - no sequence strip, no selection panel - so a click
-            // there changed a selection with no way to see it, act on it or
-            // clear it except by clicking the background again. Selection is
-            // done in Python by scripting, which does not go through the mouse.
-            //
-            // The web app turns it on when it wires the selection tools, so the
-            // switch is owned by whoever can actually show the result - and
-            // that is now a config key rather than "whichever shell happens to
-            // have the markup", because parts/panel.js builds the panel for
-            // all three. parts/ui.js reads the SAME flag to decide whether to
-            // mount it, so the control and the gesture cannot disagree.
+            // INVARIANT: Unified selection model (sequence/chain + PAE) positions: Set of position indices (0, 1, 2, ...) - one position per entry in...
+            // Full note: docs/INCIDENT_HISTORIES.md#mol-l1809-unified-selection-model-seq
             this.selectionEnabled = !!(this.config?.selection?.enabled);
             this.visibilityModel = {
                 positions: new Set(), // Position indices: 0, 1, 2, ... (one position per entry in frame data)
@@ -2256,72 +1970,13 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             this.cachedSegmentIndicesFrame = -1;
             this.cachedSegmentIndicesObjectName = null;
             this.cachedCyclicChains = null;
-            // Everything the cartoon path derives from the unrotated coordinates
-            // goes stale whenever segments do. All three caches are keyed on
-            // object|frame|n|overlay, which a live-mode replace() leaves
-            // untouched, so the key alone cannot catch a coordinate swap:
-            //   _cartoonSec   secondary structure assignment
-            //   _cartoonPair  nucleic base pairing
-            //   _ssColorSec   SS assignment behind the 'ss' color mode
-            //   _cartoonLadder / _cartoonSheet  beta ladders, and the strand
-            //                 frames built on them
-            //
-            // 🔴 ...AND KEEP SSE ONCE MADE AN EXCEPTION HERE, WHERE DROPPING
-            // THEM WAS THE WHOLE FAULT. The reasoning above is that the key -
-            // object|frame|n - cannot catch a coordinate swap, so the caches
-            // are cleared outright. That mode swapped in _topologyKey()
-            // instead, which names the object, the drawn set, the side-chain
-            // count and the position count and DELIBERATELY not the frame:
-            // that is what
-            // pinning the assignment means. A key that strong does not need the
-            // blanket clear, and the blanket clear destroys it.
-            //
-            // It mattered because _materialiseSidechains ends by calling this,
-            // and it runs EVERY FRAME - side-chain indices are reissued each
-            // time, so it cannot be skipped. So with side chains showing, the
-            // secondary structure was re-derived from every frame's geometry
-            // while the mode claimed to be holding it. Measured on
-            // _traj_1tim.pdb between two frames: three intervals moved C -> H
-            // and a fourth resubdivided, the ribbon went 1452 -> 1460 prims,
-            // and the station table refused every step because its
-            // face-to-station mapping had moved. The mode's own promise, broken
-            // by its own cache invalidation.
-            //
-            // Anything that genuinely changes the topology changes
-            // _topologyKey() and misses on the key, which is the check these
-            // caches already carry.
+            // INVARIANT: Everything the cartoon path derives from the unrotated coordinates goes stale whenever segments do.
+            // Full note: docs/INCIDENT_HISTORIES.md#mol-l2259-everything-the-cartoon-path
             {
                 this._cartoonSec = null;
                 this._cartoonSecKey = null;
-                // 🔴 THE PAIRING IS NOT CLEARED HERE, AND THAT IS THE SAME
-                // LESSON THE PARAGRAPH ABOVE RECORDS. `_materialiseSidechains`
-                // calls this EVERY FRAME, so a blanket clear re-predicts the
-                // nucleic base pairing from every frame's geometry - and a
-                // plate is emitted per PAIR, so the prim list and the station
-                // mapping follow it. Measured on _traj_1ehz.pdb with side
-                // chains showing and the positions and bonds identical on
-                // every frame: 42, 42, 42, 36, 40, 40 pairs, and 3 of 9 steps
-                // rebuilt. With the ribbon alone - where this clear does not
-                // run per frame - the same trajectory held at 42.
-                //
-                // `_cartoonPairKey` is `_topologyKey()` plus any forced
-                // pairing (see the note in cartoon/geom.js) - which names what
-                // is drawn, how it is merged and how long the array is, and
-                // never the coordinates - so anything that genuinely changes
-                // what is being drawn misses on the key by itself. What a
-                // clear here would add is exactly what must not happen: a
-                // re-prediction because the molecule MOVED.
-                //
-                // 🔴 AND THE OTHER FOUR WERE AUDITED RATHER THAN ASSUMED, which
-                // is the question to ask of anything added to this block: does
-                // this cache's own key already catch what the clear is for?
-                // `_cartoonSec`, `_cartoonLadder`, `_cartoonSheet` and
-                // `_ssColorSec` are all keyed on `secKey`, which HOLDS the
-                // coordinates - they follow the fold on purpose, and for them
-                // the clear is load-bearing for exactly the case the paragraph
-                // above names: a live replace() that swaps coordinates under an
-                // unchanged object|frame|n. Pairing was the only one in here
-                // whose answer belongs to the molecule.
+                // INVARIANT: THE PAIRING IS NOT CLEARED HERE, AND THAT IS THE SAME LESSON THE PARAGRAPH ABOVE RECORDS.
+                // Full note: docs/INCIDENT_HISTORIES.md#mol-l2296-the-pairing-is-not-cleared-h
                 this._cartoonLadder = null;
                 this._cartoonLadderKey = null;
                 this._cartoonSheet = null;
@@ -2589,28 +2244,8 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 return (CONTACT_WIDTH_A / lw) * w;
             }
 
-            // A SIDE CHAIN IS NOT A LIGAND, even though it is drawn as ligand
-            // positions so the ligand machinery can build it. TYPE_BASELINES
-            // gives 'L' a deliberately thin 0.4 - a ligand is a guest and
-            // should not out-weigh the chain it sits in - but a side chain is
-            // part of its residue, and at 0.4 it came out as a hairline hanging
-            // off a full-width backbone. This is what "side chains do not work
-            // in tube mode" looked like: they were drawn all along, just far
-            // too faint to read as part of the structure. See SIDECHAIN_WIDTH.
-            // ...AND THE BOND THAT JOINS IT TO THE BACKBONE IS PART OF IT.
-            //
-            // This asked for type 'L' as well, and the CA-CB bond is not: it
-            // runs [owner, CB], the owner is a protein position, and the
-            // segment builder takes the most restrictive of the two types - so
-            // that one link came out 'P' and took the BACKBONE's full width
-            // while every other bond in the same side chain took 0.5. Half the
-            // side chain drawn at twice the weight of the rest of it, and
-            // most visible in tube mode where the backbone is thickest.
-            //
-            // Asked through _isSidechainSegment, which is the same question
-            // the drawing and the visibility mask already ask, so the three
-            // cannot drift apart again. Contacts never reach here - type 'C'
-            // returns above.
+            // INVARIANT: A SIDE CHAIN IS NOT A LIGAND, even though it is drawn as ligand positions so the ligand machinery can build it.
+            // Full note: docs/INCIDENT_HISTORIES.md#mol-l2592-a-side-chain-is-not-a-ligand
             if (this._isSidechainSegment && this._isSidechainSegment(segInfo)) {
                 return SIDECHAIN_WIDTH;
             }
@@ -2701,21 +2336,8 @@ function initializePy2DmolViewer(containerElement, viewerId) {
          */
         _gpuWillTake(ctx, style) {
             if (this.useGPU !== true) return false;
-            // DRAW IS A 2D EFFECT, so the frame has to be a 2D one.
-            //
-            // The build-up is three layers in an illustrator's order - graphite
-            // under-drawing, colour wash, ink line - revealed along the chain by
-            // a pen whose pace follows the local curvature, and all of it is
-            // canvas compositing in cartoon/geom.js. The GPU knows nothing
-            // about it, so with the GPU on it simply drew the finished picture
-            // and the animation ran invisibly: measured 33% of the way through a
-            // build-up, the canvas held 99.5% of the finished ink.
-            //
-            // The reveal itself would port (a pen position against each
-            // instance's residue is one uniform and one comparison); the
-            // watercolour is the work - off-register washes, bleed, grain. Until
-            // someone does that, Draw takes the 2D path and hands it back when
-            // it is switched off.
+            // INVARIANT: DRAW IS A 2D EFFECT, so the frame has to be a 2D one.
+            // Full note: docs/INCIDENT_HISTORIES.md#mol-l2704-draw-is-a-2d-effect-so-the
             if (this.drawMode) return false;
             const G = window.py2dmolCartoonGPU;
             if (!G) return false;
@@ -3887,23 +3509,8 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             // here is built out of the PREVIOUS object's coordinates and thrown
             // away a moment later - see setStyle's quiet flag.
             if (this._quietStyle || this._switchQuiet) return;
-            // ...AND A SIZE NOBODY CHOSE IS THE SAME KIND OF HOLD.
-            //
-            // index.html keeps the viewer inside a `display: none` parent until
-            // a structure arrives, so the container measures nothing and
-            // parts/viewport.js sizes the canvas from config.display.size -
-            // 100x100 - and marks it provisional. The GPU painter has declined
-            // that canvas since it was written ("do not build a mesh for a size
-            // nobody chose"), which left the whole structure being painted by
-            // the 2D path instead, at the wrong size, and thrown away when the
-            // observer measures the real box a moment later. Measured on 1AOI,
-            // 1103 residues: 122 ms of a 440 ms load, for a picture that exists
-            // for one animation frame at a seventh of its final width.
-            //
-            // The flag is cleared by a REAL measurement and by nothing else,
-            // and only index.html sets it - `cssSized` is opt-in markup, so an
-            // embed and the notebook, which size the canvas themselves, never
-            // see this branch. The frame they need still gets drawn.
+            // INVARIANT: ...AND A SIZE NOBODY CHOSE IS THE SAME KIND OF HOLD.
+            // Full note: docs/INCIDENT_HISTORIES.md#mol-l3890-and-a-size-nobody-chose-i
             if (this.canvas && this.canvas.__viewportProvisional) return;
             // An auto slab follows its selection through a rotation; everything
             // below reads the planes, so it is brought up to date first.

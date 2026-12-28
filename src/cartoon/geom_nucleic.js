@@ -153,26 +153,8 @@ if (renderer.cartoonBasePlates !== false) {
         const a = rawAxis(i, j);
         if (a) axRaw.set(i, a);
     }
-    // Plain average with whichever register neighbours exist - the pair
-    // one step along each strand in opposite directions, which is the
-    // next pair UP THE SAME STEM. A terminal pair has one neighbour and
-    // is pulled halfway toward it; an interior pair has two and barely
-    // moves, which is what we want since it was already the reliable
-    // case. Weighting the neighbours below 1 recovers less and a second
-    // round recovers almost nothing more, so this stays a flat mean over
-    // at most three pairs.
-    //
-    // tests/na_axis.js scores this against the real ring-atom base
-    // planes, 98 chains / 4697 pairs:
-    //                    median    p90    mean   >30deg
-    //   stem ends     18.8->15.6  56->49  25->23  25.8->20.5%
-    //   stem interior 12.0->11.3  20->19  13->13   1.3-> 1.7%
-    //   all pairs     14.2->13.0  36->32  19->18  13.1->10.8%
-    // The ends are where it pays, which is the point. Interior pairs
-    // barely move and a few get marginally worse, pulled toward a bad
-    // neighbour - worth it for a fifth off the end-pair failures.
-    // 3A3A's worst plate, the anticodon stem's closing pair U28-A46,
-    // goes 43.9 -> 24.9 deg.
+    // INVARIANT: Plain average with whichever register neighbours exist - the pair one step along each strand in opposite directions, which is...
+    // Full note: docs/INCIDENT_HISTORIES.md#geom-nucleic-l156-plain-average-with-whichever
     const axSm = new Map();
     for (const [i, a] of axRaw) {
         const j = pairOf[i];
@@ -251,62 +233,8 @@ if (renderer.cartoonBasePlates !== false) {
         // for a difference only visible at grazing.
         const th = ribHalfT / 2;
         const half = ll / 2;
-        // SUBDIVIDED along its length. A pair rung is ~14.6 A end to
-        // end, so a half-rung spans a good fraction of the duplex; as a
-        // single quad with one mean depth it cannot sort correctly
-        // against a backbone ribbon that crosses it, and the plate
-        // showed through the ribbon. Splitting it lets each piece sort
-        // at its own depth - the same reason the ribbon itself is built
-        // from per-station strips. Cross edges are inked only at the
-        // real ends (capA/capB) so the cuts leave no internal lines.
-        // A base plate is a plain RECTANGLE: constant width from the
-        // backbone to the centre of the pair. It used to taper into the
-        // backbone, which was meant to hide the joint but read as a
-        // hexagon rather than a base. Thickness comes from the same
-        // Thick control as the ribbon, so plates and backbone are one
-        // material rather than two independently-sized things.
-        // Built in the BACKBONE's frame, not the pair's. The plate
-        // leaves along the ribbon's face normal and is as wide as the
-        // ribbon's own side vector, so its base edge lies exactly on a
-        // ribbon face - two boxes sharing a face, with no pitch-angle
-        // wedge to bury or taper away. Only valid because the face normal
-        // is solved to point at the partner; aimed the old way it would
-        // have sent rungs out sideways. Which of the slab's two faces
-        // that is depends on the sign the run settled on, so mk picks it
-        // geometrically rather than assuming t x s - see faceSign.
-        // ---- one half-rung, ONE primitive -------------------------
-        // Rewritten. Every artifact this went through - dashed edges,
-        // outlines going missing, ink drawn over the backbone - traced
-        // back to the rung being SPLIT: either into depth-sorted
-        // segments (whose strokes overwrite each other's ink, because
-        // they paint in depth order rather than in sequence) or into a
-        // fill plus a separate outline prim (which anything drawn
-        // between them could erase). One primitive has no seam to show
-        // and nothing can be inserted inside it, so ink, thickness and
-        // fill are guaranteed to stay together.
-        //
-        // Splitting was only ever there for depth sorting, and it is not
-        // needed: a rung runs from its own ribbon's FACE to the centre of
-        // the pair, so it never crosses either backbone it connects.
-        //
-        // Shape is a trapezoid: at the joint it matches the ribbon's own
-        // half-width and side vector, so the two line up exactly; by the
-        // centre it has become the plate width on the shared pair axis,
-        // so the two halves meet. The ~16 deg the helix pitch puts
-        // between those frames is spread along the rung instead of
-        // landing at either end.
-        // `res` is WHOSE HALF THIS IS. Both halves of a pair are built
-        // inside the same i/j loop, so using `i` for both made the two
-        // indistinguishable downstream: selecting one residue lit the
-        // whole rung, right across to its partner's backbone.
-        // `slot` is WHICH COLOUR THIS RUNG TOOK - the same index into
-        // `colors` its backbone residue took. Without it the GPU port
-        // has to bake the colour into the mesh, and a mesh with one
-        // baked face in it cannot be repainted from a new palette at
-        // all: every colour change on any structure with a base pair
-        // in it rebuilt the whole thing. Measured on 4UG0, 21,744 of
-        // 167,824 faces were rungs, and a colour change cost 950 ms
-        // against 30 ms for the upload it should have been.
+        // INVARIANT: SUBDIVIDED along its length.
+        // Full note: docs/INCIDENT_HISTORIES.md#geom-nucleic-l254-subdivided-along-its-length
         const mk = (base, fr, col, res, slot) => {
             const n0x = fr.t[1] * fr.s[2] - fr.t[2] * fr.s[1];
             const n0y = fr.t[2] * fr.s[0] - fr.t[0] * fr.s[2];
@@ -352,30 +280,8 @@ if (renderer.cartoonBasePlates !== false) {
                 (renderer._naTwist || (renderer._naTwist = []))
                     .push(Math.acos(c) * 180 / Math.PI);
             }
-            // SUBDIVIDED, for DEPTH. As one quad a rung carries a single
-            // sort key across ~7 A, so it cannot order correctly against
-            // everything it overlaps and rungs crossed each other wrongly.
-            // Pieces sort individually. (It also tracks the ~50 deg twist
-            // instead of flattening it.)
-            // The seams this used to leave are handled where the pieces
-            // are drawn - see the hairline stroke in the plate branch.
-            // A RUNG IS A SLAB, SO IT IS BUILT AS ONE. It used to be a
-            // flat quad with its thickness faked at paint time by
-            // dilating the outline, which cannot be right in principle:
-            // a stroke grows a shape in every direction, and a slab has
-            // thickness in exactly one. That showed as the rung spilling
-            // past the backbone at its joint and as its long edge
-            // breaking into dashes where the pieces met.
-            //
-            // Now it produces the same four corner curves the ribbon
-            // does and goes through the same painter and the same
-            // silhouette (emitSlabInk), which is what the ligand boxes
-            // taught: build the solid and let the existing machinery
-            // draw it, rather than faking the look of one.
-            //
-            // Its geometry is SIMPLER than a ribbon interval's - the
-            // centre line is straight, so there is no curve to evaluate
-            // and the concavity term oK is 0 throughout.
+            // INVARIANT: SUBDIVIDED, for DEPTH. As one quad a rung carries a single sort key across ~7 A, so it cannot order correctly against...
+            // Full note: docs/INCIDENT_HISTORIES.md#geom-nucleic-l355-subdivided-for-depth-as-on
             const nseg = subFloor(NA_PLATE_SEG);
             const Lp = []; const Lm = []; const Rp = []; const Rm = [];
             const oN = []; const oB = []; const oT = []; const oK = [];
@@ -408,34 +314,8 @@ if (renderer.cartoonBasePlates !== false) {
                 const cx2 = ncx + (midP.x - ncx) * u;
                 const cy2 = ncy + (midP.y - ncy) * u;
                 const cz2 = ncz + (midP.z - ncz) * u;
-                // Width axis turns from the backbone's own side vector
-                // to the shared pair axis. BOTH ENDS ARE FIXED: the side
-                // vector is what makes the base edge line up with the
-                // ribbon's own cross-section rather than merely lie in
-                // its plane (projecting the pair axis into that plane
-                // keeps it flush but turns it WITHIN the face, which
-                // misaligns the joint), and the pair axis is what makes
-                // the two halves meet.
-                //
-                // What is free is the RATE. The two strands' side
-                // vectors genuinely differ - the rails wind at ~59 deg
-                // to the helix axis, so neither their tangents nor
-                // their sides are antiparallel - and the turn each half
-                // makes on its way in is 46 deg at the median. Blending
-                // linearly is still most of the way through that
-                // halfway along, so the two halves of a pair meet the
-                // eye visibly rotated against each other. Easing puts
-                // the turn where the rung is buried against the
-                // backbone and leaves the visible plate flat, with
-                // u = 0 and u = 1 both untouched.
-                //
-                // SLERP, not lerp: a straight blend of two unit vectors
-                // is not a rotation, it slows in the middle and dips
-                // toward the origin, which the renormalise then turns
-                // into an uneven turn rate along the rung. ux is
-                // sign-matched to vx2 just above, so the arc is always
-                // the short one and never approaches the 180 deg
-                // degenerate case.
+                // INVARIANT: Width axis turns from the backbone's own side vector to the shared pair axis.
+                // Full note: docs/INCIDENT_HISTORIES.md#geom-nucleic-l411-width-axis-turns-from-the-ba
                 const fB = 1 - (1 - u) * (1 - u) * (1 - u);
                 let cd = Math.max(-1, Math.min(1,
                     ux * vx2 + uy * vy2 + uz * vz2));
@@ -458,21 +338,8 @@ if (renderer.cartoonBasePlates !== false) {
                 const fnm = len3(fnx, fny, fnz) || 1;
                 fnx /= fnm; fny /= fnm; fnz /= fnm;
                 const hwU = nearHW + (hw - nearHW) * u;
-                // THE END THAT MEETS THE BACKBONE IS CUT IN ITS FACE.
-                // A rung leaves the ribbon at an angle - measured, its
-                // own thickness axis sits ~62 deg from the ribbon's face
-                // normal - so a square end cut carries one corner DOWN
-                // into the slab and lifts the opposite one OUT of it. At
-                // thickness 0 the end is a line lying in the face and
-                // the joint is exact, which is why it only shows once
-                // the rung is given depth: the error is the thickness
-                // offset's component along the face normal.
-                //
-                // So at the joint the thickness offset is taken IN THE
-                // FACE PLANE - the same oblique cut a mitred ligand
-                // junction uses, for the same reason. Only the first
-                // station: everywhere else the section stays square to
-                // the rung.
+                // INVARIANT: THE END THAT MEETS THE BACKBONE IS CUT IN ITS FACE.
+                // Full note: docs/INCIDENT_HISTORIES.md#geom-nucleic-l461-the-end-that-meets-the-backb
                 let ofx = fnx; let ofy = fny; let ofz = fnz;
                 if (k === 0) {
                     const fd2 = ofx * (n0x / n0l) + ofy * (n0y / n0l)
@@ -659,22 +526,8 @@ if (renderer.cartoonBasePlates !== false) {
     }
 }
 
-// ---- OFFSCREEN REDIRECT FOR THE PENCIL PASS ------------------------
-// Grain has to apply to the structure and not the paper, and the only
-// thing that distinguishes them is COVERAGE. On the real canvas there
-// is none to read: viewer-mol fills it opaque white, so every pixel has
-// full alpha. The first version recovered coverage by comparing pixels
-// against the background colour, which meant a getImageData +
-// putImageData round trip every frame - measured 26 ms on a 518 px
-// canvas, about half the frame, and bounding the region did not help
-// because the structure fills most of the view.
-//
-// Drawing into a TRANSPARENT offscreen canvas instead gives coverage
-// for free as alpha, and the whole effect becomes GPU compositing:
-//   grain tile -> masked by the structure's alpha (destination-in)
-//              -> multiplied onto the structure (multiply)
-//              -> blitted onto the real canvas
-// Multiply with a transparent source leaves the destination untouched,
+// INVARIANT: Grain has to apply to the structure and not the paper, and the only thing that distinguishes them is COVERAGE.
+// Full note: docs/INCIDENT_HISTORIES.md#geom-nucleic-l662-grain-has-to-apply-to-the-st
 }
 
 const _NA_BASE_CODE_FAST = {

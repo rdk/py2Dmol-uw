@@ -393,21 +393,8 @@ function buildViewerState() {
             }
         }
 
-        // Create state object
-        // THE CONFIG IS BROUGHT UP TO DATE BEFORE IT IS WRITTEN.
-        //
-        // window.viewerConfig holds the values the viewer STARTED with, and
-        // saving it as-is put a stale copy of every render setting in the file
-        // beside the live one: a session showing a cartoon recorded
-        // `config.rendering.style: "tube"` next to `viewer_state.style:
-        // "cartoon"`, which reads as a bug in the file and is the first thing
-        // anyone opening it notices.
-        //
-        // It cannot simply be dropped: py2Dmol/viewer.py does
-        // `self.config = state_data["config"]` when it loads a state, so a
-        // session opened in Python takes its whole configuration from here.
-        // Made to AGREE instead - one set of values, written twice for two
-        // readers, rather than two sets that disagree.
+        // INVARIANT: Create state object THE CONFIG IS BROUGHT UP TO DATE BEFORE IT IS WRITTEN.
+        // Full note: docs/INCIDENT_HISTORIES.md#session-l396-create-state-object-the-conf
         const savedConfig = window.viewerConfig
             ? JSON.parse(JSON.stringify(window.viewerConfig)) : {};
         savedConfig.rendering = { ...savedConfig.rendering,
@@ -1200,33 +1187,8 @@ async function loadViewerState(stateData, options = {}) {
                             renderer.setFrame(0);
                         }
 
-                        // ...AND THE OBJECTS THAT WERE ON SCREEN WITH IT.
-                        // After setFrame, because the merge is built from the
-                        // frame each object is parked on and the current one's
-                        // is only settled here. Names whose objects did not
-                        // come back are dropped by setShownObjects.
-                        // ...INCLUDING AN EMPTY ONE, which is every object
-                        // switched off. Null - the default - is not written at
-                        // all, so an older session restores as it always did.
-                        // 🔴 AND null NEEDS NO RESTORING BECAUSE THE CLEAR AT
-                        // THE TOP OF THIS FUNCTION LEAVES THE RESTING STATE.
-                        // That is a dependency, so it is written down: this
-                        // used to accumulate instead, because clearAllObjects
-                        // left an empty SET - which is Multi, on, with every
-                        // object switched off - and addObject joins each new
-                        // object to a set when there is one. A session whose
-                        // reader never pressed Multi therefore came back with
-                        // every object merged. The fix is in clearAllObjects;
-                        // `tests/save_multi.py` asserts that a Clear All
-                        // leaves the Multi button OFF, which is what keeps
-                        // this line honest. Calling setShownObjects(null) here
-                        // as well was measured as a no-op and is not here.
-                        // ...and NOT ON AN APPEND, where it is the page's
-                        // own answer: the shown set is the VIEWER's, like the
-                        // camera and the slab above, and a session saved with
-                        // Multi on would switch it on for a page that never
-                        // asked - naming its own objects, so what the reader
-                        // was looking at goes off screen.
+                        // INVARIANT: ...AND THE OBJECTS THAT WERE ON SCREEN WITH IT.
+                        // Full note: docs/INCIDENT_HISTORIES.md#session-l1203-and-the-objects-that-were
                         const shownSaved = !append && stateData.viewer_state
                             && stateData.viewer_state.shown_objects;
                         if (Array.isArray(shownSaved) && renderer.setShownObjects) {

@@ -330,26 +330,8 @@ function buildAdvanced(advRows, mkRow) {
     return { cell: sw, block };
 }
 
-// ============================================================================
-// THE PANEL'S SKIN, AND WHY IT IS HERE RATHER THAN IN A STYLESHEET
-// ----------------------------------------------------------------------------
-// The Style panel's rule is "one panel, two skins" - the markup is shared and
-// each page's own CSS dresses it. That worked because it is a handful of rules
-// per shell. This panel is FORTY-SIX, and they lived in src/app/style.css and
-// nowhere else - so mounting it in a notebook gave correct markup, working
-// verbs and a 340px column of browser-default buttons.
-//
-// So the skin travels WITH the rows. `SCOPE` in front of every selector is
-// what makes it safe to inject into someone else's page: the embed passes its
-// container id (`#${id}`, the same scoping SHELL_CSS uses and for the same
-// reason), and a page that owns its whole document passes nothing.
-// 🔴 EVERY var() CARRIES ITS FALLBACK, and that is not tidiness. These rules
-// were src/app/style.css's, where `--btn-radius` and `--color-gray-300` are
-// declared on :root a hundred lines above them; viewer.html and the embed's
-// shell declare neither, so an unresolved var() is not a default - it is an
-// INVALID declaration, dropped. The Show/Hide switch came out with no border,
-// no radius and height: auto, which is a browser-default button wearing the
-// right class. Measured as `switchRadius: 0` in tests/selection_shells.py.
+// INVARIANT: THE PANEL'S SKIN, AND WHY IT IS HERE RATHER THAN IN A STYLESHEET The Style panel's rule is "one panel, two skins" - the markup...
+// Full note: docs/INCIDENT_HISTORIES.md#panel-l333-the-panel-s-skin-and-why-it
 const SELECTION_PANEL_CSS = `/* SELECTION PANEL. Sits under the right-hand buttons, beside the structure the
    tools act on, and appears only when there is a selection - with nothing
    picked every control in it is a no-op.
@@ -978,26 +960,8 @@ function installSelectionPanelCSS(scope) {
     };
 }
 
-// ============================================================================
-// THE SELECTION PANEL, ONCE (buildSelectionPanel)
-// ----------------------------------------------------------------------------
-// The same move this file already made for the Style panel, one panel along.
-// It was two hundred lines of markup in index.html and nowhere else, so the
-// notebook and the embed had `parts/selectpanel.js`'s verbs in the download and
-// no control that could reach them - the shape of gap clip, orient, focus and
-// the side chains each came back from.
-//
-// THE IDS ARE THE CONTRACT. Every verb in parts/selectpanel.js looks its own
-// DOM up by `getElementById`, so what makes them portable is that these ids are
-// the same in whichever shell mounted the panel. Renaming one here is renaming
-// it there.
-//
-// 🔴 AND THE ICONS ARE INLINE SVG, NOT A FONT. index.html loads Font Awesome
-// and `viewer.html` and the embed's shell do not, so `<i class="fa-solid
-// fa-trash-can">` is a bin on the website and an EMPTY SQUARE THAT DELETES
-// THINGS everywhere else. tests/selection_panel.py already had that rule and
-// checked it as a font family, which is the one spelling that cannot travel.
-// Three paths, ~600 bytes, and the button carries its own ink.
+// INVARIANT: THE SELECTION PANEL, ONCE (buildSelectionPanel) The same move this file already made for the Style panel, one panel along.
+// Full note: docs/INCIDENT_HISTORIES.md#panel-l981-the-selection-panel-once-b
 const ICONS = {
     copy: '<path d="M4 2h7l3 3v9H4z" fill="none" stroke="currentColor"'
         + ' stroke-width="1.4"/><path d="M2 5v9h7" fill="none"'
@@ -1067,22 +1031,8 @@ const SELECTION_PANEL_ROWS = [
         { kind: 'color', id: 'scColor',
           title: 'Colour the selected side chains',
           aria: 'Colour the selected side chains' },
-        // 🔴 THREE BUTTONS, AND EACH ONE NAMES WHAT YOU GET. This was a
-        // Show/Hide pair with a separate Plate switch beside it, and Show then
-        // meant "whichever way it was last drawn" - which on a nucleotide is
-        // the plate. So pressing Show on RNA gave you a plate, and a plate is
-        // emitted per BASE PAIR: on a tRNA 42 of 76 bases have one, on
-        // single-stranded RNA none at all. The reader pressed the button that
-        // says Show and nothing appeared, which is github.com/sokrypton/py2Dmol#28.
-        //
-        // Show is the real atoms now, which every residue has and which always
-        // draws. Plate is the schematic, offered only where one can exist.
-        // Nothing here decides between them on the reader's behalf any more.
-        //
-        // The third button is added to the SAME `pair` kind rather than a new
-        // one: the builder already loops over `buttons`, and the row wants one
-        // segmented control rather than a control plus a modifier - which is
-        // what the old arrangement was, and why the question had two shapes.
+        // INVARIANT: THREE BUTTONS, AND EACH ONE NAMES WHAT YOU GET.
+        // Full note: docs/INCIDENT_HISTORIES.md#panel-l1070-three-buttons-and-each-one
         { kind: 'pair', id: 'sidechainPair',
           aria: 'How the selected residues are drawn', buttons: [
             { id: 'sidechainShowButton', label: 'Show',

@@ -5,7 +5,7 @@ import json
 import numpy as np
 
 
-def set_slots_impl(self, *views, count=None, big=None, small=None, *, normalize_slots_fn):
+def set_slots_impl(self, *views, count=None, big=None, small=None, normalize_slots_fn):
     _normalize_slots = normalize_slots_fn
     for v in views:
         if v is not None and not isinstance(v, str):

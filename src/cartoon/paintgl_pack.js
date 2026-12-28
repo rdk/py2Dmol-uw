@@ -329,21 +329,8 @@ function createPack(host) {
                     }
                 }
             } else if (p.kind === 'stickFace' && p.q) {
-                // KEEP THE FACES THE RENDERER CULLED. `draw` is false for a face
-                // that pointed away AT THE CAPTURE VIEW, and dropping those bakes
-                // one camera into the mesh: rotate the resident model and the back
-                // of every stick is missing, because it was never uploaded. A
-                // resident mesh has to carry the whole solid and cull per frame,
-                // which is what the shader does below.
-                //
-                // Buried faces come along too and cost nothing: they are inside a
-                // closed box, so the depth buffer hides them without being asked.
-                // THE PRIM'S OWN nl (face normal . LIGHT) IS CARRIED so the
-                // normal can be oriented. A quad's winding does not say which way
-                // its face points, and for a stick that is fatal rather than
-                // cosmetic: the wrong sign makes max(0, n.L) clamp to zero, the
-                // knee is never crossed, and the side chain gets no highlight at
-                // all - which is exactly how they looked.
+                // INVARIANT: KEEP THE FACES THE RENDERER CULLED.
+                // Full note: docs/INCIDENT_HISTORIES.md#paintgl-pack-l332-keep-the-faces-the-renderer
                 faces.push({ res: residueOf(p), sc: p.sc ? 1 : 0,
                     q: p.q, c: p.c || { r: 200, g: 140, b: 60 },
                     top: (p.surf === 1) ? 0 : 1,
@@ -381,22 +368,8 @@ function createPack(host) {
                         c: p.c || { r: 200, g: 140, b: 60 }, top: 1, kAvg: 0, stick: 1,
                         stationed: p.pts ? 1 : 0,
                         surf: 6,
-                        // A JUNCTION PLATE IS NEVER INKED, because it is not inked
-                        // in the 2D pass either - and there the reason is explicit
-                        // twice over: a joint prim carries no ink curves at all,
-                        // and a leg's end cut is only stroked at a FREE end
-                        // (`if (e.end === 0 && !prim.free0) continue`), which a
-                        // junction is not. So nothing is drawn where three bonds
-                        // meet, and the legs' own sides carry the outline.
-                        //
-                        // This pass derives its edges from geometry and has no idea
-                        // what a free end is, so the plate's boundary - which lies
-                        // exactly along the legs' end cuts - came out as strokes
-                        // down the sides of the junction. At zero thickness the
-                        // plate is double-sided, so those edges are drawn whatever
-                        // way the model is turned. Hence lines at every three-way
-                        // side-chain branch. noInk vetoes the whole edge, including
-                        // where a leg claims the same one.
+                        // INVARIANT: A JUNCTION PLATE IS NEVER INKED, because it is not inked in the 2D pass either - and there the reason is explicit twice over:...
+                        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-pack-l384-a-junction-plate-is-never-in
                         noInk: 1,
                         // the junction plate goes the same way as the legs it
                         // bridges: emitted once and eye-oriented at zero thickness
@@ -413,25 +386,8 @@ function createPack(host) {
                         tan: [p.q[k][0] - p.q[0][0], p.q[k][1] - p.q[0][1], p.q[k][2] - p.q[0][2]] });
                 }
             } else if (p.kind === 'dot' && p.pA && p.rA > 0) {
-                // A LONE ATOM - a metal ion, most often - IS A BALL, and the GPU
-                // had no way to draw one: `dot` fell through to the skip list, so
-                // every ion was simply absent from the GPU frame while the 2D pass
-                // drew it. Measured on 1EHZ, {dot: 9} skipped - six magnesiums and
-                // three manganeses, gone; on the 1TF6 zinc fingers, all six zincs.
-                //
-                // ONE QUAD, TURNED TO FACE THE EYE IN THE VERTEX SHADER, with the
-                // circle and its two tones solved in the fragment. A real sphere of
-                // facets was tried first and is the wrong drawing: this renderer
-                // draws a lone atom as a flat disc with concentric bands (see
-                // fillRound), and a lit, smoothly-shaded ball put a piece of a
-                // different picture into the frame. It also cost ~50 faces an atom
-                // against this one, which is 240 of them on a capsid.
-                //
-                // The quad is emitted as a SQUARE of the ball's diameter about the
-                // centre, in projected space like every other prim, so it
-                // unprojects to a square in model space and the mesh's own
-                // machinery - bounds, depth range, visibility - all still work on
-                // it. The shader keeps only its centre and half-diagonal.
+                // INVARIANT: A LONE ATOM - a metal ion, most often - IS A BALL, and the GPU had no way to draw one: `dot` fell through to the skip list, so...
+                // Full note: docs/INCIDENT_HISTORIES.md#paintgl-pack-l416-a-lone-atom-a-metal-ion-m
                 const R = p.r;                       // pixels, at the capture depth
                 const cx = p.pA[0], cy = p.pA[1], cz = p.pA[2];
                 faces.push({ res: residueOf(p),
@@ -452,28 +408,8 @@ function createPack(host) {
                     pal: p.ci !== undefined ? p.ci * 3 : (p.plugin ? -1 : (palComplete = false, -1)),
                     colMode: 0, tan: [1, 0, 0] });
             } else if (p.kind === 'line' && p.pts && p.pts.length > 1) {
-                // A FLAT STROKE - a contact, or a bond with no box. It is not a
-                // surface and never was: the renderer draws it as a bright line of
-                // its own width, from either side, and that is annotation rather
-                // than structure. Carried whole and turned into ink instances once
-                // the geometry is in model space.
-                // ...WITH THE DEPTH BIAS AND THE ANGSTROM WIDTH, both of which
-                // this dropped. A contact's projected z carries a near-surface
-                // bias (geom.js: zBias) and the unprojection below takes it back
-                // off - except it never arrived, so `zb` was always 0 and the
-                // correction was dead code. The bias then unprojects into MODEL
-                // space as half an Angstrom toward the eye, along whichever way
-                // the view happened to be pointing when the mesh was built, and
-                // turns with the structure from then on: the contact sits right
-                // until you rotate, and snaps back the next time anything rebuilds
-                // the mesh. Which is what "the old contact moves when I add
-                // another one" is.
-                //
-                // wA went the same way, leaving the width to fall back to pixels
-                // over the capture's scale - wrong under zoom.
-                // ...A PLUGIN'S STROKE is told apart: it carries no dark border when
-                // the plugin said noInk, and its extent counts towards the depth
-                // range (see buildMeshPart) - a contact's never did and must not.
+                // INVARIANT: A FLAT STROKE - a contact, or a bond with no box.
+                // Full note: docs/INCIDENT_HISTORIES.md#paintgl-pack-l455-a-flat-stroke-a-contact-o
                 lines.push({ pts: p.pts, c: p.c || { r: 90, g: 90, b: 90 },
                     w: p.w || 1, wA: p.wA, zBias: p.zBias || 0, sel: !!p.sel,
                     noInk: !!p.noInk, plugin: !!p.plugin });

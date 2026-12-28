@@ -91,28 +91,8 @@
         _buildSavePanel(anchorEl) {
             const obj = this.currentObjectName
                 ? this.objectsData[this.currentObjectName] : null;
-            // WHAT THERE IS TO RECORD, INCLUDING THE COMBINATIONS. A
-            // trajectory can play while the view turns, and a drawing can build
-            // up while it turns - the recorders could always do both, but the
-            // panel had one button per source and no way to say "both", so the
-            // combination depended on whether Rotate happened to be on when you
-            // pressed Frames. It is a choice now, and pressing record cannot
-            // mean two things.
-            // FOUR WAYS TO PUT A TRAJECTORY AND A TURN IN ONE FILE, and the
-            // difference between them is WHO DECIDES HOW LONG IT IS:
-            //
-            //   F    the frames, played once, not turning. The trajectory
-            //        decides: N frames at the chosen rate.
-            //   R    a turn on the spot. You decide, in seconds.
-            //   FR   frames-led. Every frame is played, once, and the rotation
-            //        is fitted into however long that takes.
-            //   RF   rotation-led. The turn runs for the seconds you asked for
-            //        and the whole trajectory is fitted into it - so a long
-            //        trajectory is sampled and a short one holds frames.
-            //
-            // Which controls are worth showing follows straight from that
-            // column: Sec means something only where YOU set the length, so it
-            // is offered for R and RF and derived for the other two.
+            // INVARIANT: WHAT THERE IS TO RECORD, INCLUDING THE COMBINATIONS.
+            // Full note: docs/INCIDENT_HISTORIES.md#savepanel-l94-what-there-is-to-record-inc
             const spin = !!this.autoRotate;
             const hasFrames = !!(obj && obj.frames && obj.frames.length > 1);
             const sources = [];
@@ -162,21 +142,8 @@
                 || typeof window.py2dmolCartoonPaint === 'function';
             const svgOk = !this.drawMode && canVector;
 
-            // WRAPS. The embedded viewer's panel is 180px wide and the
-            // standalone page's column is wider; a row that wraps fits both,
-            // where a fixed layout has to pick one and hang out of the other.
-            // ONE ROW PER SUBJECT, WRAPPING FREELY. The embedded viewer's
-            // panel is 180px wide and the standalone page's column is three
-            // times that: a row that wraps fits both, and the controls simply
-            // take a second line where they have to. What must NOT be here is
-            // anything that forces a break - a spacer with flex-grow pushed the
-            // camera button to the right edge, which in the narrow panel meant
-            // a line of its own with nothing on it.
-            // THE SETTINGS AREA IS A GRID TOO, of equal cells. As a wrapping
-            // flex line the pairs packed edge to edge at whatever width each
-            // happened to be, so nothing lined up with anything above it and a
-            // row of six controls read as a paragraph. Equal cells put every
-            // field in a column.
+            // INVARIANT: WRAPS. The embedded viewer's panel is 180px wide and the standalone page's column is wider; a row that wraps fits both, where...
+            // Full note: docs/INCIDENT_HISTORIES.md#savepanel-l165-wraps-the-embedded-viewer-s
             const ROW = 'display:grid; align-items:center; gap:6px;'
                 + ' grid-template-columns:repeat(auto-fill, minmax(84px, 1fr));'
                 + ' min-width:0;';
@@ -195,26 +162,8 @@
                 } catch (e) { return false; }
             }) || '';
 
-            // ONE SIZE FOR EVERY CONTROL, AND THE PAGE DECIDES WHAT IT IS.
-            //
-            // This was a hardcoded 28, under a note saying that both pages'
-            // buttons were 28 too - which was true when it was written and
-            // stopped being true the moment the notebook's buttons went to 24.
-            // A number copied from somewhere else is a number that goes stale
-            // silently: the Capture panel's selects stood 4px taller than the
-            // Style panel's, in a column 180px wide where that reads as two
-            // different kinds of control.
-            //
-            // So it is MEASURED off the skin found above, which is the same
-            // lookup the buttons already use. 28 remains the answer for a page
-            // with no CSS at all - the standalone HTML export ships none, and
-            // every control in it is inline-styled for exactly that reason.
-            // MEASURED OFF THE ANCHOR, which is the Capture button this panel
-            // is opening from and is therefore visible by definition. Querying
-            // for the skin class instead finds #playButton first, and that is
-            // display:none whenever the object has one frame - a measured
-            // height of zero, which the guard below caught and turned back into
-            // the stale 28 it was meant to replace.
+            // INVARIANT: ONE SIZE FOR EVERY CONTROL, AND THE PAGE DECIDES WHAT IT IS.
+            // Full note: docs/INCIDENT_HISTORIES.md#savepanel-l198-one-size-for-every-control
             const H = (() => {
                 const h = anchorEl ? Math.round(anchorEl.getBoundingClientRect().height) : 0;
                 return (h >= 16 && h <= 48) ? h : 28;
@@ -250,27 +199,8 @@
 
             const p = document.createElement('div');
             p.id = 'savePanel';
-            // A GRID, THREE COLUMNS: what the row is, what it is set to, and
-            // the button that does it. Everything used to be one wrapping line
-            // per row, so the button sat wherever the settings left it - at the
-            // end of the line, halfway along, or on a line of its own - and
-            // the two rows lined up with each other only by accident. The
-            // action column is fixed at the right, so Save and the record dot
-            // are always in the same place, on top of each other, whatever is
-            // showing between.
-            // THE SAME RHYTHM AS EVERYTHING ELSE IN THE COLUMN. This box had
-            // its own numbers - 8px of padding against the style panel's 5, a
-            // 6px top margin on top of the container's own 3px gap, and 6px
-            // between rows against 3 - so it read as a different piece of
-            // furniture sitting in the same drawer. Inline, because this panel
-            // has to survive a page with no CSS at all (the standalone HTML
-            // export ships none), so the numbers are repeated here rather than
-            // inherited - but they are the same numbers.
-            //
-            // No top margin: the container spaces its children with a gap, and
-            // a margin on top of that is the gap counted twice. Where there is
-            // no gap the panel simply sits against the button that opened it,
-            // which is what "expands in place" means.
+            // INVARIANT: A GRID, THREE COLUMNS: what the row is, what it is set to, and the button that does it.
+            // Full note: docs/INCIDENT_HISTORIES.md#savepanel-l253-a-grid-three-columns-what
             p.style.cssText = 'display:grid;'
                 + ' grid-template-columns:auto minmax(0,1fr) auto;'
                 + ' gap:3px 6px; align-items:center;'
@@ -650,25 +580,8 @@
             }
             commit();
 
-            // NO SECOND NAME FOR THE SAME THING. This row used to be called
-            // Record, under a row called Video, which read as two subjects;
-            // it is the same one - the settings above, the button that uses
-            // them here - so the block is named once and this row lines its
-            // buttons up under them. With nothing recordable it is the only
-            // video row there is, and then it does say Video.
-            // THE RECORD BUTTONS GO ON THE VIDEO ROW, at the end of the
-            // controls they use. They had a row of their own called Record,
-            // which is a second name for one subject and, in a panel of
-            // wrapping rows, a line break nobody asked for. The row wraps on
-            // its own when it has to, and the button follows the settings
-            // instead of sitting under them.
-            // NO ROW WHERE THERE IS NOTHING TO RECORD. A Vid row whose only
-            // content is "you cannot" is a rule, a name and a sentence spent
-            // on an absence - and the panel is rebuilt whenever Rotate or Draw
-            // is switched on or a trajectory arrives, so the row appears the
-            // moment it can do something. The exception is a browser with no
-            // recorder at all: video is missing there for a reason worth
-            // saying, since nothing the user does will bring it back.
+            // INVARIANT: NO SECOND NAME FOR THE SAME THING.
+            // Full note: docs/INCIDENT_HISTORIES.md#savepanel-l653-no-second-name-for-the-same
             const recRow = videoRow || (!formats.length
                 ? (() => { rule(); return row('Vid'); })() : null);
             if (!recRow) {

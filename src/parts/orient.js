@@ -20,100 +20,14 @@
 // flight. That file is 6 KB minified and has no other dependencies, which is
 // what makes carrying this into an embed cheap.
 
-// ONE FLIGHT PER VIEWER, NOT ONE PER PAGE.
-//
-// This was a module-level object, so every viewer on the page shared a single
-// animation state - and the last one to press Orient took it. The symptom is
-// quiet and looks like the feature is broken rather than the state: the
-// earlier viewer stops mid-flight at whatever angle it had reached, with
-// isOrientAnimating stuck true, so it never finishes and never clears its
-// shadow cache. Found on embed.html, where two sections orient as the page
-// loads and the first one simply did not zoom.
-//
-// Held on the renderer, which is the thing a flight belongs to.
-// ============================================================================
-// THE CAMERA PATH
-// ============================================================================
-// A flight moves three things: where the camera looks (`centre`), how much it
-// takes in (`extent`), and the shape of that (`aspect`). Interpolating each of
-// them linearly is the obvious thing and it is why Orient overshot.
-//
-// 🔴 MAGNIFICATION IS 1 / EXTENT, SO A LINEAR RAMP IN EXTENT IS NOT A LINEAR
-// RAMP IN ZOOM. Going 38 A -> 8 A linearly, half the flight is spent between
-// 38 and 23 - a magnification change of 1.6x - and the remaining 2.9x arrives
-// in the second half. The picture creeps, then rushes. Zoom is MULTIPLICATIVE,
-// so the even path is the geometric one:
-//
-//     e(t) = e0 * (e1 / e0)^t
-//
-// 🔴 AND A PAN MUST BE EVEN ON THE SCREEN, NOT IN THE MOLECULE. Moving the
-// centre linearly while the extent shrinks fivefold means the last frames
-// cover five times the screen distance of the first. Together with the zoom
-// that reads as the camera swooping out and back - which is what was reported.
-//
-// Screen speed is (dc/dt) / e, so for it to be constant dc/dt must be
-// proportional to e(t). Integrating e0 * k^t gives the pan weight:
-//
-//     w(t) = (k^t - 1) / (k - 1),   k = e1 / e0
-//
-// which is the fraction of the pan completed at t. At k = 1 that is 0/0 and
-// the answer is t - with no zoom, an even pan already IS even on screen - and
-// near 1 the expression is numerically poor, hence the explicit branch.
-//
-// This is the core of Van Wijk & Nuij's smooth zoom-and-pan, minus the part
-// that also chooses the DURATION; the duration here is still the rotation's,
-// which is what keeps a flight feeling like one movement rather than two.
-// 🔴 AND `zoom` IS PART OF THE MAGNIFICATION, NOT A SEPARATE MOVEMENT.
-// _viewportScale returns `baseScale(extent, aspect) * zoom`, and orient ramped
-// the zoom LINEARLY to 1.0 while this ramped the extent geometrically. A
-// geometric ramp times a linear one is not monotonic: with the reader zoomed
-// in at 2.5 and the extent closing on a selection, the product rises, dips and
-// rises again - sudden zoom in and out, mid-flight, with each half of the
-// camera doing exactly what it was told. Caught by counting writes to
-// viewerState during one flight: extent 58, center 58, zoom 57.
-//
-// Both are multiplicative - a zoom of 2 means twice as big, exactly as half
-// the extent does - so both take the geometric path and their quotient, which
-// is what the eye sees, is geometric too.
-// ...written through core/mol.js's setViewSpan, so the extent and the aspect
-// cannot be put down separately or in two conventions. Orient measures a
-// radius and a shape; what is STORED is the half-span pair, normalised one way
-// for everybody.
-// 🔴 `frame` IS A TRAJECTORY FRAME IN THIS PROJECT, NEVER THE VIEWPORT.
-// The camera's is a VIEW SPAN. This helper was called `frame` for one
-// commit and `const frame = object.frames[currentFrame]`, eighty lines
-// below, shadowed it inside the very function that needed it - so the
-// call read `frame is not a function`, which is a shadowed binding and
-// looks nothing like a missing one. The two meanings had already been
-// mixed in `viewSpanOf`, `viewScaleMul` and `setViewTransform` before
-// they were renamed.
+// INVARIANT: ONE FLIGHT PER VIEWER, NOT ONE PER PAGE.
+// Full note: docs/INCIDENT_HISTORIES.md#orient-l23-one-flight-per-viewer-not-o
 function setViewSpanFrom(renderer, extent, aspect) {
     setViewSpan(renderer.viewerState, halfSpanOf(extent, aspect));
 }
 
-// 🔴 AND WHAT MUST BE EVEN IS THE MAGNIFICATION ITSELF, NOT ITS INGREDIENTS.
-//
-// The scale is `padding * min(w / ax, h / ay) / (2 * extent) * zoom`. Making
-// the extent geometric and the aspect linear makes each INPUT well behaved and
-// still leaves the output free to misbehave, because of the `min`: if one axis
-// grows while the other shrinks, the term that binds SWAPS part way, and the
-// minimum of a rising and a falling function rises and then falls. The picture
-// zooms in and back out with every input moving monotonically.
-//
-// So the magnification is interpolated directly - geometric between the two
-// endpoint scales - and the extent is SOLVED to produce it:
-//
-//     M(t) = M0 * (M1 / M0)^t          and      e(t) = S(a(t)) * zoom(t) / M(t)
-//
-// where S(a) = min(w / ax, h / ay). At t = 0 that returns e0 exactly and at
-// t = 1, e1, so the flight still lands where it was told. **And when the two
-// endpoints have the SAME magnification it is constant for the whole flight**
-// - a reframing that does not change the zoom no longer animates one, which
-// is the case that was reported.
-//
-// Needs the viewport, which is the one thing here that is not camera state;
-// without it this falls back to the geometric extent, which is what it did
-// before and is right whenever the aspect is not moving.
+// INVARIANT: AND WHAT MUST BE EVEN IS THE MAGNIFICATION ITSELF, NOT ITS INGREDIENTS.
+// Full note: docs/INCIDENT_HISTORIES.md#orient-l94-and-what-must-be-even-is-the
 function cameraAt(fromHalf, toHalf, fromCentre, toCentre, t, view) {
     const pos = (v, fallback) => ((v > 0) ? v : fallback);
     const h0 = { x: pos(fromHalf.x, 1), y: pos(fromHalf.y, 1) };
@@ -234,29 +148,8 @@ function orientToBestView(renderer, options) {
         renderer.reloadDrawn(true); // Load without render
     }
 
-    // WHAT TO ORIENT ON:
-    //   selection INTERSECTED WITH what is visible, or just what is visible
-    //   when nothing is selected. A hidden residue is not something you are
-    //   looking at, so it cannot pull the view towards itself either way.
-    //
-    // ASK THE MASK, NOT THE MODEL. This used to read getVisibility().positions,
-    // which is the visibility MODEL - and that field is normalised to hold
-    // every position whenever the mode is 'default'. Hide a chain (which sets
-    // .chains and leaves the mode alone) or drag a PAE box (which sets
-    // .heatmapBoxes and never touches .positions at all) and the field still said
-    // "all of them", so the first branch matched and Orient framed the whole
-    // structure. renderer.visiblePositions is the composed mask the renderer
-    // actually draws from: null means everything is visible, an empty Set
-    // means nothing is.
-    //
-    // residueSelection is a Set, or null when nothing is selected; some paths
-    // hand back an array, so normalise before asking for .size
-    // WHAT TO ORIENT ON, WHEN THE CALLER SAYS SO. opts.positions is a set
-    // handed in - parts/embed.js resolves a selector into it, so v.orient({type:
-    // 'L'}) frames the ligand - and it stands in for the live selection rather
-    // than adding to it. Without this an embed could only orient on whatever
-    // happened to be selected, which for a scripted close-up is the wrong
-    // question: it framed the PREVIOUS selection and looked plausible.
+    // INVARIANT: WHAT TO ORIENT ON: selection INTERSECTED WITH what is visible, or just what is visible when nothing is selected.
+    // Full note: docs/INCIDENT_HISTORIES.md#orient-l237-what-to-orient-on-selection
     const rawSel = (opts.positions !== undefined && opts.positions !== null)
         ? opts.positions : renderer.residueSelection;
     const picked = rawSel

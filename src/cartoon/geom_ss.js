@@ -193,42 +193,8 @@ function screwNext(a, b, c) {
     return { x: c.x + r[0], y: c.y + r[1], z: c.z + r[2] };
 }
 
-// ---- NUCLEIC TRACE SMOOTHING ------------------------------------------
-//
-// A C4' trace is not a smooth curve. The atom sits one bond out from the
-// base and the sugar pucker swings it about the glycosidic axis, so
-// consecutive C4' positions alternate in and out - and everything the
-// drawing infers from the LOCAL SCREW of that trace inherits the wobble.
-// Measured on 1BNA and 355D, the angle between consecutive predicted base
-// normals (~12 degrees on real stacked bases):
-//
-//     raw C4'              46.2 deg +/- 55.2      (the spread is the wave)
-//     smoothed, 0.5 x2     11.5 deg +/-  3.4
-//     C1' trace instead    28.4 deg +/- 16.7
-//
-// So the fix is not a different atom - a C1' trace is steadier here but
-// takes 9.3 A steps in folded RNA, and a P trace is the worst of the three
-// (2.0-2.7 A off an ideal helix against C4's 1.4-2.0) - it is to stop
-// reading a jagged path as if it were a curve.
-//
-// ONE ARRAY FOR EVERYTHING NUCLEIC. The smoothed positions feed the ribbon
-// path, the base frames, the rungs and the appended base atoms alike. The
-// sheet-flattening pass below is protein-only precisely because it moves
-// the trace and nothing else - plates read the rotated array directly and
-// would be left behind - so this moves them together instead.
-// TAUBIN, NOT A PLAIN AVERAGE. Averaging a curve shrinks it: two Laplacian
-// passes pull a duplex in by 5-6% and move every point 1.18 A, which showed
-// up as the ribbon losing a tenth of its ink and the sharp turns of a tRNA
-// rounding off. Taubin alternates a positive pass with a slightly larger
-// negative one, which removes the high-frequency wobble and puts the scale
-// back. Measured on 1BNA, base-normal turn per step and what it cost:
-//
-//     raw                46.2 deg +/- 55.2   spread 100%   moved 0.00 A
-//     laplacian 0.5 x2   11.5 deg +/-  3.4   spread  94%   moved 1.18 A
-//     taubin  x2 (this)  12.0 deg +/-  5.5   spread 100%   moved 0.30 A
-//
-// 0.6/-0.62 was tried and is unstable - it blew one rail of 1BNA back out
-// to 41 +/- 61 - so the pair is left at the textbook ratio.
+// INVARIANT: A C4' trace is not a smooth curve.
+// Full note: docs/INCIDENT_HISTORIES.md#geom-ss-l196-a-c4-trace-is-not-a-smooth
 const NA_SMOOTH_STEPS = [0.5, -0.53, 0.5, -0.53];
 
 /**
@@ -262,41 +228,8 @@ function smoothNucleicTrace(rotated, n, types, runs, scMap) {
                     z: b.z + lam * ((a.z + c.z) / 2 - b.z),
                 };
             }
-            // ...AND THE TWO ENDS TAKE THE MOVE THEY WOULD HAVE HAD.
-            //
-            // Pinning them is the obvious thing and it is the same mistake
-            // the centered tangent stencil makes at a run end (HT1_A, which
-            // exists to solve exactly this for helices). It does not show
-            // where you expect. Take an IDEAL B-DNA (r 9.0, rise 3.38,
-            // twist 36 deg) and cut it: the filter moves every interior
-            // point 0.071 A straight at the axis and nothing along it, so
-            // the pinned terminal residue is only 0.071 A behind - but its
-            // NEIGHBOUR, with one fixed point to average against, moves
-            // 0.441 A, six times too far, and lands 0.382 A off the helix.
-            // The end does not lag; it DRAGS, and the last turn of the
-            // duplex is pulled off its own axis.
-            //
-            // The move the end should have had is exact and needs no
-            // extrapolated position: a helix is homogeneous, so every point
-            // gets the same displacement in its own local frame, and one
-            // step along that frame is one turn about the helix axis - the
-            // rotation that carries the next chord onto this one. Measured
-            // on the ideal helix, transporting the neighbour's displacement
-            // that way reproduces the true end displacement to 0.0000 A at
-            // every residue, so a cut duplex smooths exactly as the uncut
-            // one did. Over 153 real chains the path turn at the seam goes
-            // 25.5 -> 30.0 deg median against an interior of 32.1: the
-            // point is not that the corner gets gentler - pinning already
-            // did that, by flattening it - but that the end now bends like
-            // the rest of the helix. Terminal base direction against real
-            // ring geometry is unchanged (19.6 -> 19.9 deg median).
-            //
-            // Reading a POSITION out of the raw trace instead - continue
-            // the screw past the end and average against that - is also
-            // exact on an ideal helix, but on a real one it is built from
-            // the three raw terminal points, which is where the pucker
-            // wobble is: it extrapolates the wobble, measured 31.8 deg at
-            // the seam, and folded the terminal interval visibly.
+            // INVARIANT: ...AND THE TWO ENDS TAKE THE MOVE THEY WOULD HAVE HAD.
+            // Full note: docs/INCIDENT_HISTORIES.md#geom-ss-l265-and-the-two-ends-take-the
             const endMove = (i, d) => {
                 const j = i + d, k = i + 2 * d;
                 if (!nuc(i) || !nuc(j) || !nuc(k)) return;
@@ -474,36 +407,8 @@ function predictBaseFrames(at, n, want, isPur, isDna, out) {
     return bf;
 }
 
-// ---- BACKBONE, PREDICTED FROM THE C-ALPHA TRACE -------------------------
-//
-// py2Dmol holds C-alphas and nothing else, but two things the cartoon needs
-// are properties of the full backbone:
-//
-//   secondary structure  DSSP reads backbone hydrogen bonds. Without them
-//                        the assignment has to be guessed from C-alpha
-//                        geometry (TM-align's make_sec, still here as
-//                        makeSec), which costs mostly strands: Q3 85% with
-//                        strand recall 73%.
-//   which way a strand faces  a strand's carbonyls point at the strand it
-//                        pairs with, so they give both the ladder pairing
-//                        and the plane the ribbon lies in. C-alpha
-//                        curvature does not - see SHEET_FRAME_RELAX.
-//
-// So the backbone is rebuilt, PULCHRA-style (Rotkiewicz & Skolnick 2008):
-// bin the local internal coordinates, look up the peptide geometry. PULCHRA
-// stores a fragment per bin and superimposes it; only C and N are needed
-// here, so this is one table read and one frame per residue - no fragment
-// library, no superposition.
-//
-// The table holds, per bin, the offsets of C(i) and N(i+1) from CA(i) in the
-// local frame of C-alphas i-1..i+2. O is not stored: the carbonyl carbon is
-// sp2, so O sits in the CA-C-N plane opposite the bisector, 1.231 A out.
-//
-// Fitted by `python tests/sheet_bench.py --fit` over half of
-// tests/natives.zip and scored on the other half: C to 0.21 A rms, N to
-// 0.17 A, the C=O direction to 8.8 deg median. Running DSSP on the result
-// reproduces DSSP on the real backbone at Q3 90.0%, strand recall 94.0%
-// (tests/ss_bench.js), against 85.3% / 72.4% for the C-alpha-only make_sec.
+// INVARIANT: py2Dmol holds C-alphas and nothing else, but two things the cartoon needs are properties of the full backbone: secondary...
+// Full note: docs/INCIDENT_HISTORIES.md#geom-ss-l477-py2dmol-holds-c-alphas-and-n
 const PEP_NB13 = 8;        // r13 bins, 0.4 A from 4.6
 const PEP_NB14 = 25;       // signed r14 bins, 0.9 A from -11
 const PEP_CO_LENGTH = 1.231;   // A, Engh & Huber
@@ -866,51 +771,13 @@ function predictBackbone(at, n, want, out, mirrored) {
     return bb;
 }
 
-// ---- SECONDARY STRUCTURE FROM THE REBUILT BACKBONE ----------------------
-//
-// Real DSSP rules (Kabsch & Sander) on the predicted backbone, following
-// pydssp's formulation:
-//
-//   H-bond   E = 0.084 * 332 * (1/r_ON + 1/r_CH - 1/r_OH - 1/r_CN) kcal/mol,
-//            bonded below -0.5, with |i - j| > 2. The amide H sits 1.01 A
-//            from N along the bisector of N->C(prev) and N->CA.
-//   helix    two consecutive n-turns, n = 4 first (alpha), then 3 and 5
-//            wherever the alpha helix has not already claimed the residue.
-//   strand   a residue in any bridge, parallel or antiparallel.
-//
-// The bridge pairs fall out of the same pass and ARE the sheet ladders, so
-// the strand frames downstream are built on real hydrogen bonding rather
-// than on a distance-and-angle guess.
-//
-// Scored against pydssp on the true backbones of tests/natives.zip: Q3 90.0%
-// with 94.0% strand recall, against 85.3% / 72.4% for the C-alpha-only
-// makeSec it replaces. See tests/ss_bench.js, which also prints what each
-// choice here costs.
-// DSSP's own cutoff is -0.5 kcal/mol. This backbone is PREDICTED, so the
-// energies carry the table's error (C to 0.21 A rms), which scatters
-// marginal bonds either side of the line - and a lost bond can cost a whole
-// strand: 1TIM chain B dropped the eighth barrel strand that chain A kept.
-// Measured over the natives, -0.4 recovers strand recall at no cost in Q3;
-// looser than that trades precision for recall and Q3 starts falling.
-// tests/ss_bench.js prints the comparison against DSSP's own -0.5.
+// INVARIANT: Real DSSP rules (Kabsch & Sander) on the predicted backbone, following pydssp's formulation: H-bond E = 0.084 * 332 * (1/r_ON...
+// Full note: docs/INCIDENT_HISTORIES.md#geom-ss-l869-real-dssp-rules-kabsch-sa
 const HB_ENERGY_CUTOFF = -0.4;
 const HB_COUPLING = 0.084 * 332;
 const HB_NH_LENGTH = 1.01;
-// 🔴 AND IT IS NOT THE BOND'S LENGTH, WHICH IS THE TEMPTING SHRINK. The energy
-// test is on O...N at 5.5 A, so a 5.5 A cell looks sufficient and is not: the
-// grid is built on C-ALPHAS, and the O and the N stand off their own alphas, so
-// a bonded pair's alphas are further apart than the bond. Measured over the 151
-// chains of tests/out/ss_truth.json, the longest C-alpha separation of an
-// ACCEPTED bond is 8.502 A - a cell smaller than that no longer guarantees the
-// pair is among the 27 neighbours, and 9.0 is that bound with a margin.
-//
-// Tried anyway, because the candidate count scales with the cell's VOLUME: at
-// 7.0 the assignment is identical over all 16,899 residues and at 6.5 it is
-// not. The identical one is luck rather than a guarantee - a pair 8.5 A apart
-// falls in adjacent 7 A cells only when it straddles the boundaries kindly - and
-// a search that is right on the fixtures and wrong on a structure nobody has
-// tried is worse than a slow one. `_DBG.hbSpan = {max: 0}` before an
-// assignment measures the bound again on anything else.
+// INVARIANT: AND IT IS NOT THE BOND'S LENGTH, WHICH IS THE TEMPTING SHRINK.
+// Full note: docs/INCIDENT_HISTORIES.md#geom-ss-l899-and-it-is-not-the-bond-s-len
 const HB_SEARCH = 9.0;      // A between C-alphas; an H-bond cannot be longer
 // Rungs to walk past the end of a detected ladder. DSSP's strand boundaries
 // are conservative and this backbone is predicted, so ladders end early and
@@ -1088,40 +955,8 @@ function assignSecondary(coords, n, positionTypes, opts) {
                 const m = Math.min(q, span - 1 - q);
                 const g = back[q];
                 if (m <= margin[g - lo]) continue;
-                // 🔴 A ROTATION MAY ADD STRUCTURE, NEVER TAKE IT AWAY.
-                //
-                // An artificial break DESTROYS evidence - it cuts the i to
-                // i+4 bonds of a helix and the continuity a ladder is read
-                // along - so a rotation that finds MORE has found what the
-                // old seam hid, and that is the whole point of rotating.
-                // A rotation that finds LESS has not disproved anything: it
-                // ran on the ring's residues ALONE, so it cannot see a bond
-                // to any other chain, and pass 0 could.
-                //
-                // That asymmetry was the bug. `ladders` was already a union
-                // across passes; `sec` was an overwrite, so a context-free
-                // pass beat a fully-informed one wherever its margin was
-                // larger - which on a SHORT ring is nearly everywhere.
-                // Measured on a 14-residue cyclic peptide bound to GABARAP:
-                // two clean five-residue strands, CEEEEECCEEEEEC, came back
-                // as CEECEECCEECCEC the moment the ring was closed. The
-                // strands are to the PARTNER, which the ring pass cannot
-                // see. Reported as the SS getting worse when Cyclic is
-                // ticked.
-                //
-                // The margin is left alone on a refusal, so a later pass
-                // that does find structure there can still take it.
-                //
-                // ...AND THE REFUSAL IS ONLY RIGHT WHEN THE PASS IS LESS
-                // INFORMED. When the ring IS the whole structure - which is
-                // the ordinary case for a cyclic peptide on its own - the
-                // rotated pass sees exactly what pass 0 saw, so a coil it
-                // reports is a real finding and refusing it throws away the
-                // correction the rotation exists to make. Measured on
-                // tests/cyclic_bench.js: refusing unconditionally costs
-                // 1.1 points of seam Q3 across 24 isolated rings, and
-                // allowing it there keeps 87.0% while the GABARAP peptide
-                // above stays whole.
+                // INVARIANT: A ROTATION MAY ADD STRUCTURE, NEVER TAKE IT AWAY.
+                // Full note: docs/INCIDENT_HISTORIES.md#geom-ss-l1091-a-rotation-may-add-structure
                 if (!ringIsWhole && sec[g] !== 'C' && res.sec[q] === 'C') continue;
                 margin[g - lo] = m;
                 sec[g] = res.sec[q];
@@ -1984,22 +1819,8 @@ function buildSheetFramesOpen(coords, n, sec, positionTypes, ladders, opts) {
         partnerOf.get(j).push(i);
     }
 
-    // --- 4. THE SHEET SURFACE ITSELF ---
-    //
-    // Steps 1-3 give each strand a smooth frame of its own, which is as far
-    // as PyMOL goes, and it is not far enough: neighbouring strands still
-    // sat 19 deg apart, which is what "the sheet is not flat" looks like.
-    //
-    // A sheet is a surface, so read the frame off the surface. For each
-    // strand residue, fit a plane through its own neighbourhood AND the
-    // neighbourhoods of the residues it hydrogen bonds to - a patch of the
-    // sheet about two rungs wide - and take the normal. Paired residues then
-    // agree because they are looking at nearly the same patch of it.
-    // Measured over the natives: the fitted normals of two paired residues
-    // agree to 4.7 deg, against 19.1 for per-residue peptide normals.
-    //
-    // Residues with too small a patch (an edge strand's tip, an isolated
-    // bridge) keep the frame from steps 1-3.
+    // INVARIANT: Steps 1-3 give each strand a smooth frame of its own, which is as far as PyMOL goes, and it is not far enough: neighbouring...
+    // Full note: docs/INCIDENT_HISTORIES.md#geom-ss-l1987-steps-1-3-give-each-strand-a
     const patch = [];
     const fitted = new Array(n).fill(null);
     const flatLocal = new Float64Array(n * 3);

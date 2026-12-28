@@ -206,22 +206,8 @@ function prepare(root, config) {
 
     const cssOwned = cc.dataset.autosize === 'css';
     const slots = [makeSlot(cc, 1)];
-    // 🔴 EVERY SLOT IS THE SAME SIZE UNLESS SOMETHING SAYS OTHERWISE, and
-    // that is the size the caller asked the VIEWER for. It used to be the
-    // display size for the structure and `heatmap.size` for the panel - two
-    // different numbers for two boxes side by side, because one of them was
-    // called small. `heatmap.size` still decides what a MAP is: the panel
-    // outside a slot, and how far a matrix is resampled on the way over
-    // (viewer.py's _map_cap). Neither of those is a box in a row of boxes.
-    // "Something" is the shell's stylesheet (`cssOwned`) or an inline size on
-    // the box itself, which makeSlot has already moved onto the body - so
-    // this only fills in what nobody stated.
-    // 🔴 AND THE MAP IS STILL CAPPED AT `heatmap.size`, 300 by default: in a
-    // box larger than that a resampled matrix is drawn up to the box, which
-    // is a hair softer than it was when the box was 300 too. The dial is
-    // `heatmap_size`; the cap is not raised with the box because the matrix
-    // is the biggest thing a notebook payload carries and doubling it is not
-    // something a size= should do quietly.
+    // INVARIANT: EVERY SLOT IS THE SAME SIZE UNLESS SOMETHING SAYS OTHERWISE, and that is the size the caller asked the VIEWER for.
+    // Full note: docs/INCIDENT_HISTORIES.md#slots-l209-every-slot-is-the-same-size
     const size = (config && config.display && config.display.size) || [300, 300];
     const sizeSlot = (s) => {
         if (cssOwned || s.body.style.width) return;
@@ -321,36 +307,8 @@ function bind(renderer, layout) {
     let wantCount = null;               // null = as many as the shell has
     const shown = new Array(N).fill(null);
     let lastSig = '';
-    // 🔴 A STRUCTURE THAT BLINKS IS NOT A STRUCTURE THAT LEFT. The empty case
-    // above - "with nothing to draw, the first slot takes the first thing
-    // there is" - is a FIRST-TIME default, and it was being re-decided on
-    // every frame. Every ingestion path empties an object before the new
-    // frames land (`existing.frames.length = 0`, then addFrame), so for the
-    // one or two frames in between there are no coordinates, and a
-    // renderer-level map - LocalFold keeps a live contact map through a whole
-    // fold - was the first thing there was. Slot 1 swapped to it and back.
-    //
-    // Reported as: when the last frame is added, after diffusion and the
-    // confidence come back, the contact map briefly replaces the structure.
-    // Measured on that sequence, sampling the slot every animation frame:
-    // structure -> contact -> structure.
-    //
-    // So the default applies while no structure has EVER been there, which is
-    // the case it was written for - a fold whose trunk has produced a map and
-    // no coordinates yet. After that slot 1 is the structure's and an empty
-    // canvas for two frames is the honest picture: it is what the reader was
-    // already looking at, with nothing in it for a moment.
-    // A host that WANTS the map first says so (`setSlots`), and that is
-    // `want[0]`, which is tested first and is how LocalFold opens a fold.
-    //
-    // 🔴 AND THE HOLD IS PER OBJECT, OR IT SWALLOWS THE CASE IT IS FOR. A
-    // reader who SWITCHES to an object with no coordinates - a trunk that has
-    // produced a map and nothing else - must still get the map first; that is
-    // a standing state, not a blink. What separates the two is which object is
-    // being drawn: a blink is the SAME object mid-update, a switch is a
-    // different one. So this remembers the object the coordinates belonged to
-    // and holds the slot only for that one. tests/slots.py already asserts the
-    // switch case and fails a hold that does not make the distinction.
+    // INVARIANT: A STRUCTURE THAT BLINKS IS NOT A STRUCTURE THAT LEFT.
+    // Full note: docs/INCIDENT_HISTORIES.md#slots-l324-a-structure-that-blinks-is-n
     let molObject = null;
 
     // 🔴 A FRAME IS NOT A STRUCTURE, AND THIS COUNTED FRAMES. The empty case

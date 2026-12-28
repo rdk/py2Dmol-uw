@@ -52,31 +52,8 @@ const STANDARD_NUCLEIC_ACIDS = new Set([
  * @param {string} type - 'P' for protein, 'D' for DNA, 'R' for RNA
  * @returns {boolean} - True if residue is connected to at least one neighbor
  */
-// WHERE THE NEIGHBOURS ARE, so nobody has to look through everything to find
-// four of them.
-//
-// isResidueConnected wants the residues in the same chain whose number is
-// within two of its own - at most four candidates - and used to find them by
-// walking the whole residue list. That is fine when a handful of residues ask.
-// 7Y7A asks 8,830 times of a list 309,602 long, twice over, which is billions
-// of comparisons and a browser that never comes back. 3J3Q never showed it
-// because a capsid is standard residues nearly all the way down, and standard
-// residues answer without asking.
-//
-// The index is cached on the array itself. Both callers build the list, sort
-// it and then only read it, so it cannot go stale underneath us; the length
-// check catches the case where someone starts.
-// ====================================================================
-// RESIDUES GROUPED BY CHAIN, THE CHAINS IN THE ORDER THE FILE GIVES THEM
-//
-// 🔴 THIS LIST IS THE FRAME'S POSITION ORDER, NOT ONLY A NEIGHBOUR LIST. It
-// used to sort chains by `localeCompare`, for the neighbour checks - and the
-// loop that builds the frame walks the same array, so a file written B then A
-// was drawn A then B. A page that counts positions in its own file's order and
-// colours by them then lands on the wrong chain. The neighbour checks need
-// nothing from the order (residuesByChainSeq looks neighbours up by chain and
-// number), so the chains keep the file's order: each at its first appearance.
-// Within a chain residues stay sorted by number, as they always were.
+// INVARIANT: WHERE THE NEIGHBOURS ARE, so nobody has to look through everything to find four of them.
+// Full note: docs/INCIDENT_HISTORIES.md#parse-l55-where-the-neighbours-are-so
 function _dedupeAltResidues(allResidues) {
     if (!allResidues || allResidues.length < 2) return allResidues;
     const seen = new Set();
@@ -2088,27 +2065,8 @@ function readCIFCols(s, from, n, wantMask, out, dropAfter, dropTest) {
 
 
 function parseMinimalCIF_light(text, keepPrefixes, maxScanPos = text.length) {
-    // SOUGHT, NOT WALKED.
-    //
-    // This is the pre-scan that finds the small metadata loops - struct_conn,
-    // chem_comp, chem_comp_bond, the assembly operators. It used to read the
-    // file from front to back, and on a capsid essentially all of that was
-    // spent on the one loop it does not want: 2.4 million _atom_site rows,
-    // each one tokenised just to learn how many tokens it had, so the walk
-    // would still be in step when the loop ended.
-    //
-    // It does not need to be in step with a loop it is not reading. The tags
-    // it wants can be found directly, and String.indexOf over the flat text is
-    // a different order of thing from a per-line walk: 242 MB in 30-70 ms per
-    // tag. So each wanted category is sought, the header block around the hit
-    // is recovered by walking BACKWARDS over the tag lines above it, and only
-    // the rows of loops actually being read are ever tokenised. The 2.4 M rows
-    // are not visited at all.
-    //
-    // Consequence worth stating: the returned list now holds ONLY the loops
-    // asked for. It used to carry a header-only entry for every other loop in
-    // the file too, and nothing ever read them - `skipped` marked those and
-    // had no consumer either.
+    // INVARIANT: SOUGHT, NOT WALKED. This is the pre-scan that finds the small metadata loops - struct_conn, chem_comp, chem_comp_bond, the...
+    // Full note: docs/INCIDENT_HISTORIES.md#parse-l2091-sought-not-walked-this-is
     const n = text.length;
     const loops = [];
     if (!keepPrefixes || !keepPrefixes.length) return loops;
@@ -2411,31 +2369,8 @@ const RESIDUE_TO_AA = {
     DSN: 'S', DTH: 'T', DTR: 'W', DTY: 'Y', DVA: 'V'
 };
 
-// CRYSTALLISATION ADDITIVES: what a structure carries because of how it was
-// GROWN rather than because of what it does.
-//
-// Buffers, cryoprotectants, precipitants and the salts that come with them.
-// They are real atoms in the file and they are not what anyone opened the
-// structure to look at: a hen lysozyme comes with a dozen sulfates, and drawn
-// beside the one inhibitor that matters they are noise with the same weight.
-//
-// A LIST OF CODES, WHICH IS A JUDGEMENT AND NOT A FACT. Everything here is
-// something these files are grown in, but a few of them are occasionally the
-// point - a sulfate IS the ligand in a sulfate transporter. So this is a
-// default and not a rule: the Filter Additives switch turns it off and every
-// atom comes back. What is DELIBERATELY ABSENT matters as much as what is
-// here, and the borderline cases are left visible on purpose:
-//
-//   PO4  phosphate is a buffer AND half of biochemistry (4HHB carries one)
-//   BCT  bicarbonate is a standard additive AND a photosystem II cofactor
-//   SPM  spermine is a DNA crystallisation additive AND biologically real
-//   C8E  a detergent, which in a porin sits where the membrane lipid would
-//   metals - a zinc or a magnesium is structural far more often than not,
-//         and they are drawn at their own size and colour precisely so they
-//         can be read. Only the alkali/halide counter-ions below go.
-//
-// Hiding a real cofactor is a worse failure than showing a sulfate, so where
-// it is a toss-up the atom stays.
+// INVARIANT: CRYSTALLISATION ADDITIVES: what a structure carries because of how it was GROWN rather than because of what it does.
+// Full note: docs/INCIDENT_HISTORIES.md#parse-l2414-crystallisation-additives-w
 const CRYSTAL_ADDITIVES = new Set([
     // precipitants and cryoprotectants
     'SO4', 'GOL', 'EDO', 'PEG', 'PG4', 'PGE', 'P6G', '1PE', '2PE', 'PE4',

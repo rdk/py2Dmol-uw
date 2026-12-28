@@ -157,22 +157,8 @@ function endPreviewOnRenderer() {
     if (wasShowing) renderer.render('selection preview end');
 }
 
-// ============================================================================
-// A RESIDUE WHOSE LETTER CHANGED FLASHES.
-//
-// A designed sequence changes frame by frame - a hunt's cycles, a trajectory
-// of mutations - and the strip used to swap the letters in silence, so the
-// one thing worth seeing (which residues moved) had to be found by reading
-// two rows against each other. Every build remembers each residue's letter by
-// object, chain and number; the next build's differences light up and fade
-// over FLASH_MS. Keyed on the residue and not the position index, because an
-// index is the renderer's and shifts when anything before it does.
-//
-// The first build after clear(), an empty strip, or a replaced object
-// instance remembers and flashes nothing: those mean the structure under the
-// strip is a different one, and every letter of a new structure is not a
-// change.
-// ============================================================================
+// INVARIANT: A RESIDUE WHOSE LETTER CHANGED FLASHES.
+// Full note: docs/INCIDENT_HISTORIES.md#seq-l160-a-residue-whose-letter-chang
 const FLASH_MS = 1500;
 let lastLetters = null;              // residue key -> letter, as last built
 const lastObjectRefs = new Map();    // object name -> objectsData[name] reference last built
@@ -823,37 +809,8 @@ function buildObjectSection(renderer, name) {
         ? new Map(Array.from(ownGroups, ([k, v]) => [k, v.map((i) => i + seqOffset)]))
         : ownGroups;
 
-    // 🔴 WHAT THE BUILD BELOW ACTUALLY READS, HASHED - not which frame it came
-    // from. The strip used to be keyed on `frameIndex`, so every step of a
-    // trajectory rebuilt it: a new canvas, a new layout, 494 cells re-measured
-    // and re-drawn, for a strip whose letters had not moved. Nothing the build
-    // reads is per-frame (grep `section.` between the guard and the end of the
-    // build: entries, boundaries, chainSequenceTypes, ligandGroups, name,
-    // hasPositionNames), and what IS per-frame - the colours and the selection
-    // - is applied by the two calls the guard makes instead.
-    //
-    // 🔴 THE KEY IS ASKED FOR SEPARATELY AND IN CONSTANT TIME. Everything
-    // above is a deterministic function of position_names, chains,
-    // residue_numbers and position_types plus `n` and the offset - the entries,
-    // their order, the boundaries and the per-chain sequence types alike - so
-    // sectionKeyOf answers the whole question from those four identities
-    // without materialising a single entry.
-    //
-    // The first version hashed every entry's chain, residue name, number, index
-    // and type, character by character. On a capsid that is 2,081,520 entries,
-    // and `mix` and `mixStr` came to 3.7% of a 12.9 s load - a cost this file
-    // introduced while removing a larger one.
-    //
-    // 🔴 IT ONLY WORKS BECAUSE addFrame SHARES THOSE ARRAYS between the frames
-    // of a trajectory (see tests/frame_share.py). Before that, every frame
-    // carried its own equal-but-distinct copies and identity would have said
-    // "different" on every step, which is the answer this key exists to avoid.
-    //
-    // 🔴 AND THE FOUR TERMS ARE NECESSARY TOGETHER AND UNFALSIFIABLE APART.
-    // Dropping any one of them leaves every gate passing, because the cases
-    // they run - a trajectory of one molecule, then a different structure -
-    // move all four at once or none. They are all here because the entries read
-    // all four, not because anything proves each one.
+    // INVARIANT: WHAT THE BUILD BELOW ACTUALLY READS, HASHED - not which frame it came from.
+    // Full note: docs/INCIDENT_HISTORIES.md#seq-l826-what-the-build-below-actuall
     return {
         name,
         object,
@@ -912,22 +869,8 @@ function showEmptyStrip(sequenceViewEl) {
     setStripEnabled(false);
 }
 
-// ============================================================================
-// 🔴 THE STRIP'S OWN BUTTONS ARE WIRED HERE, NOT BY THE APP.
-//
-// Select all, Unselect and Invert sit in the strip's header (#selectAllResidues,
-// #clearAllResidues, #invertSelection) and this file enables and disables them,
-// but their listeners were in src/app/main.js's initializeApp - so a host that
-// mounts the strip itself (the markup beside its own viewer, the renderer
-// through setCallbacks) got three buttons that greyed and un-greyed correctly
-// and did nothing when pressed, and had to write the same three handlers out
-// again. They act on the renderer `getRenderer` names, through the selection
-// setters, so a host's viewer and the website's are the same case.
-//
-// Wired once per element (a build is frequent and a second listener is a second
-// selection change), at the first build - the earliest moment a renderer can
-// exist - and on load for a page whose buttons are there before any structure.
-// ============================================================================
+// INVARIANT: THE STRIP'S OWN BUTTONS ARE WIRED HERE, NOT BY THE APP.
+// Full note: docs/INCIDENT_HISTORIES.md#seq-l915-the-strip-s-own-buttons-are
 function wireStripTools() {
     if (typeof document === 'undefined') return;
     const wire = (id, act) => {
@@ -1003,26 +946,8 @@ function setStripEnabled(on) {
     }
 }
 
-// ============================================================================
-// 🔴 THE STRIP IS A BITMAP AND ITS BOX IS FLUID NOW.
-//
-// The canvas is laid out at `width: 100%` and its backing store is sized once,
-// from the container width measured AT BUILD TIME. While the page was a fixed
-// 948px those could not disagree. Fluid, they disagree the moment anything
-// resizes - a rotated phone, a dragged window, a panel opening - and the
-// browser simply scales the bitmap into the new box: measured on a 6MRR strip,
-// the horizontal scale ran 0.75x at 320px to 2.74x at 1200 while the vertical
-// stayed exactly 1.0. That is what "the letters are squished" is.
-//
-// WIDTH ONLY, or this is an infinite loop: a rebuild sets the canvas HEIGHT
-// from the content it just laid out, which resizes this same element.
-//
-// It rebuilds through buildSequenceViewDeferred so it inherits the two things
-// a rebuild has to do - forgetPositionState() at SCHEDULE time, because the
-// canvas the pointer is over is about to be destroyed and no mouseleave will
-// ever arrive, and the rAF coalescing that stops a drag-resize rebuilding
-// every frame.
-// ============================================================================
+// INVARIANT: THE STRIP IS A BITMAP AND ITS BOX IS FLUID NOW.
+// Full note: docs/INCIDENT_HISTORIES.md#seq-l1006-the-strip-is-a-bitmap-and-it
 let sequenceWidthObserver = null;
 let sequenceObservedWidth = 0;
 function watchSequenceWidth(el) {
@@ -1188,47 +1113,8 @@ function buildSequenceViewInner() {
     // strip that showed one was describing a third of the picture.
     const currentFrameIndex = renderer.currentFrame >= 0 ? renderer.currentFrame : 0;
 
-    // IS THIS THE SAME STRIP? The sections answer it completely: which
-    // objects, which frame of each, and how many rows each came to - the
-    // last of those is what changes when side chains appear or a Copy
-    // renumbers something.
-    //
-    // It used to compare the current object's frame with the one built
-    // last, which meant that changing WHICH OBJECT IS EDITED rebuilt the
-    // whole strip - a new canvas, losing the scroll position and any
-    // element a caller was holding - to draw exactly the same rows with a
-    // different heading marked.
-    //
-    // 🔴 AND IT IS THE CONTENT, NOT THE FRAME NUMBER. `frameIndex` in this key
-    // meant every step of a trajectory was a different strip - and a
-    // trajectory's frames are the same molecule, so the rebuilt strip was
-    // letter for letter the one it replaced. sectionKeyOf keys on exactly what
-    // the build reads (see buildObjectSection); the per-frame part, which is
-    // the colouring and the selection, is what the two calls below apply.
-    // Measured on _traj_1tim.pdb, 494 residues: 1.29 ms a step, one build a
-    // step, and the strip's scroll position thrown away on each.
-    //
-    // 🔴 AND THE BOX IS AN INPUT TOO, WHICH THE DEAD GUARD WAS HIDING. The
-    // layout below divides the container's width into characters per line, so
-    // the same letters in a narrower box are a DIFFERENT strip - and while the
-    // early-out could never fire, every resize rebuilt by accident. With it
-    // alive, a resize that is not in this key leaves a bitmap of the old width
-    // stretched across the new box: tests/mobile_layout.py caught exactly that,
-    // at 0.78x, 1.40x and 2.57x. `sequenceObservedWidth` is what the resize
-    // observer already maintains, so this costs no layout read of its own.
-    // The mode is here for the same reason - it changes what the rows contain.
-    // ...and before the FIRST build there is no observer to have measured it.
-    // Left at its initial 0 the first key would name a width the strip was
-    // never laid out at, and the next call would rebuild once to correct it -
-    // harmless, and it shows up as a rebuild in tests/panel_idle.py, which is
-    // reason enough not to have it. One layout read, once, and never again:
-    // the observer owns the number from here on.
-    //
-    // 🔴 AND THE KEY IS ASKED BEFORE THE SECTIONS ARE BUILT, not after. Every
-    // term of it comes from array identities and two numbers, so it costs
-    // nothing - while BUILDING the sections to ask is 2,081,520 entry objects
-    // on a capsid and 3,348 on every step of a 9FOG trajectory, thrown away
-    // the moment the key matches.
+    // INVARIANT: IS THIS THE SAME STRIP? The sections answer it completely: which objects, which frame of each, and how many rows each came to...
+    // Full note: docs/INCIDENT_HISTORIES.md#seq-l1191-is-this-the-same-strip-the
     const shownKey = shownKeyOf(sequenceViewEl, renderer);
     if (shownKey === null) {
         wipe();
@@ -1720,24 +1606,8 @@ function buildSequenceViewInner() {
         }
     }
 
-    // ========================================================================
-    // HOW MANY LINES THE STRIP SHOWS, and 🔴 A FIXED COUNT IS THE WRONG CEILING.
-    //
-    // 32 lines is width-independent, and the number of lines a sequence needs
-    // is not: narrow the box and each line holds fewer residues, so it takes
-    // MORE lines - the strip grows exactly as the screen it has to fit gets
-    // smaller. Measured on 4HHB, the box was 294px of a 1200px desktop (35% of
-    // the viewport) and 544px on a 390px phone (64%), pinned at the 32-line
-    // ceiling the whole way down.
-    //
-    // The count is now whatever fits a quarter of the VIEWPORT, capped at 32
-    // and floored at 8, so it shrinks with the thing it has to fit in. A phone
-    // shows about 14 lines, a tall window still shows its 32, and the desktop
-    // is untouched for anything that never reached the old ceiling - 4HHB needs
-    // 17 lines and gets them. The custom scrollbar already handles whatever
-    // does not fit, so this costs scrolling and nothing else.
-    // ========================================================================
-    // HOW MANY LINES WE SHOW is the setting; the height follows from it.
+    // INVARIANT: HOW MANY LINES THE STRIP SHOWS, and A FIXED COUNT IS THE WRONG CEILING.
+    // Full note: docs/INCIDENT_HISTORIES.md#seq-l1723-how-many-lines-the-strip-sho
     const MAX_VISIBLE_LINES = 32;   // the ceiling on a tall window
     const MIN_VISIBLE_LINES = 8;    // ...below this a strip is not worth its room
     const VIEWPORT_SHARE = 0.25;
@@ -2056,29 +1926,8 @@ window.SEQ = {
         resetLetterFlashState();
         lastSequenceFrameIndex = -1;
         lastSequenceUpdateHash = null;
-        // 🔴 ...AND EVERY SET OF POSITION INDICES THIS MODULE IS HOLDING.
-        //
-        // clear() runs on viewer disposal/reset when the structure under the
-        // strip is gone (object switches go through buildView, which tracks
-        // objectsData references in lastObjectRefs to suppress flashes across
-        // replaced structures and empty strips). An index only
-        // means a residue against the structure it was taken from. The hover
-        // and the drag preview are sets of them, and neither was dropped:
-        //
-        //   * `hoverAtoms` lives here and `renderer.highlightedAtoms` lives
-        //     there, and the ONLY thing that ever took them back was a
-        //     mousemove or a mouseleave on the strip's canvas. A rebuild
-        //     DESTROYS that canvas (`innerHTML = ''`), so the mouseleave can
-        //     never arrive: the last hover stayed lit over residues that now
-        //     mean something else. Copy a selection, move the pointer up to a
-        //     chain label, and part of the old selection is still marked -
-        //     reported as an echo of past positions.
-        //   * `previewByObject` is keyed by object NAME, so a preview survives
-        //     the object that made it. That is right for a switch, where the
-        //     object is unchanged, and wrong after a CUT, which removes
-        //     residues from the source and renumbers what is left.
-        //
-        // ...through the one helper, which the rebuild calls too.
+        // INVARIANT: ...AND EVERY SET OF POSITION INDICES THIS MODULE IS HOLDING.
+        // Full note: docs/INCIDENT_HISTORIES.md#seq-l2059-and-every-set-of-position
         forgetPositionState();
     },
 

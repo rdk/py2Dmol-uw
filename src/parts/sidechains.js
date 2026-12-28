@@ -121,29 +121,8 @@
             return true;
         },
 
-        // ====================================================================
-        // A COVALENTLY BOUND LIGAND OPENS ATTACHED
-        //
-        // The file's `covale` records name a side-chain ATOM - CYS SG to a
-        // haem's CAB - and src/io/parse.js keeps them as `covalentLinks` for
-        // _materialiseSidechains to resolve. That resolution needs the atom to
-        // EXIST, which it does only while its side chain is shown, so on a
-        // structure nobody has clicked yet the bond the file declares is a bond
-        // nothing can draw: the ligand opens floating beside a ribbon with no
-        // visible attachment, which is the picture github.com/sokrypton/py2Dmol#29
-        // reported.
-        //
-        // So the residues at the ends of a DECLARED link open with their side
-        // chains out. It is a small set by construction - one residue per chain
-        // on 1A09, two on 1BBH, one on 1BJP - because it is not "residues near
-        // a ligand", which is a binding site and a different picture; it is the
-        // handful the file went out of its way to say are BONDED to one.
-        //
-        // 🔴 ONCE, AT LOAD, NOT A RULE RE-APPLIED PER FRAME. A reader who turns
-        // one of these off has said something, and a default that came back on
-        // the next frame step would be overriding them. The flag is what makes
-        // it a starting state rather than a policy, and it is on the OBJECT so
-        // a second structure loaded beside the first gets its own.
+        // INVARIANT: A COVALENTLY BOUND LIGAND OPENS ATTACHED The file's `covale` records name a side-chain ATOM - CYS SG to a haem's CAB - and...
+        // Full note: docs/INCIDENT_HISTORIES.md#sidechains-l124-a-covalently-bound-ligand-op
         _seedCovalentSidechains(object) {
             if (!object || object._covalentSeeded) return false;
             object._covalentSeeded = true;
@@ -169,30 +148,8 @@
         /** ...and take them away again. */
         hideSidechains(sel) { this._setSidechains(sel, false); return this; },
 
-        // ====================================================================
-        // AND WHAT COLOUR THEY ARE, WHICH IS A SEPARATE QUESTION
-        //
-        // The storage has been here since the selection panel was written -
-        // `obj.sidechainColor`, keyed by RESIDUE because a side-chain atom is
-        // a position only while it is drawn and its index is reissued whenever
-        // the set changes - and `src/parts/selectpanel.js` was the only thing that
-        // could reach it. Same rule as _setSidechains above, one layer along:
-        // a capability in the bundle that no interface reaches is not shipped.
-        //
-        // UNSET MEANS FOLLOW THE RESIDUE. That is what makes this worth having
-        // rather than colouring the residues: recolour a main chain and the
-        // side chains that were never given a colour of their own come with
-        // it, and the ones that were stay put. Colouring side chains by
-        // hydropathy over a backbone coloured by pLDDT is two questions on one
-        // picture, and there is no other way to ask both.
-        //
-        // ONLY THE CARBON SKELETON MOVES. Element colouring is on by default
-        // and resolves FIRST, so oxygen stays red and sulfur stays gold - the
-        // element table returns null for carbon and for a bond's midpoint, so
-        // those are the atoms that fall through to this. That is PyMOL's
-        // colour-by-element too, and `hideElements(sel)` is how you get a flat
-        // colour instead.
-        // ====================================================================
+        // INVARIANT: AND WHAT COLOUR THEY ARE, WHICH IS A SEPARATE QUESTION The storage has been here since the selection panel was written -...
+        // Full note: docs/INCIDENT_HISTORIES.md#sidechains-l172-and-what-colour-they-are-wh
 
         /**
          * Colour a selection's side chains, apart from their residues.

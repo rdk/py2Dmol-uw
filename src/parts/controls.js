@@ -100,23 +100,8 @@
                     }
 
                     this._switchToObject(newObjectName);
-                    // ...AND THE FRAME IS THE ONE THE SWITCH SETTLED ON, which
-                    // is where the two answers to this question became one.
-                    // The timeline stays where it was while several objects
-                    // are on screen, for the same reason the camera does (see
-                    // _switchToObject): both structures are in front of you
-                    // and picking which one to work on is not a request to
-                    // move anything. Alone, an object opens on its LAST frame
-                    // - the one it ended on, which for a prediction is the
-                    // answer and for a fold's first frame is the coarsest
-                    // sampler step.
-                    //
-                    // 🔴 AND THIS LINE USED TO SAY 0 AND WIN. `_switchToObject`
-                    // sets the frame and this ran straight after it, so the
-                    // last-frame rule was true of every caller except the one
-                    // a reader uses - the picker. Reported as: switching
-                    // between objects should start at the last frame, since
-                    // that is the final prediction for each object.
+                    // INVARIANT: ...AND THE FRAME IS THE ONE THE SWITCH SETTLED ON, which is where the two answers to this question became one.
+                    // Full note: docs/INCIDENT_HISTORIES.md#controls-l103-and-the-frame-is-the-one
                     const frames = (this.objectsData[newObjectName]
                         && this.objectsData[newObjectName].frames) || [];
                     const at = frames.length
@@ -159,23 +144,8 @@
 
             if (this.lineWidthSlider) {
                 this.lineWidthSlider.addEventListener('input', (e) => {
-                    // 🔴 ASK FOR THE STATION TABLE, THE WAY THICKNESS AND FLAT
-                    // DO. The width is in the full mesh signature and OUT of
-                    // the topological one (cartoon/paintgl.js) precisely so the
-                    // station path can answer it - widthScale moves each
-                    // station's halfW and nothing else - but the path is only
-                    // armed automatically for a TRAJECTORY, and a single
-                    // structure has to ask. Thickness and Flat ask from
-                    // parts/ui.js; this slider is wired here instead, and was
-                    // simply never told.
-                    // Measured by dragging every control of the Style panel on
-                    // 1TIM and counting mesh rebuilds: Width was 7 of 7 steps,
-                    // the only control in the panel that rebuilt on every one,
-                    // against 1 for Flat and 2 for Thickness - which is the
-                    // single build that MAKES the table. What the path then
-                    // draws is right: tests/station_controls.py puts a
-                    // 3 -> 5.5 width at 0.0002% of the frame against its own
-                    // 6.69% effect, the same figure thickness and flat report.
+                    // INVARIANT: ASK FOR THE STATION TABLE, THE WAY THICKNESS AND FLAT DO.
+                    // Full note: docs/INCIDENT_HISTORIES.md#controls-l162-ask-for-the-station-table-t
                     const G = window.py2dmolCartoonGPU;
                     if (G && G.setStationDraw) G.setStationDraw(true);
                     this.lineWidth = parseFloat(e.target.value);
@@ -671,22 +641,8 @@
             // Unified frame control state
             const shouldDisableFrameControls = this.overlayState.enabled || (total <= 1);
 
-            // Update play button - checkbox style (grey when off, blue when on)
-            //
-            // 🔴 THE ICON IS MUTATED, NEVER REPLACED, AND THAT IS WHAT MAKES THE
-            // BUTTON CLICKABLE WHILE IT PLAYS. This function is called from the
-            // frame-advance timer on EVERY tick - 100 ms at 1x, 25 ms at 4x -
-            // and it used to assign `innerHTML`, which destroys the <i> the
-            // pointer went down on and builds a fresh one. Chrome fires `click`
-            // only when mousedown and mouseup share a live common ancestor, so
-            // a tick landing between a human's press and release (about 100 ms,
-            // i.e. most of them) SWALLOWS THE PRESS ENTIRELY. Reported as the
-            // play button not always responding when you press it to stop, and
-            // needing several clicks - and it gets worse the faster you play,
-            // which is the tell that it is the tick and not the handler.
-            //
-            // The record button below has always done it this way (it assigns
-            // `icon.className`), which is why only Play had the fault.
+            // INVARIANT: Update play button - checkbox style (grey when off, blue when on) THE ICON IS MUTATED, NEVER REPLACED, AND THAT IS WHAT MAKES...
+            // Full note: docs/INCIDENT_HISTORIES.md#controls-l674-update-play-button-checkbo
             if (this.playButton) {
                 const icon = this.playButton.querySelector('i');
                 if (icon) {

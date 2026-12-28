@@ -65,30 +65,8 @@ function getPAEColor_DeepMind(value) {
     return { r, g, b };
 }
 
-// ============================================================================
-// WHAT A MAP IS: A BYTE CODEC AND A RAMP
-// ============================================================================
-// This panel draws an N x N matrix over residues, one BYTE per cell, and
-// everything else it does - the drag, the cells/residues crossing, the chain
-// rules, the dim mask, the selection outlines - is about that shape and not
-// about what the numbers mean. Only two things were ever PAE: how a value
-// becomes a byte, and what colour a byte is.
-//
-// `vmin`/`vmax` are that codec: a byte is the position between them, so
-// `byte = round((value - vmin) / (vmax - vmin) * 255)`. PAE is 0 - 31.875 A,
-// a sixteenth of an Angstrom a byte - and both PAE ramps clamp at 30, so the
-// top fifteen bytes are one colour. That is the behaviour there has always
-// been and it is reproduced here exactly. A MAP MAY STATE ITS OWN, along
-// with `colors` (stops) and `xlabel`/`ylabel`; all of them beat the registry
-// entry for its key, which is what makes the panel configurable without
-// editing this file. The tab's NAME is the key - see labelFor.
-//
-// `ramp` takes the DECODED value, in the map's own units, which is what lets
-// getPAEColor stay written the way it was written. It is also handed the
-// viewer's colour mode - and PAE'S RAMP IS THE ONLY ONE THAT MAY READ IT.
-// Picking the DeepMind green because the structure is coloured DeepMind-style
-// is a statement about predicted aligned error; a probability inherits none
-// of it.
+// INVARIANT: WHAT A MAP IS: A BYTE CODEC AND A RAMP This panel draws an N x N matrix over residues, one BYTE per cell, and everything else...
+// Full note: docs/INCIDENT_HISTORIES.md#heatmap-l68-what-a-map-is-a-byte-codec
 const MAP_SCALES = {
     pae: {
         label: 'PAE',
@@ -261,21 +239,8 @@ const HM_AXIS = 15;
 const HM_AXIS_CSS = 'position: absolute; font: 10px/1 system-ui, sans-serif;'
     + ' color: #666; letter-spacing: 0.02em; pointer-events: none;'
     + ' white-space: nowrap; overflow: hidden; text-overflow: ellipsis;';
-// SHAPED LIKE A BROWSER TAB: rounded on top only and no bottom border, so it
-// sits ON the plot's top edge and reads as attached to it. That says "this is
-// the one you are looking at" from the SHAPE; the pills this replaced said it
-// only through fill, which gets weaker the more tabs there are.
-// NO BAR LINE UNDER IT: the strip carried a hairline for the active tab to
-// merge into, and across a plot that is a rule drawn over the data for no
-// reason - the tab's own outline is the whole cue. The active fill is the
-// panel's white, which every shell gives the container.
-// 🔴 A TAB HAS TO LOOK LIKE ONE, WHICH MEANS A BASELINE IT BREAKS THROUGH.
-// These were a white chip on a white panel with a #dcdcdc hairline, which is
-// almost invisible - the reader could not tell there were two maps, let alone
-// which was showing. The strip now carries a bottom rule and the ACTIVE tab
-// overlaps it by a pixel (margin-bottom: -1px, no bottom border, white fill),
-// so it reads as continuous with the plot while the others sit behind the
-// line. That is the oldest tab idiom there is and it needs no colour.
+// INVARIANT: SHAPED LIKE A BROWSER TAB: rounded on top only and no bottom border, so it sits ON the plot's top edge and reads as attached to it.
+// Full note: docs/INCIDENT_HISTORIES.md#heatmap-l264-shaped-like-a-browser-tab-r
 const MAP_TAB_CSS = 'font: 11px/1 system-ui, sans-serif;'
     + ' padding: 4px 12px 6px; border: 1px solid #bcbcbc;'
     + ' border-bottom: none; border-radius: 6px 6px 0 0; margin: 0 0 -1px 0;'
@@ -772,23 +737,8 @@ class HeatmapRenderer {
             && this._sameKeys(previous, maps);
         if (same) return;
 
-        // 🔴 AND AN EMPTY SET IS THE SAME CASE, WHICH THE TEST ABOVE CANNOT
-        // SEE. `entry` is null when there are no maps at all, so `same` is
-        // false on every call and a structure with no PAE ran _selectMap,
-        // _loadMatrix and a full relayout on every frame of every trajectory -
-        // a forced layout and a canvas resize per step for a panel that is not
-        // on screen. Measured on _traj_1tim.pdb: 60 relayouts over 30 steps
-        // (setFrame asks twice - _loadFrameData and setFrame itself), 0.23 ms
-        // a step, 1.7% of the step in a sampling profile.
-        //
-        // `_emptied` rather than `!previous`, because the FIRST empty call has
-        // work to do: it is what clears a matrix left by the object before.
-        // Once the panel holds nothing, being handed nothing again is a no-op.
-        //
-        // 🔴 AND IT ASKS `previous` AS WELL AS THE FLAG, because setData()
-        // writes `this.maps` without coming through here: a direct
-        // setData(bytes) followed by setMaps({}) must still clear, and it is
-        // `previous` being non-null that says so.
+        // INVARIANT: AND AN EMPTY SET IS THE SAME CASE, WHICH THE TEST ABOVE CANNOT SEE.
+        // Full note: docs/INCIDENT_HISTORIES.md#heatmap-l775-and-an-empty-set-is-the-same
         if (!keys.length) {
             if (!previous && this._emptied) return;
             this._emptied = true;
@@ -1421,37 +1371,8 @@ class HeatmapRenderer {
         // the ones it did find at a residue index times a cell width.
         const N = this.residues || n;
 
-        // 🔴 AND THE CHAIN ARRAY HAS TO BE THIS MATRIX'S. `renderer.chains`
-        // belongs to whatever is DRAWN, and a map can be on screen while it
-        // is not: a fold's trunk shows a contact map for the sequence being
-        // folded, over an object that still holds the PREVIOUS fold - so a
-        // longer stale array was walked and its boundaries ruled across a
-        // smaller matrix. Reported as chain lines from previous objects, of
-        // a different length, bleeding through the intermediate maps.
-        //
-        // The guard below only stopped the walk running off the END of the
-        // array, which is the case where the stale one is SHORTER; a longer
-        // one indexed cleanly and drew nonsense.
-        //
-        // Unmerged, the array covers exactly the matrix's residues, so
-        // spanning it means being exactly as long; merged, it covers every
-        // source and this object starts at `off`, so the most that can be
-        // asked is that it reaches. Not a guess in either case: a boundary
-        // list that does not span the picture is not the picture's.
-        // 🔴 AND THE COUNT IS `_baseCount`, NOT `chains.length`. The chain
-        // array is per POSITION, and showing side chains APPENDS positions -
-        // so an exact comparison against its length switched the lines off
-        // for every structure with its side chains out, which is a different
-        // bug of the same size. `_baseCount` is the positions before those
-        // were materialised, which is the residue count this matrix is in.
-        // 🔴 AND THE ARRAY IS ASKED AS WELL AS THE DRAWING, because a map can
-        // be on screen before there IS a drawing: a fold's intermediate
-        // contact map is the sequence being folded, the object it opened is
-        // still empty, and the page writes that sequence's chain ids straight
-        // onto the renderer. `_baseCount()` is then 0 and the array is exactly
-        // the matrix - so asking the drawing alone took the boundaries off
-        // every intermediate map. Reported as losing the lines between chains
-        // during intermediate contact map views.
+        // INVARIANT: AND THE CHAIN ARRAY HAS TO BE THIS MATRIX'S.
+        // Full note: docs/INCIDENT_HISTORIES.md#heatmap-l1424-and-the-chain-array-has-to-b
         const merged = !!(renderer.multiState && renderer.multiState.enabled);
         const drawnResidues = renderer._baseCount
             ? renderer._baseCount() : renderer.chains.length;
@@ -1636,31 +1557,8 @@ function mountPanel(renderer, heatmapPanel, heatmapCanvas) {
 
         if (hm) {
             hm.size = size;
-            // 🔴 PAINTED NOW, NOT NEXT FRAME, BECAUSE THE LINE THAT RESIZED IT
-            // ALREADY WIPED IT. Assigning `canvas.width` resets the backing
-            // store, and this context is `alpha: false` (see the constructor),
-            // so what it resets TO is opaque BLACK - not transparent. A
-            // scheduled render paints it on the next animation frame, and
-            // between the two the panel composites as a black rectangle.
-            //
-            // Reported as the big viewer going black for a brief second when
-            // the layout switches from one slot to two. Every one of those
-            // resizes this canvas: the reveal at the start of a fold, a slot
-            // switch, a drag of the divider, a window resize. Caught on a real
-            // headed Chrome by screencasting a live fold at 30 frames a second
-            // - one frame of 592, the big slot 100% black, at the moment the
-            // trunk's contact map took it.
-            //
-            // 🔴 AND THE GAP IS A FRAME ONLY WHEN THE PAGE IS IDLE. During a
-            // fold the main thread is running inference, so the rAF that
-            // scheduleRender waits for can be hundreds of milliseconds away -
-            // which is why it reads as a second rather than a flicker, and why
-            // it shows up in LocalFold and not in a quiet page.
-            //
-            // The fix is not a paper-coloured background under the canvas, nor
-            // dropping `alpha: false`: both leave the canvas unpainted and
-            // merely change what shows through. The rule is that a canvas is
-            // never left cleared - the resize and the paint are one act.
+            // INVARIANT: PAINTED NOW, NOT NEXT FRAME, BECAUSE THE LINE THAT RESIZED IT ALREADY WIPED IT.
+            // Full note: docs/INCIDENT_HISTORIES.md#heatmap-l1639-painted-now-not-next-frame
             hm.render();
         }
     };

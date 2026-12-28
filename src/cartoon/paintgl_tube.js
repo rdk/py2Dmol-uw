@@ -9,6 +9,8 @@
 
 window.py2dmolPaintGLTube = function (_h) {
 const {
+    prepareRenderTarget, syncDirectGroupSurface, restoreExportTarget,
+    finishRenderTarget, releaseViewportOverlay, releaseDirect,
     AO_GAIN,
     APP_SHRINK_FRAMES,
     CAP_Z,
@@ -379,34 +381,8 @@ function buildTube(renderer, S, plug) {
         data[o++] = c2.x - cx; data[o++] = c2.y - cy; data[o++] = c2.z - cz;
         data[o++] = Math.max(0.02, lw * wm * 0.5);      // radius, Angstrom
         data[o++] = rA * 255; data[o++] = gA * 255; data[o++] = bA * 255;
-        // a free end gets a cap. Written out rather than through a closure
-        // built per segment, which is what it was.
-        // WHO CARRIES THE CAP AT A JOINT.
-        //
-        // The 2D pass lays a filled outline disc at every interior joint - for
-        // whichever segment is drawn FIRST there - and the neighbours' fills
-        // cover all but the outside of the elbow. That rim around every bend is
-        // the biggest single difference between the two outlines: 490 of 1TIM's
-        // 984 segment ends, 17,353 of 4UG0's 34,896.
-        //
-        // Letting BOTH segments round at a joint does not reproduce it - they
-        // fight, and print the arc across the joint that the butt cut exists to
-        // stop (measured: six times the interior marks). Only ONE may carry it.
-        //
-        // Which one does not matter, and that is what makes this portable. The
-        // two share the position, so they would draw the SAME disc - same
-        // centre, same radius, same depth - where the 2D pass has to pick the
-        // back-most because it paints in order. So the owner is simply the
-        // first segment to reach the position here: deterministic, independent
-        // of the view, and therefore no reason to rebuild when the model turns.
-        //
-        // 2 marks a joint cap, 1 a free end. They differ in depth - see uCapZ.
-        // ...AND THE CLAIM IS MADE WHETHER OR NOT THE OUTLINE WANTS IT. The
-        // owner's round FILL is what closes the elbow now that the other side
-        // is cut square there, so a joint always needs an owner; 3 is that
-        // owner with no outline arc, which is what cartoonJointCaps = false
-        // asks for. Gating the claim itself on the flag left both sides butt-
-        // cut and opened a notch at every bend.
+        // INVARIANT: a free end gets a cap. Written out rather than through a closure built per segment, which is what it was.
+        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-tube-l384-a-free-end-gets-a-cap-writt
         const isC = sg.type === 'C';
         const jointOwn = jointCaps ? 2 : 3;
         let cA = 0, cB = 0;
@@ -499,40 +475,8 @@ function buildTube(renderer, S, plug) {
         for (const dt of plug.dots) put(dt.p, dt.p, dt.rad, dt.c, dt.ink);
     }
     rad = Math.sqrt(rad) + 2;    // room for the capsule's own bulge
-    // HOW MANY SEGMENTS PER SQUARE ANGSTROM the occlusion pass should assume.
-    // Each of its taps stands for a patch of the sampling disc, and what the
-    // CPU sums over that patch is SEGMENTS - so the two only agree if the pass
-    // is told the areal density.
-    //
-    // MEASURED, THIS WAS THE THING MAKING STRUCTURES DISAGREE. It used to be
-    // count / (pi * rad^2) with rad the distance to the FARTHEST atom - an
-    // extreme, so one long loop set it for the whole structure and the density,
-    // which goes as 1/r^2, collapsed for the bulk nowhere near it. On Q5VSL9
-    // the farthest CA is 77.9 A out against an RMS radius of 35.7.
-    //
-    // Replacing the extreme with the RMS radius fixes that much, and measuring
-    // what the shader actually NEEDS says to go further. Sweeping the gain
-    // against the 2D pass on six structures from 75 to 311,880 segments, the
-    // product the shader consumes - density x gain - comes out essentially
-    // constant, while the measured density does not:
-    //
-    //     1UBQ      75 seg   required product 0.173
-    //     3CHY     127                        0.160
-    //     1TIM     492                        0.181
-    //     Q5VSL9   836                        0.187
-    //     4UG0  17,448                        0.127
-    //     3J3Q 311,880                        0.162
-    //
-    // 1.5x across the set, against 4.3x for the RMS density and 5.3x for the
-    // old one. So the measurement was contributing the variance rather than
-    // removing it, and the honest value is a constant. The occlusion estimate
-    // already responds to crowding on its own - a tap in a crowded structure
-    // hits something nearer - which is presumably why scaling it by crowding
-    // a second time overshot.
-    //
-    // tubeAOGain still multiplies this, so it stays the knob it was.
-    // HOW MANY TIMES THE INSTANCE DATA HAS BEEN BUILT, for the probes: a
-    // restore that quietly rebuilt would otherwise look identical.
+    // INVARIANT: HOW MANY SEGMENTS PER SQUARE ANGSTROM the occlusion pass should assume.
+    // Full note: docs/INCIDENT_HISTORIES.md#paintgl-tube-l504-how-many-segments-per-square
     if (typeof window !== 'undefined') {
         _DBG.tubeBuilds = (_DBG.tubeBuilds || 0) + 1;
     }
@@ -974,25 +918,8 @@ function renderTubeApp(renderer, ctx, displayWidth, displayHeight, S) {
         const dark = renderer.backgroundColor === '#000000';
         setPaper(dark ? [0, 0, 0] : [255, 255, 255], dark ? 255 : 0);
 
-        // REBUILT EVERY FRAME, and that is not a compromise. The visible list,
-        // the depth order and the occlusion shading are all decided upstream per
-        // frame, so there is no view for which last frame's instances are still
-        // right. It is one Float32Array of twelve floats per drawn segment - 480 KB
-        // at ten thousand segments - against the thousands of arc and stroke
-        // calls it replaces.
-        // REBUILT WHEN IT CHANGES, NOT EVERY FRAME.
-        //
-        // It used to be rebuilt every frame, on the reasoning that the visible
-        // list, the depth order and the occlusion shading are decided per frame
-        // upstream. Two of those three are no longer true and the third never
-        // was: the GPU sorts with a depth buffer, it computes its own occlusion
-        // from a depth prepass, and the instance data - two model-space
-        // endpoints, a radius in Angstrom, a colour and two cap flags - has
-        // never contained a single view-dependent number. Turning the model
-        // does not change one byte of it.
-        //
-        // Measured on 4UG0: 18 ms of a 26 ms frame, every frame, to arrive at
-        // the buffer that was already there.
+        // INVARIANT: REBUILT EVERY FRAME, and that is not a compromise.
+        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-tube-l979-rebuilt-every-frame-and-tha
         const tubeFast = fastMatchTubeSnap(renderer, S);
         const key = tubeFast ? tubeFast.key : tubeKeyOf(renderer, S);
         if (key === tubeTriKey) return false;

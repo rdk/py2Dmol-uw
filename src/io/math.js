@@ -33,22 +33,8 @@ function calculateMean(coords) {
     ];
 }
 
-// ============================================================================
-// 3x3 LINEAR ALGEBRA, so this file needs no library
-// ============================================================================
-// These five replaced numeric.js, a CDN script loaded on every page for one
-// routine: the SVD of a 3x3. Everything else it was used for here - a
-// transpose, two matrix products, a determinant - is four lines each.
-//
-// svd3 is the only one with any depth. It eigendecomposes the symmetric matrix
-// H^T H by cyclic Jacobi rotations, which is exact for 3x3 in a handful of
-// sweeps, and recovers U from H V S^-1. It returns {U, S, V} with H = U S V^T
-// and S descending, which is the shape numeric.svd returned, so the two call
-// sites did not have to change.
-//
-// A degenerate singular value (a flat or linear point cloud, which a structure
-// viewer meets constantly) leaves the corresponding column of U undetermined by
-// that formula; it is filled by completing the orthonormal basis instead.
+// INVARIANT: 3x3 LINEAR ALGEBRA, so this file needs no library These five replaced numeric.js, a CDN script loaded on every page for one...
+// Full note: docs/INCIDENT_HISTORIES.md#math-l36-3x3-linear-algebra-so-this
 
 /** Transpose of a 3x3. */
 function mat3T(m) {
@@ -538,50 +524,11 @@ function bestViewTargetRotation_relaxed_AUTO(coords, currentRotation, canvasWidt
                 r0[0] * r1[1] - r0[1] * r1[0]
             ];
 
-            // Construct rotation matrix
-            // Python: a_aligned = a_cent @ v, where v has eigenvectors as COLUMNS
-            //        v[:,0] = largest variance, v[:,1] = second, v[:,2] = smallest
-            //        result[i][j] = sum(a_cent[i][k] * v[k][j])
-            //
-            // Our renderer: screen_x = R[0][0]*x + R[0][1]*y + R[0][2]*z
-            //               screen_y = R[1][0]*x + R[1][1]*y + R[1][2]*z
-            //               So R[0] is x-axis direction, R[1] is y-axis direction
-            //
-            // To match Python's rotation, we need R = v^T (transpose)
-            // So if v has eigenvectors as columns, R should have them as rows
-            // R[0] = first row = first column of v = first eigenvector
-            // R[1] = second row = second column of v = second eigenvector
-            //
-            // But wait - we want to map largest variance to longest screen axis
-            // If isXLonger: R[0] should be largest variance eigenvector
-            // If !isXLonger: R[1] should be largest variance eigenvector
-            //
-            // Currently we're setting:
-            //   if isXLonger: r0 = e1 (largest), r1 = e2 (second)
-            //   if !isXLonger: r0 = e2 (second), r1 = e1 (largest)
-            //
-            // Then R = [[r0[0], r1[0], r2[0]], [r0[1], r1[1], r2[1]], [r0[2], r1[2], r2[2]]]
-            // So R[0] = r0, R[1] = r1
-            //
-            // This should be correct! But all candidates show VarX > VarY...
-            // Maybe the issue is that we're not actually using the right eigenvectors?
-            // Or maybe the variance calculation is wrong?
+            // INVARIANT: Construct rotation matrix Python: a_aligned = a_cent @ v, where v has eigenvectors as COLUMNS v[:,0] = largest variance,...
+            // Full note: docs/INCIDENT_HISTORIES.md#math-l541-construct-rotation-matrix-py
 
-            // Construct rotation matrix
-            // The renderer applies rotation as:
-            //   out.x = m[0][0]*subX + m[0][1]*subY + m[0][2]*subZ
-            //   out.y = m[1][0]*subX + m[1][1]*subY + m[1][2]*subZ
-            // So m[0] is the x-axis direction, m[1] is the y-axis direction
-            // 
-            // We want:
-            //   R[0] = x-axis direction = eigenvector we want on x-axis
-            //   R[1] = y-axis direction = eigenvector we want on y-axis
-            //   R[2] = z-axis direction = cross product
-            //
-            // So R should be:
-            //   R = [[r0[0], r0[1], r0[2]],    // Row 0 = x-axis
-            //        [r1[0], r1[1], r1[2]],    // Row 1 = y-axis
-            //        [r2[0], r2[1], r2[2]]]    // Row 2 = z-axis
+            // INVARIANT: Construct rotation matrix The renderer applies rotation as: out.x = m[0][0]*subX + m[0][1]*subY + m[0][2]*subZ
+            // Full note: docs/INCIDENT_HISTORIES.md#math-l570-construct-rotation-matrix-th
 
             const R = [
                 [r0[0], r0[1], r0[2]],

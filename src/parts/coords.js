@@ -93,21 +93,8 @@
             const C0 = window.py2dmolCartoon;
             const nucLo = C0 && C0.NUCLEIC_STEP_MIN;
             const nucHi = C0 && C0.NUCLEIC_STEP_MAX;
-            // THE TYPES OF THE FRAME BEING MATERIALISED, not the renderer's.
-            //
-            // this.positionTypes still describes the array that is being
-            // REPLACED - setCoords has not run yet - so on any load that
-            // changes the shape of the array it answers about the wrong
-            // structure. Leaving Multi with a nucleic object on screen is that
-            // case: the types were the merged array's, so index 3 of the RNA
-            // read as some protein residue of the object beside it, the base
-            // was rebuilt through the peptide's step range, localFrame failed
-            // for every one of them, and all 347 atoms were dropped in
-            // silence - the bases the user had just switched to full atoms
-            // simply were not drawn.
-            //
-            // The frame carries its own types, exactly as long as its
-            // coordinates. There is nothing to be out of step with.
+            // INVARIANT: THE TYPES OF THE FRAME BEING MATERIALISED, not the renderer's.
+            // Full note: docs/INCIDENT_HISTORIES.md#coords-l96-the-types-of-the-frame-being
             const posTypes = data.position_types || this.positionTypes || [];
             const frameAt = (i) => {
                 if (!frames.has(i)) {
@@ -242,30 +229,8 @@
                 const owner = sc.pos[row];
                 if (owner >= 0 && owner < nBase) bondsOut.push([owner, a]);
             }
-            // DISULFIDES, FOUND IN THE GEOMETRY, between the cysteines whose
-            // side chains are actually drawn.
-            //
-            // The file's own record is no use here. `_struct_conn` is parsed
-            // and its `disulf` rows reach convertParsedToFrameData, but they
-            // name atoms - chain:seq:SG - and a protein's positions are one per
-            // residue, so the lookup finds no SG and the bond is dropped in
-            // silence. Measured on 3PTB: six disulf records in, zero bonds out,
-            // every bond that reached the renderer belonging to the ligand.
-            // Detecting them here instead also covers PDB files with no SSBOND
-            // records and CIFs with no struct_conn at all.
-            //
-            // 2.5 A, and the number is not a guess. Over every SG-SG pair in
-            // the corpus the bonded ones run 1.79-2.09 A and the next pair is
-            // at 3.36 - a 1.3 A gap, so anything from 2.1 to 3.3 finds exactly
-            // the same 16 disulfides. 2.5 sits in the middle of it.
-            //
-            // ONLY BETWEEN MATERIALISED ATOMS, which is what makes "if both are
-            // enabled" fall out for free: an SG exists as a position only while
-            // its cysteine's side chain is shown, so a bond to a hidden partner
-            // has nothing to attach to and is simply not found. It is also why
-            // this is redone on every materialisation rather than stored -
-            // indices are reissued whenever the set changes, and a remembered
-            // pair would point at the wrong atoms.
+            // INVARIANT: DISULFIDES, FOUND IN THE GEOMETRY, between the cysteines whose side chains are actually drawn.
+            // Full note: docs/INCIDENT_HISTORIES.md#coords-l245-disulfides-found-in-the-geo
             const SS_MAX = 2.5;
             // idxOf is table row -> position index, which is the way round
             // needed to ask an atom its NAME: sidechainMap carries the frame
@@ -279,27 +244,8 @@
             // atoms and both are about 2 A long - so without this the feature
             // cannot be tested or inspected at all.
             const ssFound = [];
-            // 🔴 THE FILE FIRST, AND THEN NOTHING ELSE. A disulfide is a fact
-            // about the molecule, not about this frame's coordinates, and the
-            // mmCIF says so: `_struct_conn` carries disulf rows and src/io/parse.js
-            // now keeps them as RESIDUE pairs, because as atom pairs they never
-            // resolved - a protein residue is one position and there is no SG
-            // to look up.
-            //
-            // Deriving them from a 2.5 A distance is right on a still
-            // structure - over the corpus the bonded SG-SG pairs run 1.79-2.09 A
-            // and the next pair is at 3.36, so the threshold sits in a 1.3 A
-            // gap - and wrong the moment anything moves. On a 0.45 A breathing
-            // trajectory of 3PTB the count took FOUR DISTINCT VALUES IN SIX
-            // FRAMES, losing real bonds and finding them again, and the segment
-            // list, the ribbon and the sticks all moved with it. A sampler
-            // trajectory is the same fault with the volume up: its early steps
-            // are not a molecule yet.
-            //
-            // So where the file declares them, they are the answer, whole. A
-            // file that bothers to write disulf rows writes all of them, and
-            // supplementing a declared set from the geometry would put the
-            // flicker straight back.
+            // INVARIANT: THE FILE FIRST, AND THEN NOTHING ELSE.
+            // Full note: docs/INCIDENT_HISTORIES.md#coords-l282-the-file-first-and-then-not
             const ssObj = this.objectsData
                 && this.objectsData[this.currentObjectName];
             const declared = ssObj && ssObj.disulfideResidues;
@@ -353,26 +299,8 @@
             }
             this.disulfides = ssFound;
 
-            // 🔴 AND THE FILE'S OTHER COVALENT LINKS, WHICH NEED THE SAME
-            // MACHINERY AND NOT THE DISTANCE RULE. A `covale` record naming a
-            // side-chain atom - CYS SG to a haem's CAB, an inhibitor's CF to
-            // CYS 188 on 1A09 - resolves to nothing while the protein is one
-            // position per residue, so src/io/parse.js keeps it as a residue
-            // plus an atom NAME and this is where it becomes a bond.
-            //
-            // NO DISTANCE FALLBACK HERE, deliberately, where the disulfides
-            // have one. A disulfide is an SG to an SG at a length nothing else
-            // in a protein takes, so a geometric rule can find them; a covalent
-            // link is any atom to any atom at any of the lengths an ordinary
-            // contact also has, and guessing them would draw sticks through
-            // every bound ligand in the corpus. What is not declared is not
-            // drawn.
-            //
-            // ONLY BETWEEN MATERIALISED ATOMS, the same rule the disulfides
-            // get for free: an end naming a side-chain atom exists only while
-            // that side chain is shown, and a link with one end missing is not
-            // half a bond, it is no bond. An end with NO atom name is a ligand
-            // atom, which is a position whether anything is shown or not.
+            // INVARIANT: AND THE FILE'S OTHER COVALENT LINKS, WHICH NEED THE SAME MACHINERY AND NOT THE DISTANCE RULE.
+            // Full note: docs/INCIDENT_HISTORIES.md#coords-l356-and-the-file-s-other-covalen
             const links = ssObj && ssObj.covalentLinks;
             if (links && links.length) {
                 // (residue, atom name) -> the position it materialised as
@@ -500,45 +428,14 @@
                 this._updateEntropyOptionVisibility();
             }
 
-            // Mark colors as needing update when coordinates change
-            //
-            // 🔴 ...AND REMEMBER WHETHER ANYONE ELSE HAD ALREADY ASKED. The
-            // colours do not read a coordinate - every mode resolves from
-            // chains, names, pLDDTs, entropy or the palette - so a frame step
-            // of a trajectory recomputes an array identical to the one it
-            // replaces. Measured on _traj_9fog.pdb: 9 of 10 steps, 1.1 ms a
-            // step of a 4.2 ms step.
-            //
-            // The recompute at the end of this function can therefore be
-            // skipped when nothing the colours DO read has moved - but only
-            // when the flag was raised HERE and not by the colourblind toggle,
-            // an element edit, a mode switch or a reset, which have their own
-            // reasons and no key of ours would see. Reading it before setting
-            // it is what tells the two apart, and it needs no cooperation from
-            // any of those sites: a new one that sets the flag is HARD by
-            // default, which is the safe polarity.
+            // INVARIANT: Mark colors as needing update when coordinates change ...AND REMEMBER WHETHER ANYONE ELSE HAD ALREADY ASKED.
+            // Full note: docs/INCIDENT_HISTORIES.md#coords-l503-mark-colors-as-needing-updat
             const colorsAskedElsewhere = this.colorsNeedUpdate;
             this.colorsNeedUpdate = true;
             this.plddtColorsNeedUpdate = true;
 
-            // THE CACHES BELONG TO ONE OBJECT, and nothing said so.
-            //
-            // _setDataField falls back to the last array it saw whenever the
-            // frame does not carry one, which is right WITHIN an object - a
-            // trajectory writes chains on frame 0 and omits them after - and
-            // wrong the moment the object changes. The only guard was
-            // `length === n`, so two objects of the SAME LENGTH inherit each
-            // other's: load a 60-residue two-chain complex, switch to a
-            // 60-residue single-chain model that carries no chains of its own,
-            // and it is drawn as two chains, coloured by a chain break that is
-            // not in it. Every field routed through here does it - plddts,
-            // types, names, residue numbers, atoms and elements alike.
-            //
-            // So the run of calls below is one object's, and the caches are
-            // dropped when that object is not the one they were filled for.
-            // Here rather than inside _setDataField, because the seven calls
-            // share the decision: the first would flip the owner and the other
-            // six would then read the stale arrays as if they belonged.
+            // INVARIANT: THE CACHES BELONG TO ONE OBJECT, and nothing said so.
+            // Full note: docs/INCIDENT_HISTORIES.md#coords-l524-the-caches-belong-to-one-obj
             if (this._dataCacheObject !== this.currentObjectName) {
                 this._dataCacheObject = this.currentObjectName;
                 this.cachedPlddts = null;
@@ -626,21 +523,8 @@
                 }
             }
 
-            // ...keyed by SOURCE AND CHAIN when several objects are merged, so
-            // 🔴 THE CHAIN TABLES ARE NOT A FUNCTION OF THE COORDINATES, and
-            // this whole section was rebuilt on every setCoords - which is
-            // every frame of a trajectory. It walks the positions twice with a
-            // string chain key per position, allocates `perChainIndices` and
-            // (with more than one object loaded) `_chainColorKeys` at full
-            // length, and builds the chain index map from a Set and a sort per
-            // object. On a 3,348-position tube step the profile put 6% of the
-            // frame in _buildChainIndexMap and chainKeyAt alone.
-            //
-            // What it reads: the chains array, the position types, the source
-            // grouping, which objects are loaded and which one is current. A
-            // trajectory changes none of them - it hands the same arrays to
-            // every frame - so the tables are keyed on those by IDENTITY and
-            // rebuilt when one of them is a different array.
+            // INVARIANT: ...keyed by SOURCE AND CHAIN when several objects are merged, so THE CHAIN TABLES ARE NOT A FUNCTION OF THE COORDINATES, and...
+            // Full note: docs/INCIDENT_HISTORIES.md#coords-l629-keyed-by-source-and-chain
             const __groupsNow = this.sourceGroups();
             const __msNow = (this.multiState && this.multiState.enabled
                 && this.multiState.sourceNames)
@@ -657,23 +541,8 @@
                 || this._chainTablesMs !== __msNow
                 || !this.perChainIndices || this.perChainIndices.length !== n;
             if (__chainsFresh) {
-                // 🔴 AND THE TABLES ARE EMPTIED INSIDE THE GUARD, NOT ABOVE IT.
-                // These two lines stood before the freshness test, so EVERY
-                // setCoords wiped them and only a fresh frame filled them in
-                // again - which is fine while every frame is fresh, and is a
-                // silent failure the moment one is not. A held mesh makes frames
-                // that are not: with the tables held across a step, the map was
-                // cleared and never rebuilt, every chainIndexMap.get missed,
-                // and getAtomColor fell through to `colorArray[0]`. Ten chains
-                // of a nucleosome all came out the same green. Measured on
-                // _traj_1aoi.pdb: ten distinct segment colours before a
-                // playback and one after, with chainKeyAt still answering
-                // 'A', 'B', 'E', 'H' correctly the whole time - the keys were
-                // never the problem, the map they were looked up in was empty.
-                //
-                // A cache that is CLEARED outside the test that refills it is
-                // not a cache; it is a way of losing data on the exact path the
-                // test was added to make fast.
+                // INVARIANT: AND THE TABLES ARE EMPTIED INSIDE THE GUARD, NOT ABOVE IT.
+                // Full note: docs/INCIDENT_HISTORIES.md#coords-l660-and-the-tables-are-emptied-i
                 this.chainIndexMap = new Map();
                 // Track which chains contain only ligands (no P/D/R atoms)
                 this.ligandOnlyChains = new Set();
@@ -751,21 +620,8 @@
                 // No longer need polymerPositionIndices - all positions are treated the same
                 // (One position = one position, no distinction between polymer/ligand)
 
-                // WHERE EACH RESIDUE SITS ALONG ITS CHAIN, and how long that
-                // chain is - one walk, because the second answer falls out of the
-                // first. The index counts 0, 1, 2... along each chain, so the
-                // rainbow's range for that chain is 0 to the last index it handed
-                // out; it was recomputed by a second pass over every position that
-                // could only ever arrive at the same two numbers, and both passes
-                // built a chain key per position to do it.
-                //
-                // A MERGED VIEW RAMPS EACH SOURCE ON ITS OWN - each frame of a
-                // trajectory, or each object, running its own blue-to-red rather
-                // than taking a slice of one ramp spread over the lot. Two copies
-                // of the same protein should look like two copies of it. So the
-                // count along a chain restarts at each source, and the scales are
-                // kept per source; with one source they are kept per chain, and
-                // the other table is left null so nothing reads the wrong one.
+                // INVARIANT: WHERE EACH RESIDUE SITS ALONG ITS CHAIN, and how long that chain is - one walk, because the second answer falls out of the first.
+                // Full note: docs/INCIDENT_HISTORIES.md#coords-l754-where-each-residue-sits-alon
                 this.perChainIndices = new Array(n);
                 const chainIndices = Object.create(null);        // running count, per chain
                 const groups = this.sourceGroups();
@@ -833,32 +689,8 @@
                 this.rotatedCoords = rc;
             }
 
-            // Check if we can reuse cached segment indices (bonds don't change within a frame)
-            // ...AND THE ARRAY IT WAS BUILT FROM, by identity. The frame and
-            // the object name do not describe the coordinate array once
-            // several objects can be merged into it, or once side chains can
-            // be appended to it: both leave that pair unchanged. Every path
-            // that replaces the array does build a NEW one (see
-            // _loadDataIntoRenderer), so a pointer comparison is exact - and
-            // it cannot be forgotten the way an explicit invalidation can.
-            //
-            // The explicit invalidations stay: they are for the other
-            // direction, where the array is the same and the segments are not
-            // - a contact added, a bond list changed, the backbone hidden.
-            // 🔴 AND CONNECTIVITY IS STILL INFERRED FROM A DISTANCE, which is
-            // what Keep SSE used to paper over. 5.0 A between protein alpha
-            // carbons, with no hysteresis, so a pair sitting near the threshold
-            // crosses it as the structure breathes: measured on a 3,348-residue
-            // trajectory the segment count goes 3336 -> 3337 -> 3336, twice
-            // every fifteen frames. The ribbon visibly breaks and rejoins, the
-            // face list changes, this cache misses and the frame rebuilds.
-            //
-            // Keep SSE asserted "these frames are one molecule moving" and let
-            // the cache outlive the frame on that promise. It was REMOVED, and
-            // the threshold it was covering for is the thing to fix: hysteresis
-            // on the bond test, which needs no flag and no mode. The whole of
-            // that argument, with the measurements and the dead ends, is in
-            // docs/FRAME_STABILITY.md - read it before rebuilding any of it.
+            // INVARIANT: Check if we can reuse cached segment indices (bonds don't change within a frame) ...AND THE ARRAY IT WAS BUILT FROM, by identity.
+            // Full note: docs/INCIDENT_HISTORIES.md#coords-l836-check-if-we-can-reuse-cached
             const segmentCacheHolds = this.cachedSegmentIndicesCoords === this.coords
                 && this.cachedSegmentIndicesFrame === this.currentFrame
                 && this.cachedSegmentIndicesObjectName === this.currentObjectName;
@@ -914,35 +746,8 @@
                 // has always meant. The rule is ligandBondRule there, so
                 // tests/loaders.js asks the question this asks.
                 const ligandRule = ligandBondRule(this.positionElements, cutoffs);
-                // 🔴 A CHAIN BREAK IS A FACT ABOUT THE SEQUENCE, NOT A DISTANCE.
-                //
-                // Residue i is bonded to i+1 because they are consecutive in a
-                // chain. The distance test exists to catch the case where they
-                // are NOT consecutive - missing density, an unmodelled loop -
-                // and the residue NUMBERING already names that: a gap in the
-                // numbering is the break, and it says so whatever the atoms are
-                // doing.
-                //
-                // Deciding it from geometry instead is wrong exactly where the
-                // geometry is not a molecule yet. On the x_t track of a sampler
-                // trajectory (tests/make_traj.py --diffusion) every one of the
-                // 127 consecutive CA-CA distances at step 0 is over the 5.0 A
-                // line, so the chain shatters into 128 pieces and the first four
-                // steps draw no cartoon at all; the segment count then takes ten
-                // distinct values over sixteen steps and every step is a full
-                // rebuild.
-                //
-                // OFF BY DEFAULT, and the reason is the same as everywhere else
-                // here: it changes what is drawn, so it is measured and opted
-                // into rather than assumed. renderer.sequenceConnectivity, or
-                // config.cutoffs.chainbreak = 'sequence'.
-                //
-                // 🔴 AND IT FALLS BACK PER PAIR, not per structure. A file with
-                // no usable numbering - a synthetic trace, a format that drops
-                // it - would otherwise bond its whole chain into one line
-                // regardless of what the coordinates say. Where either number
-                // is missing, that pair is decided by distance exactly as
-                // before.
+                // INVARIANT: A CHAIN BREAK IS A FACT ABOUT THE SEQUENCE, NOT A DISTANCE.
+                // Full note: docs/INCIDENT_HISTORIES.md#coords-l917-a-chain-break-is-a-fact-abou
                 const bySequence = this.sequenceConnectivity === true
                     || cutoffs.chainbreak === 'sequence';
                 const resNums = this.residueNumbers;

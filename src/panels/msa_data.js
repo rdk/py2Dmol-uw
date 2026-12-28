@@ -306,22 +306,8 @@ const _py2dmolMsaData = (function () {
 
         const sequences = [{ name: 'query', sequence: querySequence }];
 
-        // THE PAIRED BLOCK, built the way AlphaFold builds it
-        // (`model/msa_pairing.py: create_paired_features`). Four rules, and
-        // each of them changes the picture:
-        //
-        //  1. A species has to appear in AT LEAST TWO chains, not in all of
-        //     them - on three chains a species in two of them still pairs, and
-        //     the third gets a row of gaps.
-        //  2. Within a species, rows pair IN FILE ORDER - the first hit of a
-        //     species in one chain against the first in the other - and the
-        //     block is cropped to the smallest number of hits any chain that
-        //     HAS the species contributed, at most MAX_HITS_PER_SPECIES.
-        //  3. Species appearing in more chains rank first.
-        //  4. Inside that, rows rank by the PRODUCT of their positions in each
-        //     chain's own file, ascending, so a pair that is near the top of
-        //     both alignments comes before one that is near the top of one.
-        //     A chain with no hit for the species contributes 1.
+        // INVARIANT: THE PAIRED BLOCK, built the way AlphaFold builds it (`model/msa_pairing.py: create_paired_features`).
+        // Full note: docs/INCIDENT_HISTORIES.md#msa-data-l309-the-paired-block-built-the
         const MAX_HITS_PER_SPECIES = 600;   // AlphaFold's own default
         const perChainSpecies = parts.map((part) => rowsBySpecies(rowsWithoutQuery(part.paired)));
         const pairedRows = new Set();

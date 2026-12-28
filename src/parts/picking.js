@@ -55,22 +55,8 @@
             // the canvas both fall back to. See _pickIndex.
             const rectW = rect.width; const rectH = rect.height;
             let candSeg = null; let candPt = null; let candNa = null;
-            // 🔴 THE INDEX IS EARNED BY THE SECOND PICK OF A PROJECTION, and
-            // that is not a tuning detail - without it this is a REGRESSION on
-            // the very structure it was written for.
-            //
-            // The index is keyed on screenFrameId, which bumps on every drawn
-            // frame. Building it walks every position and every segment: 146 ms
-            // on a 2,081,520-position capsid, against 44 ms for the scan it
-            // replaces. So one pick per projection - which is exactly what
-            // hovering over a view that is auto-rotating gives you, a new frame
-            // between every mouse move - would build an index, use it once,
-            // and throw it away, three times slower than scanning.
-            //
-            // Counting picks per projection separates the two cases with no
-            // guessing: a still view being hovered picks many times against one
-            // projection and the build is repaid on the second pick; a moving
-            // view picks once per projection and never builds at all.
+            // INVARIANT: THE INDEX IS EARNED BY THE SECOND PICK OF A PROJECTION, and that is not a tuning detail - without it this is a REGRESSION on...
+            // Full note: docs/INCIDENT_HISTORIES.md#picking-l58-the-index-is-earned-by-the-s
             if (this._pickFid !== fid) {
                 this._pickFid = fid;
                 this._pickRuns = 1;

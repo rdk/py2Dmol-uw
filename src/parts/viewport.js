@@ -38,30 +38,8 @@ function setupViewport(containerElement, config) {
     const canvasContainer = containerElement.querySelector('#canvasContainer');
     const viewerWrapper = containerElement.querySelector('#viewerWrapper');
 
-    // ====================================================================
-    // 🔴 AN INLINE WIDTH IS A WIDTH NO STYLESHEET CAN OVERRIDE, AND THAT IS
-    // WHY THIS PAGE COULD NOT BE MADE RESPONSIVE IN CSS.
-    //
-    // `canvasContainer.style.width = ...` is an inline style. No media
-    // query, no container query and no amount of specificity beats one -
-    // only `!important` does. So every responsive rule written against
-    // #canvasContainer lost to an attribute this function had already set,
-    // and the failure looks like a media query that is not matching.
-    //
-    // A page that sizes its own viewer SAYS SO, on the container, and then
-    // this writes nothing and CSS owns the box. The ResizeObserver below
-    // needs no change at all - it already reads the container's measured
-    // size and drives the canvas from it, which is exactly what a fluid
-    // layout wants.
-    //
-    // OPT-IN, BECAUSE THE NOTEBOOK NEEDS THE OPPOSITE AND NEEDS IT IN THE
-    // MARKUP. viewer.py substitutes the size as an inline style and RAISES
-    // if the token is gone - Colab inserts output HTML with innerHTML,
-    // which never runs a script, and sizes its output iframe from what it
-    // measures in that window. Take the inline size away there and the
-    // measurement falls back to the stylesheet's 600x600, which is the
-    // white space under a grid that rule exists to prevent.
-    // ====================================================================
+    // INVARIANT: AN INLINE WIDTH IS A WIDTH NO STYLESHEET CAN OVERRIDE, AND THAT IS WHY THIS PAGE COULD NOT BE MADE RESPONSIVE IN CSS.
+    // Full note: docs/INCIDENT_HISTORIES.md#viewport-l41-an-inline-width-is-a-width-n
     const cssSized = !!(canvasContainer && canvasContainer.dataset
         && canvasContainer.dataset.autosize === 'css');
     // A BARE EMBED FOLLOWS ITS HOST. py2Dmol.show on a plain element, with no
@@ -153,22 +131,8 @@ function setupViewport(containerElement, config) {
     // ...whether the box has been hidden since the last size was applied; see
     // the observer below.
     let wasHidden = false;
-    // 🔴 A HOST'S BOX CONTAINS THE CANVAS, SO FOLLOWING IT WHOLE FEEDS BACK.
-    // #canvasContainer is a box of its own whose size the page sets, and the
-    // canvas fills it - no loop. A bare host is not: its height is whatever its
-    // contents come to, the canvas among them, so "make the canvas the height of
-    // its host" reads its own answer back. With anything else inside the host -
-    // a caption, a toolbar, one div - each pass added that thing's height to the
-    // canvas, the host grew by the same amount, and round it went: measured, a
-    // 60px block took a 152px canvas to 2,312px in under a second, with Chrome
-    // logging "ResizeObserver loop completed with undelivered notifications".
-    //
-    // What the canvas may have is the space LEFT: the host's content box, less
-    // everything else in it, less the canvas's own margins - which is exactly
-    // the canvas's current height when it is the only thing there, so the
-    // measurement is a fixed point and the loop cannot start. A host with a
-    // height of its own still hands over what it has, which is the case this
-    // follow exists for.
+    // INVARIANT: A HOST'S BOX CONTAINS THE CANVAS, SO FOLLOWING IT WHOLE FEEDS BACK.
+    // Full note: docs/INCIDENT_HISTORIES.md#viewport-l156-a-host-s-box-contains-the-ca
     const px = (v) => parseFloat(v) || 0;
     const outerHeight = (el, s) => (el.getBoundingClientRect().height
         + px(s.marginTop) + px(s.marginBottom));
@@ -232,22 +196,8 @@ function setupViewport(containerElement, config) {
             // that does not feed the canvas its own size back - see hostBox.
             const m = followHost ? measure() : null;
             if (followHost && !m) return;
-            // 🔴 A BOX THAT MEASURES NOTHING IS HIDDEN, NOT SMALL. This clamped
-            // it to a 1x1 canvas, which cost nothing while the only hidden
-            // viewer was one not yet shown - and a view in a slot's park
-            // (parts/slots.js) is hidden and coming back, so every trip there
-            // threw the drawing buffer away and the return rebuilt the mesh at
-            // the size it had left at. `measure` already said this; the
-            // observer did not ask it.
-            //
-            // 🔴 AND COMING BACK IS NOT ALWAYS A CHANGE OF SIZE. Skipping the
-            // hidden entry leaves `lastWidth` at whatever it was, so a box that
-            // is hidden and shown again at the SAME width reports "not moved"
-            // and nothing re-applies - which is right when the canvas kept its
-            // size, and wrong when anything resized it meanwhile. Measured: a
-            // clear and a fresh load left a 100x100 canvas in a 600px box, for
-            // good. So being hidden is remembered, and the first real
-            // measurement after it is applied whether or not the number moved.
+            // INVARIANT: A BOX THAT MEASURES NOTHING IS HIDDEN, NOT SMALL.
+            // Full note: docs/INCIDENT_HISTORIES.md#viewport-l235-a-box-that-measures-nothing
             if (!m && !(entries[0].contentRect.width >= 1
                 && entries[0].contentRect.height >= 1)) { wasHidden = true; return; }
             const newWidth = Math.max(m ? m[0] : entries[0].contentRect.width, 1);

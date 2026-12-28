@@ -77,26 +77,8 @@ const PROTEIN_SIDECHAIN_BONDS = {
     VAL: [['CA', 'CB'], ['CB', 'CG1'], ['CB', 'CG2']],
 };
 
-// NAMES THAT MEAN THE SAME ATOM. The table is written in PDB v3 names, and
-// older files use v2 for a handful of heavy atoms - isoleucine's terminal
-// carbon is CD1 in v3 and CD in v2, and selenomethionine's selenium is written
-// both SE and SED. Without this an ILE from a v2 file loses its CD1 bond and
-// the tip comes away. Symmetric pairs that merely swap between files - ASP's
-// OD1/OD2, PHE's CD1/CD2 - need nothing here: both bond to the same parent, so
-// which is which does not change the connectivity.
-// ...AND THE SAME FOR A BASE, from the chemistry rather than from distances.
-//
-// The anchor is C4' (the trace atom the position was taken from), and the two
-// sugar atoms that carry the base come with it: C4'-O4'-C1' are real bonds and
-// they are what puts the ring where it belongs. Everything after C1' is the
-// base itself.
-//
-// Written out for the same reason the protein table is: a distance rule has to
-// be tuned between the shortest bond and the shortest non-bond, and it gets
-// both wrong on refined-but-scattered geometry - a ring that misses one bond
-// draws as an open chain, and a base with an unmodelled atom draws a bond
-// across the hole. Purines and pyrimidines here, DNA and RNA both; anything
-// else (a modified base) still falls to the distance rule.
+// INVARIANT: NAMES THAT MEAN THE SAME ATOM.
+// Full note: docs/INCIDENT_HISTORIES.md#sidechains-l80-names-that-mean-the-same-ato
 const NUCLEIC_SIDECHAIN_BONDS = (() => {
     const sugar = [["C4'", "O4'"], ["O4'", "C1'"]];
     const purine = (n9) => [...sugar, ["C1'", n9]];
@@ -135,41 +117,8 @@ const SIDECHAIN_ATOM_ALIASES = {
     MSE: { SED: 'SE' },
 };
 
-// WHERE A BOND STOPS BEING A BOND.
-//
-// Ideal side-chain bonds run 1.43 (C-O) to 1.81 (C-S), so a 1.9 cutoff looks
-// generous - and is not. Refined geometry scatters, and older structures
-// scatter further: on 4HHB, 69 atoms came out with no bond at all, their
-// nearest neighbour sitting at 1.90-1.94 A. CA-CB, CD-CE, CE-NZ - real bonds,
-// just long. Each drew as an isolated sphere beside a gap.
-//
-// The ceiling is the shortest NON-bonded distance in a residue: two atoms one
-// bond apart from a common neighbour. Tetrahedral that is 2*1.53*sin(54.75) =
-// 2.50 A, aromatic 2*1.39*sin(60) = 2.41 A. Measured over 25,946 side-chain
-// atoms, atoms with an impossible number of neighbours stay flat to 2.10 and
-// then break sharply - 3 at 1.90, 6 at 2.10, 109 at 2.20, 3004 at 2.40 - so a
-// single threshold cannot both catch a 2.2 A bond and avoid inventing them.
-//
-// So there are TWO numbers. The threshold below is deliberately tight, tight
-// enough that it never bonds a 1,3 pair; what it misses is repaired afterwards
-// by joining each detached fragment to the rest through its single SHORTEST
-// link (see the reachability pass). One shortest link per fragment cannot
-// over-coordinate anything, which is what lets the repair reach further than
-// the threshold safely.
-//
-// The repair also makes this threshold uncritical: 1.9, 2.0 and 2.1 all give
-// the identical table on 4HHB, because whatever the threshold misses the
-// repair puts back. It is the repair's reach below that decides the answer,
-// which is where the tests are pointed.
-// A NUCLEOTIDE'S BACKBONE, for the same job: everything the table must NOT
-// carry. What is left is the base ring plus the two sugar atoms that hold it -
-// O4' and C1' - so the drawn chain runs C4'(the trace position) - O4' - C1' -
-// N9/N1 - ring, and every stick in it is a real bond. Dropping O4' as well
-// would leave the base to be anchored straight to C4', which is 3.9 A of
-// nothing through the middle of the sugar.
-//
-// Both spellings: PDB v2 wrote the primes as asterisks (C1*, O4*) and plenty
-// of files still do.
+// INVARIANT: WHERE A BOND STOPS BEING A BOND.
+// Full note: docs/INCIDENT_HISTORIES.md#sidechains-l138-where-a-bond-stops-being-a-b
 const NUCLEIC_BACKBONE_ATOMS = new Set([
     'P', 'OP1', 'OP2', 'OP3', 'O1P', 'O2P', 'O3P',
     "O5'", "C5'", "C4'", "C3'", "O3'", "C2'", "O2'",

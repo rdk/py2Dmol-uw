@@ -93,41 +93,8 @@ const BOND_MAX_BY_PAIR = {
 const BOND_MAX_ANY = Object.keys(BOND_MAX_BY_PAIR)
     .reduce((m, k) => Math.max(m, BOND_MAX_BY_PAIR[k]), 0);
 
-// ============================================================================
-// THE LIGAND BONDS THE RENDERER FILLS IN, as functions the renderer and the
-// tests both call.
-//
-// core/mol.js draws every bond a frame lists, and then, inside each ligand the
-// list does not fully describe, a bond between any two atoms closer than their
-// pair's limit above. So a frame's `bonds` need not be complete, and two
-// loaders that hand over different lists can still draw the same ligand. The
-// only way to tell whether they do is to ask the rule the renderer asks.
-// It lived inside setCoords, where nothing outside a browser could reach it;
-// tests/loaders.js compares the two loaders' frames in Node through these.
-//
-// DISTANCE BONDING IS A GUESS, AND ONLY FILLS IN WHERE THE FILE SAID NOTHING.
-// A structure that carries its own connectivity - CONECT records, or a
-// chemical component definition - has already been believed; re-deriving the
-// same ligand from a cutoff can only agree with it or contradict it, and where
-// it contradicts, the file is right. A cutoff has no way to know a bond is
-// dative, or that two atoms sit close without being bonded. Measured on
-// 4HHB's haem: dropping the guess loses O1A-O2A (1.54 A) and O1D-O2D (1.94 A),
-// the paired oxygens of a carboxylate, never bonded to each other, and gains
-// the four Fe-N coordinations (2.15-2.23 A, past the cutoff) plus two
-// stretched propionate C-C. Better both ways. On BEN (3PTB) and G3A (9FOG) the
-// two sets are identical.
-//
-// The test is per LIGAND, not per structure: a file may name the bonds of one
-// ligand and say nothing about the next, and that next one still needs them
-// derived. And "described" means the whole ligand, not one atom of it.
-// _struct_conn records INTER-residue links - a metal coordination, a covalent
-// tether to the protein - so a haem whose file mentions only the Fe-His bond
-// would pass a does-any-atom-have-a-bond test and lose all 50 of its real
-// ones. So only bonds with BOTH ends inside the ligand count, and every atom
-// must have at least one. Partial connectivity falls through and is
-// supplemented by distance; the caller's dedupe keeps that from restating
-// what the list already said.
-// ============================================================================
+// INVARIANT: THE LIGAND BONDS THE RENDERER FILLS IN, as functions the renderer and the tests both call.
+// Full note: docs/INCIDENT_HISTORIES.md#bonds-l96-the-ligand-bonds-the-rendere
 
 /**
  * The distance rule for two atoms of one ligand.

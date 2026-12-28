@@ -204,28 +204,8 @@
 
 
 
-    // ============================================================================
-    // PAIRED ALIGNMENTS: ONE QUERY, SEVERAL CHAINS
-    // ============================================================================
-    //
-    // A multimer alignment is the chains' queries concatenated, and row s is one
-    // organism ACROSS all of them - which is the statement the whole thing
-    // exists to make, and the one that dies the moment the alignment is cut
-    // into per-chain pieces. `msaData.chainBlocks` is where each chain's
-    // columns are: [{chain, start, end, seqStart, length}], half-open, in query
-    // columns. Absent means an ordinary single-chain alignment and every rule
-    // below is the arithmetic that was already here.
-    //
-    // 🔴 AND COVERAGE AND IDENTITY ARE MEASURED OVER THE BLOCKS A ROW OCCUPIES,
-    // NOT OVER THE WHOLE WIDTH. Half the rows of a paired MSA are UNPAIRED by
-    // construction - they are one chain's homolog with the other chain's
-    // columns all gaps - so on the full width a two-chain alignment scores
-    // every one of them at most 0.5, and the coverage filter's DEFAULT of 0.5
-    // deletes the entire unpaired block. The staircase that is the picture
-    // people come here for would be filtered away before it was drawn. Scored
-    // over its own blocks, a row scores exactly what it would have scored in
-    // that chain's own alignment, which is what keeps the filter meaning the
-    // same thing either side of the split.
+    // INVARIANT: PAIRED ALIGNMENTS: ONE QUERY, SEVERAL CHAINS A multimer alignment is the chains' queries concatenated, and row s is one...
+    // Full note: docs/INCIDENT_HISTORIES.md#msa-l207-paired-alignments-one-query
 
     /** Which blocks this row has any residue in. */
 
@@ -250,24 +230,8 @@
 
     /** The chains a paired alignment spans, or null. */
 
-    // ============================================================================
-    // PAIRING PER-CHAIN ALIGNMENTS BY SPECIES
-    // ============================================================================
-    //
-    // 🔴 THE ALPHAFOLD 3 SERVER SHIPS ITS PAIRING AS FOUR FILES, AND THEY ARE
-    // NOT ROW-ALIGNED. A download carries `*_paired_msa_chains_a.a3m` and
-    // `*_paired_msa_chains_b.a3m` beside the unpaired pair, and the obvious
-    // reading - row s of one is row s of the other - is wrong: measured on a
-    // two-chain job they are 1,849 and 933 rows and their species differ from
-    // the first row down. The pairing is expressed in the HEADERS, as the
-    // UniProt organism id, and it is recovered the way AlphaFold's own
-    // featuriser recovers it (`pair_msa_sequences` matches on species).
-    //
-    // What comes out is the same concatenated alignment a ColabFold complex
-    // search returns - query row, paired rows, then the unpaired ones block
-    // diagonally - so everything downstream (the boundaries, the paired-first
-    // ordering, the block-aware scores, the chain-aware selection) is the code
-    // that was already here.
+    // INVARIANT: PAIRING PER-CHAIN ALIGNMENTS BY SPECIES THE ALPHAFOLD 3 SERVER SHIPS ITS PAIRING AS FOUR FILES, AND THEY ARE NOT ROW-ALIGNED.
+    // Full note: docs/INCIDENT_HISTORIES.md#msa-l253-pairing-per-chain-alignments
 
     /**
      * The organism an alignment row belongs to, or null.
@@ -2845,22 +2809,8 @@ const {
                 residueNumbers: extractedResidueNumbers // Map to structure residue_numbers
             };
 
-            // THE PARENT'S OWN NUMBERS, SLICED - not recomputed.
-            //
-            // A copy has to show the same conservation for a residue as the
-            // structure it was cut from, or the same residue reads two ways in
-            // two windows. Recomputing cannot do that: the parent's entropy is
-            // over the sequences that pass the coverage cutoff, coverage is
-            // non-gap over LENGTH, and the copy's length is the selection - so
-            // a different set passes and the numbers move. Counting all
-            // sequences instead put residue 105 of AF-P0A8I3 at 0.2881 in a
-            // copy where the parent read 0.2569; filtering on the copy's own
-            // columns fixed that for one copy and broke it again for a copy of
-            // a copy, by 0.045.
-            //
-            // Taking the columns the parent already computed is exact at any
-            // depth and needs no sequences at all. They are still carried, so
-            // moving the copy's own sliders recomputes from them as usual.
+            // INVARIANT: THE PARENT'S OWN NUMBERS, SLICED - not recomputed.
+            // Full note: docs/INCIDENT_HISTORIES.md#msa-l2848-the-parent-s-own-numbers-sl
             const sliceByColumn = (arr) => {
                 if (!arr) return undefined;
                 const out = [];

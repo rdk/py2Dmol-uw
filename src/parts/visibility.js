@@ -169,21 +169,8 @@
             const explicit = !!(st && st.visibilityMode === 'explicit');
             if (!st || (!hasPos && !hasChains && !boxes.length && !explicit)) return null;
 
-            // 🔴 AND THE SAME ANSWER WITHOUT BUILDING IT, where the record
-            // already says it covers everything. `positions` is in the object's
-            // own numbering and the span is its length, so a set at least that
-            // big names every local index there is - which is "all of this
-            // object", which is null. Nothing else may be restricting: a chain
-            // set or a heatmap box would cut it down again.
-            //
-            // This is the common case, not a corner: setVisibility normalises
-            // default mode by filling `positions` with every index, so an
-            // object nobody has touched arrives here with a full set. Building
-            // it out cost 395 ms on a capsid, for null.
-            //
-            // An OVERLAY does not take this path and must not: `positions` is
-            // in frame 0's numbering while the span covers every frame, so the
-            // comparison is false and the loop below runs, which is right.
+            // INVARIANT: AND THE SAME ANSWER WITHOUT BUILDING IT, where the record already says it covers everything.
+            // Full note: docs/INCIDENT_HISTORIES.md#visibility-l172-and-the-same-answer-without
             if (hasPos && !hasChains && !boxes.length
                 && (end - off) > 0 && st.positions.size >= (end - off)) {
                 return null;
@@ -236,26 +223,8 @@
                     add(local);
                 }
             }
-            // 🔴 A SET THAT COVERS THE WHOLE OBJECT IS "ALL OF THIS OBJECT",
-            // WHICH IS WHAT NULL MEANS. Saying it as a set rather than as null
-            // is the same answer at ten times the price, and the caller then
-            // discovers it covers everything and produces a null mask anyway.
-            //
-            // It is reached constantly, not rarely: setVisibility normalises
-            // default mode by populating `positions` with EVERY index - "this
-            // ensures default mode always has positions filled, simplifying all
-            // selection logic" - so hasPos is true for an object nobody has
-            // touched, and this builds one entry per position to say so.
-            //
-            // Measured inside _composeAndApplyMask on a 2,081,520-position
-            // capsid, which ends with visiblePositions === null either way:
-            //
-            //     this loop            395 ms -> 0
-            //     copying it into vis  204 ms -> 0
-            //
-            // The span is finite here - the caller passes the next object's
-            // offset, or the base count for the last - so this is a count, not
-            // a guess.
+            // INVARIANT: A SET THAT COVERS THE WHOLE OBJECT IS "ALL OF THIS OBJECT", WHICH IS WHAT NULL MEANS.
+            // Full note: docs/INCIDENT_HISTORIES.md#visibility-l239-a-set-that-covers-the-whole
             const span = end - off;
             if (out.size >= span && span > 0) return null;
             if (out.size) return out;

@@ -110,24 +110,8 @@ let prog3, prog3Clean = null, cleanProgsFailed = false, buf3, resident = null;  
 // paid as before.
 let lastFill = null;             // what the current build uploaded...
 let lastEdges = null;            // ...and its outline, when there is one
-// ...AND THE SIZE CAP IS WHAT DECIDES IT, NOT THE OBJECT COUNT.
-//
-// This used to read "buys nothing at all for a viewer with one object in it,
-// which has no eye to switch", and was switched on only past two objects. The
-// eye is not the only thing that comes back to a picture already built: side
-// chains, the backbone, bases, contacts, arrows, detail - every one of those
-// alternates, and every alternation is a signature this slot already holds.
-// Measured on 1UBQ, one object, seven toggles:
-//
-//     as shipped   1 1 1 1 1 1 1     seven rebuilds
-//     kept         1 0 0 0 1 0 0     two
-//
-// The memory argument was real and is handled by MESH_KEEP_MAX_BYTES on its
-// own: `hold` below refuses anything over 16 MB, captureMesh returns null
-// without lastFill, so a ribosome's 45-67 MB was never held whatever this flag
-// said. The object count was a second gate on the same risk that also cost the
-// commonest page there is - one structure in a notebook cell - a full rebuild
-// on every toggle.
+// INVARIANT: ...AND THE SIZE CAP IS WHAT DECIDES IT, NOT THE OBJECT COUNT.
+// Full note: docs/INCIDENT_HISTORIES.md#paintgl-l113-and-the-size-cap-is-what
 let keepArrays = false;
 let meshCacheMaxEntries = 16;
 let meshCacheUserCap = false;
@@ -947,57 +931,11 @@ let stationRefusal = null;      // why installStations said no
 // cleared once per frame, at the top, by the only writer that may.
 let stationDecline = null;
 let lastMeshMissing = null;     // which prims yielded no stations, and why
-// 🔴 THE CAPTURE THE STATION PATH ALREADY PAID FOR, kept for the rebuild that
-// may follow it.
-//
-// A step that tries the fast path and is declined captured the frame to find
-// that out - stationMeshNow runs captureFrom to get the prims the mapping is
-// compared from - and the rebuild below then captured the SAME frame again.
-// Measured on _traj_1tim.pdb with the pin off: 59 captures over 29 steps,
-// against 29 when the pin makes every step take the path.
-//
-// A capture is the most expensive thing in a step (7.88 ms of a 12.36 ms step
-// unpinned, because without the pin it re-derives the segment list and the
-// secondary structure inside), so paying for two is most of the difference
-// between a declining step and a taken one.
-//
-// Held only between those two points and cleared at the top of every frame, so
-// it can never describe a frame that is over. The prims are the largest thing
-// a build allocates - 541 MB on a 135,780-position assembly - which is why the
-// fast path drops this the moment it succeeds rather than holding it for the
-// life of the frame.
+// INVARIANT: THE CAPTURE THE STATION PATH ALREADY PAID FOR, kept for the rebuild that may follow it.
+// Full note: docs/INCIDENT_HISTORIES.md#paintgl-l950-the-capture-the-station-path
 let heldCapture = null;
-// 🔴 AND THE AUTOMATIC TABLE GIVES UP WHERE IT NEVER PAYS.
-//
-// A trajectory gets the station table without asking, which is worth 1.3x-1.9x
-// where the mapping sometimes holds. Where it never holds it is pure cost: the
-// table is built on every rebuild and declined on every frame.
-//
-//     _traj_1tim.pdb   494 positions   14 of 29 steps take it   1.28x
-//     _traj_unfold     128             23 of 29                 1.48x
-//     _traj_1ehz        76              7 of 7                  1.91x
-//     _traj_9fog.pdb  3348              0 of 14                 a wash
-//     _traj_syn5000.pdb 5000            0 of 19                 152 ms -> 166
-//
-// The pattern is SIZE, and it is not a coincidence: the mapping holds only if
-// NO residue changes its secondary structure that step, and the chance of that
-// falls as the residue count rises. 1TIM changes 1.3 letters of 494 a step and
-// often changes none; 9FOG and syn5000 change some every time.
-//
-// So the rule gives up on a structure the table has NEVER helped: twelve
-// declines with not one step taken. Once a single step has been taken it never
-// gives up again, whatever follows.
-//
-// 🔴 CONSECUTIVE DECLINES WAS THE FIRST RULE AND IT MISFIRED. Eight in a row
-// looked safe - 1TIM's longest run is two - until tests/station_unpinned.py
-// dropped from 23 of 29 steps to none: that file INVALIDATES between steps to
-// build a reference frame, and every invalidated rebuild counted as a strike.
-// Anything that invalidates does: a colour mode, a slider, a resize. A rule
-// that a user's unrelated action can trip is the wrong rule, and "has this
-// ever paid" cannot be tripped by anything except the answer being no.
-//
-// Only the AUTOMATIC table gives up - a slider that asked for it owns it,
-// and a decline is not their answer to reverse.
+// INVARIANT: AND THE AUTOMATIC TABLE GIVES UP WHERE IT NEVER PAYS.
+// Full note: docs/INCIDENT_HISTORIES.md#paintgl-l970-and-the-automatic-table-give
 let stationAuto = false;        // the table came from the trajectory rule
 let stationTries = 0;           // declines since it did
 let stationEverFast = false;    // ...and whether one step has ever been taken
@@ -1126,64 +1064,15 @@ let aoFbo = null, aoTex = null;             // its shadow/tint answer
 let aoFbo2 = null, aoTex2 = null;           // ...resolved
 let occW = 0, occH = 0;
 let occOk = false;              // false = no float render target; draw unshaded
-// NO GPU-ONLY THICKNESS. Ribbon asks for thickness 0 and this renderer used to
-// floor it at 0.3 A, because a zero-thickness piece has no outward direction and
-// every awkward case lived there: normals whose sign means nothing, shared edges
-// that are interior with nothing to test, coincident front and back faces.
-//
-// Those are fixed properly now - a double-sided boundary edge is drawn on its
-// own flag, a degenerate face borrows its neighbour's normal - so the floor buys
-// nothing and costs the one thing that matters here: the two renderers were
-// drawing different geometry for the same setting. Kept as a knob for testing;
-// 0 means the GPU builds exactly what the 2D pass builds.
-// Where a fully-outlined surface counts a corner as a crease. A slab's broad
-// face meets its side at 90 degrees; a ribbon bends a few degrees per station.
-// how near zero a cross product counts as an extreme-corner handoff
-// OFF, and the widening it controls is degenerate rather than merely too big.
-//
-// `c = cross_z(eDir, r)` is a normal's component across the edge, and for a
-// rail both adjacent normals lie in the plane perpendicular to the chain. Seen
-// broadside - the ordinary way to look at a base plate - the BROAD face points
-// at the viewer, so its normal projects to nearly nothing on screen and
-// min(|c0|,|c1|) is tiny at ALL FOUR corners. The test then reads every corner
-// as a handoff and draws every rail, crease included. That is the inner line on
-// a plate, and it is why only plates showed it: in richardson a ribbon uses the
-// facing rule, so the plates are the only pieces this term reaches.
-//
-// The sweep is still worth recording, because it says the widening was never
-// buying agreement anyway - it traded missing ink for extra ink almost 1:1 and
-// the TOTAL disagreement barely moved: 10504 / 10200 / 10122 / 10222 / 10438 /
-// 10393 px at 0 / .05 / .10 / .15 / .20 / .35. So switching it off costs some
-// back-side outline and removes a line the reference never draws, which is the
-// right side of that trade.
-//
-// A real handoff needs the corner projections at BOTH stations, which is what
-// the 2D has and an edge-at-a-time test does not. Overridable as
-// renderer.cartoonHandoff to try again.
+// INVARIANT: NO GPU-ONLY THICKNESS. Ribbon asks for thickness 0 and this renderer used to floor it at 0.3 A, because a zero-thickness piece...
+// Full note: docs/INCIDENT_HISTORIES.md#paintgl-l1129-no-gpu-only-thickness-ribbo
 const HANDOFF_TOL = 0.0;
 const RICH_CREASE_DEG = 60;
 const RICH_CREASE_COS = Math.cos(RICH_CREASE_DEG * Math.PI / 180);
 // ...in the millionths the edge provenance is written in
 const RICH_CREASE_M = Math.round(RICH_CREASE_COS * 1e6);
-// 0.05 A, AND THE OUTLINE IS WHY. At exactly 0 a ribbon piece has no outward
-// direction, so it is carried as one double-sided face - and the silhouette
-// rule needs TWO faces to compare, so the edge table came out with no boundary
-// edges and no creases at all: 3,422 edges against 6,988, and a drawing with
-// almost no lines on it. Measured on 1TIM at the ribbon preset, dark pixels
-// against the 2D pass's 14,789:
-//
-//   floor   dark    ink     mean abs difference from the 2D drawing
-//   0       1,049   0.92x   8.60      <- the outline is simply gone
-//   0.02    16,004  1.00x   2.98
-//   0.05    15,987  1.01x   3.32
-//   0.1     15,869  1.03x   4.43
-//   0.3     14,621  1.10x   9.79      <- now visibly thicker than flat
-//
-// 0.02 matches marginally better and 0.05 is the safer of the two: the
-// coincidence cull drops a piece to one face when its two surfaces land within
-// 0.02 PROJECTED units, and the capture runs at the live zoom, so the thinner
-// floor is the one that falls back through the cull first when zoomed out -
-// and falling through it is exactly the no-outline case above.
+// INVARIANT: 0.05 A, AND THE OUTLINE IS WHY.
+// Full note: docs/INCIDENT_HISTORIES.md#paintgl-l1168-0-05-a-and-the-outline-is-w
 const GPU_RIBBON_THICK = 0.05;
 // 0, AND THE EXPERIMENT IS WHY. Giving a richardson helix a hair of real
 // thickness was tried against the pale-patch bleed and does not help, because
@@ -1219,56 +1108,11 @@ const TUBE_AO_DENSITY = 0.164;
 // nothing here can lighten the drawing.
 const CARTOON_AO_DENSITY = 0.164;
 const CARTOON_AO_AMOUNT = 0.8;
-// WHERE THE OUTLINE SKIRT SITS IN DEPTH, as a fraction of the tube radius
-// toward the eye. It was a whole radius - as near as the tube ever gets, chosen
-// so a rim would never lose to its own fill - and that is too near: a rim then
-// punches through tubes that are in front of it, and along a shared boundary
-// the contest with the neighbour's bulge alternates pixel by pixel, which is
-// the rim "chopped into dashes" recorded in FSTUBE.
-//
-// A QUARTER, AND THE REASON IS THE CROSSES AT THE JOINTS.
-//
-// Two segments that meet SHARE a position, so their axes coincide there. A
-// skirt sitting uSkirtZ radii toward the eye therefore beats its neighbour's
-// fill wherever that neighbour's bulge is under uSkirtZ * r - a band just
-// inside the neighbour's silhouette, which prints as a dash across the joint,
-// and two of them meeting is the cross. The band closes as uSkirtZ goes to 0.
-//
-// Measured on 1TIM at zoom 4, interior ink the 2D pass does not draw against
-// rim ink it does:
-//
-//     uSkirtZ    crosses    missing rim
-//        0          209        3139
-//        0.25       210        2880
-//        0.5        270        2613
-//        1.0        511        2419
-//
-// 0.25 is at the cross floor - indistinguishable from 0 - while keeping some of
-// the rim that 0 gives up, so it dominates both ends. A blurred-ink comparison
-// against the 2D pass prefers 0.5 by 1-5%, and is ignored here on purpose: it
-// is dominated by the antialiasing fringe, which is not fixable at this price,
-// and it barely sees a thin interior line, which the eye goes straight to.
-//
-// It costs nothing: one multiply in the fragment shader, no extra pass.
-// cartoonSkirtZ overrides it.
+// INVARIANT: WHERE THE OUTLINE SKIRT SITS IN DEPTH, as a fraction of the tube radius toward the eye.
+// Full note: docs/INCIDENT_HISTORIES.md#paintgl-l1222-where-the-outline-skirt-sits
 const SKIRT_Z = 0.25;
-// ...and where a JOINT cap sits, which is a different question. The disc is
-// centred on a position two tubes share, so it has to lose to BOTH of their
-// fills, and it has to lose to them everywhere except where the 2D pass's own
-// disc survives - outside the elbow, against the background.
-//
-// At the joint's own axis (0) it still surfaces as a complete ring through
-// tubes it should be behind. Sunk two radii it does not, and it costs almost
-// nothing to sink it: measured against the 2D pass, extra ink against rim the
-// 2D draws and this does not -
-//
-//                 caps off        capZ -2      capZ -1.4    capZ -1
-//     1TIM      206 / 4089     219 / 1401    326 / 1323   407 / 1294
-//     1UBQ       82 / 1819      93 /  806    124 /  754   176 /  754
-//
-// - so -2 buys back two thirds of the missing rim for thirteen pixels of ink.
-// Going further only buries the rim again. cartoonCapZ overrides it, and
-// cartoonJointCaps = false turns the whole thing off.
+// INVARIANT: ...and where a JOINT cap sits, which is a different question.
+// Full note: docs/INCIDENT_HISTORIES.md#paintgl-l1255-and-where-a-joint-cap-sit
 const CAP_Z = -2.0;
 // ...and the user-facing multiplier on it, now that the density carries the
 // calibration itself.
@@ -1655,21 +1499,8 @@ function initGL(cv, opts) {
     residentStations = null;
     occW = 0; occH = 0;
     bufInk = trackGL(gl.createBuffer());
-    // SIX VERTICES FROM FOUR CORNERS.
-    //
-    // Every instanced quad here is two triangles over four corners, and each
-    // pass synthesised the six vertices from gl_VertexID - which means the
-    // vertex shader runs SIX times per quad, because two of the six carry
-    // distinct gl_VertexID values for the same corner and nothing can tell the
-    // GPU they are the same point.
-    //
-    // Drawn through an index buffer, gl_VertexID is the index VALUE, so the two
-    // repeats are the same vertex and the post-transform cache serves them. It
-    // is four invocations per quad instead of six for one buffer of six bytes.
-    // That is worth having because the cartoon draw is GEOMETRY-bound: measured
-    // on 4UG0, shrinking the structure to a 144th of its screen area only takes
-    // the surface pass from 11.07 ms to 8.15, so the floor is the million
-    // vertex invocations and not the fragments.
+    // INVARIANT: SIX VERTICES FROM FOUR CORNERS.
+    // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l1658-six-vertices-from-four-corne
     quadIdx = gl.createBuffer();
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, quadIdx);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,
@@ -1788,23 +1619,8 @@ const rotYawPitch = (yawDeg, pitchDeg) => {
     return matMul(Rp, Ry);
 };
 
-// THE VIEW IS ONE ACCUMULATED MATRIX, not a pair of Euler angles - the same way
-// core/mol.js keeps `viewerState.rotation`. Yaw-and-pitch was fine for
-// stepping to a named angle in a measurement, and wrong the moment a person
-// dragged it: once pitched, a horizontal drag turns the model about the WORLD y
-// axis rather than about the screen's vertical, so the structure rolls under
-// the cursor and gimbal-locks looking down the axis.
-//
-// glRotX and glRotY are byte for byte the app's rotationMatrixX and
-// rotationMatrixY, and the accumulation below is its update, so a drag here
-// feels like a drag there.
-//
-// THE COPY STAYS, and it is named differently on purpose. This file is loaded ON
-// ITS OWN by four GPU tests, so it cannot reach into core/mol.js for two
-// three-line helpers - and sharing the app's NAMES made it the one file in the
-// tree whose wrapper was load-bearing for parsing: concatenated into a bundle,
-// `rotationMatrixX` was declared twice and the whole thing was a SyntaxError.
-// Six duplicated lines under their own names cost less than either fix.
+// INVARIANT: THE VIEW IS ONE ACCUMULATED MATRIX, not a pair of Euler angles - the same way core/mol.js keeps `viewerState.rotation`.
+// Full note: docs/INCIDENT_HISTORIES.md#paintgl-l1791-the-view-is-one-accumulated
 const glRotX = (a) => {
     const c = Math.cos(a), s2 = Math.sin(a);
     return [[1, 0, 0], [0, c, -s2], [0, s2, c]];
@@ -1827,40 +1643,8 @@ function rotateView(dx, dy) {
 // and every measurement taken through it.
 function setViewYawPitch(yawDeg, pitchDeg2) { viewRot = rotYawPitch(yawDeg, pitchDeg2); }
 
-// ZOOM IS A VIEW PARAMETER, so it must not rebuild the mesh. Under an
-// orthographic camera zooming scales x and y and leaves depth ordering
-// untouched, which is exactly one multiplier on uScale in the shader - the
-// resident buffer is unaffected and a zoom costs the same as a rotation.
-//
-// The MESH IS ALWAYS CAPTURED AT ZOOM 1 for that to hold: `capture` renders
-// through the 2D renderer to get its prims, and its `_viewScale` would
-// otherwise already carry the zoom, which the shader would then apply a second
-// time. `capturing` is the flag that keeps the two apart.
-// THE CAMERA. `ortho` is the app's 0..1 slider and the renderer's own test is
-// `persp = ortho < 1`, so anything below 1 is a perspective view - and the app
-// SHIPS at 0.5. The focal length is viewerState.focalLength.
-//
-// Perspective was assumed to be out of reach here because the resident mesh is
-// recovered by inverting the projection. It is not: `project` returns
-// [x, y, z, pe] and carries z through UNCHANGED, so pe = fl / (fl - z) is
-// recoverable at every captured point and divides straight back out. What
-// perspective really changes is the VIEW VECTOR - (0,0,1) everywhere under
-// ortho, normalize(-x, -y, fl - z) per point otherwise - which is what oB, oT
-// and oN are dotted against. oLb and oLn use the fixed light and do not move.
-// FOCAL LENGTH IS WHERE THE ORTHO SLIDER'S CONTINUITY LIVES. The renderer's own
-// test is just `persp = ortho < 1` - a boolean - so the slider does nothing on
-// its own, and with a fixed focal length it reads as a two-position switch.
-// The app maps it (src/app/main.js):
-//
-//   baseSize    = object.stdDev * 2.0            // stdDev is the RMS radius
-//   multiplier  = 1.5 + (20.0 - 1.5) * ortho     // 1.5 near, 20 far
-//   focalLength = baseSize * multiplier
-//
-// So it scales with the structure - a ribosome and a hexapeptide get the same
-// apparent perspective at the same slider value - and approaches orthographic
-// as it rises. Reproduced here rather than approximated, because the reference
-// renderer is driven by the same number and any disagreement shows up as the
-// two projecting differently.
+// INVARIANT: ZOOM IS A VIEW PARAMETER, so it must not rebuild the mesh.
+// Full note: docs/INCIDENT_HISTORIES.md#paintgl-l1830-zoom-is-a-view-parameter-so
 const STD_DEV_MULT = 2.0;
 const PERSPECTIVE_MIN_MULT = 1.5;
 const PERSPECTIVE_MAX_MULT = 20.0;
@@ -1891,25 +1675,8 @@ function viewVecAt(v) {
     return [d[0] / m, d[1] / m, d[2] / m];
 }
 
-// NOTHING IS CULLED WHILE CAPTURING. The 2D renderer drops what falls outside
-// its viewport, which is right for painting a frame and wrong for harvesting
-// geometry: the mesh would hold only what was on screen at the capture view,
-// and turning it afterwards opens holes where side chains used to be - atoms
-// winking in and out as it rotates.
-//
-// `renderer._noViewCull` (cartoon/geom.js) switches that off at the source,
-// which beats capturing into an oversized viewport: no second set of
-// dimensions to thread through unproject, and no scale arithmetic to keep in
-// step.
-// INERTIA, with the app's own numbers (core/mol.js): velocity smoothed at
-// 0.5 while dragging, then applied per frame as rotationMatrix*(v * 0.005) and
-// damped by 0.95 until it drops under 1e-4.
-//
-// Whether to run it at all is decided by MEASURED FRAME COST, not by the size
-// of the structure - the same call cartoon/geom.js makes for its gesture ink
-// degrade, and for the same reason it gives there: a segment count is a bad
-// proxy, because it knows nothing about canvas size, detail or the machine. A
-// throw that stutters is worse than no throw.
+// INVARIANT: NOTHING IS CULLED WHILE CAPTURING.
+// Full note: docs/INCIDENT_HISTORIES.md#paintgl-l1894-nothing-is-culled-while-capt
 let spinX = 0;
 let spinY = 0;
 let spinRAF = 0;
@@ -2583,7 +2350,7 @@ const LIT_LM = len3(LIT_L[0], LIT_L[1], LIT_L[2]);
 const { buildMeshPart, _ribbonHashFromM, _ribHashFromCollector, buildRibbonMeshFromCollector, _gpuRibCap } = window.py2dmolPaintGLMesh({
     EMPTY_FILL, ED_FLOATS, ED_SRC, LIT_L, LIT_LM,
     MESH_KEEP_MAX_BYTES, RICH_CREASE_COS, RICH_CREASE_DEG,
-    dotv, len3, matT, negOf, stickFaceNormalInto, unproject, viewVecAt,
+    dotv, len3, matT, negOf, stickFaceNormalInto: (...a) => stickFaceNormalInto(...a), unproject, viewVecAt,
     apply, applyInto, isPersp, focalLength, setOrtho, currentRot,
     getCurrentCapCentre: () => currentCapCentre,
     getCurrentModelCenter: () => currentModelCenter,
@@ -2778,38 +2545,8 @@ function faceGroup(f) {
 
 function makeResident(faces, scale, prm, lines, ribCap) {
     const P0 = prm || defaultParams();
-    // THREE GROUPS, AND EACH ONE CHANGES FOR ITS OWN REASONS.
-    //
-    //   ribbon   the backbone. Unchanged by anything a click does.
-    //   other    ligands, base plates, contacts. A heme is 2,000 faces on
-    //            4HHB and is exactly as unchanged by a side-chain click as
-    //            the ribbon is - it was being rebuilt because it happened to
-    //            be made of sticks.
-    //   side     the side chains, which are what the click changed.
-    //
-    // The cut between the last two is `sc`, and it comes from cartoon/geom.js
-    // rather than being worked out here: the CA-CB bond has one end on the
-    // backbone and one in the side-chain map, and classifying by the position
-    // index reads it as backbone while the CB-CG bond beside it reads as side
-    // chain. Those two share a welded face. Measured with geom's own flag:
-    // 0 mixed welds and 0 shared edges on 4HHB, 3PTB and 1EHZ.
-    // 🔴 AND A LONE ATOM IS NOT THE RIBBON, however unlike a stick it is.
-    //
-    // The grouping asked one question - is it a stick? - so a disc, which is
-    // neither, fell into the ribbon group. Group 0 is the part the station
-    // table describes, and the table is built by walking `rib` prims, which a
-    // disc is not: so part 0 held nine more faces than the table did, and
-    // refreshSticksFrom declines on exactly that mismatch ("the tail is not
-    // just sticks"). Nine magnesium and manganese ions took the whole
-    // trajectory fast path away from 1EHZ - every control, every frame - and
-    // the decline named the count without naming the cause, which is what
-    // stationDecline() was added to fix.
-    //
-    // A disc belongs with the ligands and the base plates: it is not on the
-    // backbone curve, it has no stations, and it IS rebuilt per frame - its
-    // quad is emitted in projected space and unprojected, so it has to be.
-    // Group 1 is refreshed by refreshSticksFrom, which is where it wanted to be
-    // all along.
+    // INVARIANT: THREE GROUPS, AND EACH ONE CHANGES FOR ITS OWN REASONS.
+    // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l2781-three-groups-and-each-one-c
     let g0 = null, g1 = null, g2 = null;
     const nF = faces.length;
     for (let fi = 0; fi < nF; fi++) {
@@ -4194,24 +3931,8 @@ let appCv = null;                  // the offscreen drawing buffer
 let appSig = null;                 // what the resident mesh was built from
 let appTopoSig = null;             // ...and the same without the coordinates
 let appColors = null;              // the palette the app last handed over
-// 🔴 A CONTENT DIGEST, WHICH IT SAID IT WAS AND WAS NOT. This held idOf(colors)
-// - a serial number handed out per ARRAY OBJECT - so it answered "is this the
-// same array?" and never "are these the same colours?". Both clauses of the
-// test below were then the same test, and any recolour that allocates a fresh
-// array took the expensive branch whatever was in it.
-//
-// Where the palette is complete that cost a wasted texture upload, which is
-// nothing. Where it is NOT - ss mode, or an object carrying explicit colour
-// overrides - the else branch is a full rebuild, so re-selecting the mode you
-// are already in, or anything else that recomputes colours without changing
-// them, rebuilt the entire mesh. Measured on 1UBQ: switching to ss while
-// already in ss, one rebuild, with the signature unmoved.
-//
-// colourKeyOf is the digest the TUBE path has always used for exactly this
-// reason, and its own comment says so: "BY CONTENT, so coming back to a picture
-// already built is an upload, not a build." The cartoon now asks the same
-// question. It is cached per array, so a new array costs one walk and a
-// repeated one costs a lookup.
+// INVARIANT: A CONTENT DIGEST, WHICH IT SAID IT WAS AND WAS NOT.
+// Full note: docs/INCIDENT_HISTORIES.md#paintgl-l4197-a-content-digest-which-it-s
 let appColourKey = '';             // colourKeyOf(colors) - by CONTENT
 let appPalComplete = true;         // ...and whether recolouring it would do anything
 let appPos = null;                 // the drawn positions, model space, xyz triples
@@ -4410,27 +4131,8 @@ function sharedGeometryKey(r, topological) {
         : ((o && o.hiddenBackbone) || null);
     return [
         r.currentObjectName,
-        // WHAT THE COORDINATE ARRAY HOLDS AND WHAT IS IN IT, in the
-        // renderer's own words (core/mol.js:_coordsKey): every drawn object
-        // with the frame it is showing, the appended side-chain atoms, and
-        // three samples of the coordinates themselves.
-        //
-        // Not the array's IDENTITY - the merge is rebuilt from scratch
-        // whenever the drawn set changes, so switching an object off and back
-        // on yields the same picture in a new array, and identity rebuilt the
-        // mesh for nothing (measured: 70-80 ms on every eye toggle). Not its
-        // LENGTH alone either, which is what the cartoon's key used to keep
-        // and cannot see an alignment move the coordinates inside a frame.
-        //
-        // The same statement the secondary-structure cache asks for, which is
-        // the point: three hand-written versions of this list disagreed.
-        // (The fallback is for the test harnesses, which build a renderer by
-        // hand and have no objects behind it.)
-        // 🔴 WITHOUT THE COORDINATES, WHEN ASKED. The trajectory fast path needs
-        // to know whether ANYTHING BUT the atoms moved - a colour, an eye, a
-        // side chain, the canvas size - because the instance row carries all of
-        // those and only the textures are being rewritten. Same key, one term
-        // swapped: see parts/multi.js for the pair.
+        // INVARIANT: WHAT THE COORDINATE ARRAY HOLDS AND WHAT IS IN IT, in the renderer's own words (core/mol.js:_coordsKey): every drawn object...
+        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l4413-what-the-coordinate-array-ho
         topological && r._topologyKey ? r._topologyKey()
             : r._coordsKey ? r._coordsKey()
             : (r.currentFrame + '|' + ((r.multiState && r.multiState.enabled
@@ -4479,23 +4181,8 @@ function sharedGeometryKey(r, topological) {
         // plugin updates can rewrite the `other` span via refreshSticksFrom
         // on the station fast path without forcing a full mesh rebuild.
         ...(topological ? [] : [pluginKeyOf(r)]),
-        // 🔴 THE STRAND SET IS NOT IN HERE, and it was for an hour. The
-        // outline's edge set is baked per strand face, so a residue that stops
-        // being a strand keeps its creases until something rebuilds - and
-        // hashing the strand set here forces that rebuild. It was added to stop
-        // a reported flicker and it cannot: the same trajectory flickers
-        // identically with EVERY FRAME REBUILT, because what moves is the
-        // assignment underneath (docs/archive/PERF_NOTES.md has the measurement -
-        // 1 to 6 letters a frame on _traj_3ptb.pdb). So the term bought
-        // rebuilds and nothing else: 4 of 5 steps on a beta protein, 9.00 ms a
-        // step against 6.30.
-        //
-        // What it bought was exactness between a fast frame and a rebuild of
-        // the same frame, and that is not free either: a strand that GROWS
-        // keeps the crease at its old boundary, which is a line across the
-        // middle of a sheet. That is what the cross edges below are for - the
-        // row exists whatever the letter is, and which frames draw it is
-        // decided per frame.
+        // INVARIANT: THE STRAND SET IS NOT IN HERE, and it was for an hour.
+        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l4482-the-strand-set-is-not-in-her
     ];
 }
 
@@ -4539,23 +4226,8 @@ function signatureOf(r, w, h, colors, topological) {
         (topological && r.viewerState && r.viewerState.extent > 0) ? 'pinned'
             : ((r.drawnStats && r.drawnStats()) || o || {}).maxExtent,
         ...(topological ? [] : [w, h]),
-        // 🔴 THICKNESS AND FLATNESS ARE NOT TOPOLOGY, so they are left out of
-        // the topological key - the one the station fast path compares.
-        //
-        // Both move coordinates and the two per-station scalars and nothing
-        // else: measured on 1UBQ, 201 ribbon prims, 454 stations and 1019 mesh
-        // faces at sheetFlat 0, 0.5 and 1, and the same three numbers at
-        // thickness 0, 0.5 and 1.5. A station already carries halfW and halfT -
-        // slots 3 and 7 - so this is exactly the update the table exists to do,
-        // the same one every trajectory step makes.
-        //
-        // They stay in the FULL signature, because the mesh a repaint would
-        // reuse really is different geometry; what changes is that the station
-        // path is now allowed to answer instead of the rebuild.
-        //
-        // DETAIL IS DIFFERENT and stays in both: it is the subdivision count,
-        // so it changes the stations themselves - 325 at detail 2, 454 at 4,
-        // 809 at 8 - and no table can be updated across that.
+        // INVARIANT: THICKNESS AND FLATNESS ARE NOT TOPOLOGY, so they are left out of the topological key - the one the station fast path compares.
+        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l4542-thickness-and-flatness-are-n
         ...(topological ? [] : [r.cartoonThickness, r.cartoonSheetFlat]),
         // 🔴 AND ANY NEW PER-STATION KNOB BELONGS ON THAT LINE, NOT OUTSIDE
         // THE SIGNATURE ALTOGETHER. A quantity that moves the half-width or
@@ -4584,22 +4256,8 @@ function signatureOf(r, w, h, colors, topological) {
             ? window.py2dmolCartoon.stickLodFlat(r, r._viewportScale(w, h, o))
             : false,
         r.cartoonArrows,
-        // 🔴 RICHARDSON STAYS, AND IT IS THE COUNTEREXAMPLE TO THE WHOLE RULE
-        // ABOVE. It leaves the piece, station and face counts alone on both a
-        // protein and a nucleic chain - 196/449/1019 on 1UBQ, 234/543/1238 on
-        // 1EHZ - so it looks exactly like thickness and line width, and
-        // tests/topology_survey.py names it on the counts alone.
-        //
-        // Taking it out was measured and reverted. The station path then drew
-        // 1.4975% of the frame differently at a worst channel of 171, against
-        // a control effect of 8.7303% and a same-build floor of 0 - it
-        // reproduces 17% of its own change wrongly. Richardson is not only a
-        // profile: it moves the shading knee, the pale inner face of a helix
-        // and the arrow tips, and those are baked per FACE, not per station.
-        //
-        // Equal counts are necessary and NOT sufficient. That is what
-        // tests/station_controls.py is for, and this is the line that proves
-        // the file earns its runtime.
+        // INVARIANT: RICHARDSON STAYS, AND IT IS THE COUNTEREXAMPLE TO THE WHOLE RULE ABOVE.
+        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l4587-richardson-stays-and-it-is
         r.cartoonRichardson,
         r.cartoonStyle,
         // NOT colorMode. Colour is a texture: three texels per segment against
@@ -4610,24 +4268,8 @@ function signatureOf(r, w, h, colors, topological) {
         // RENDERER cuts a bond at its midpoint when the palette carries
         // `halves`, and that happens at capture.
         colors && colors.halves ? 'halves:' + colors.halves.length : 'nohalves',
-        // ...and the thing that makes a colour change GEOMETRY. Where an
-        // interval's two ends disagree the renderer CUTS it at its midpoint and
-        // gives each half its own end's colour, so a single coloured residue
-        // runs from the midpoint before it to the midpoint after it. Repainting
-        // the old cut structure with new colours would put every transition
-        // half a residue late - the loop after a strand coming out
-        // strand-coloured - so what causes those cuts is in the signature.
-        //
-        // 🔴 ONLY AN OVERRIDE DOES. `colorMode === 'ss'` stood here too and
-        // does not belong: ss resolves ONE colour per interval, both ends
-        // taking ssPal[ssCls], so col === colFar and no cut is added anywhere -
-        // 1019 mesh faces and 201 ribbon prims in chain, rainbow and ss alike.
-        // What kept it here was that the ss colours were computed INSIDE the
-        // draw pass, so a repaint had nothing to upload; resolveSegmentColors
-        // answers that without a build and the term goes.
-        //
-        // An override is per RESIDUE, so ovI and ovN differ across an interval
-        // and the cut is real. That one stays.
+        // INVARIANT: ...and the thing that makes a colour change GEOMETRY.
+        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l4613-and-the-thing-that-makes
         (function () {
             // ANY DRAWN OBJECT'S per-position colours, not the current one's:
             // the mesh is captured for the whole picture, and a second
@@ -4640,24 +4282,8 @@ function signatureOf(r, w, h, colors, topological) {
             }
             return false;
         }()),
-        // 🔴 THE OUTLINE IS 91% OF A BUILD AND IS SKIPPED WHEN IT IS OFF, so
-        // switching it ON is a rebuild by construction and deliberately so -
-        // see wantEdges in buildMeshPart: the edge pass is not paid on every
-        // structure for a box nobody ticked.
-        //
-        // Switching it OFF is not. The edges are already in the buffer and the
-        // draw pass already gates on sp.ink, so the whole cost of turning them
-        // off is not issuing a draw call - and this term flipping threw the
-        // mesh away, so turning them back on paid the 91% a second time. A
-        // toggle cost two full rebuilds where it owes at most one.
-        //
-        // ONE TERM, THEN: does this frame need edges the resident mesh does
-        // not have? Off with edges present keeps the key it already had.
-        //
-        // ...and the MODE is not in here at all any more. 'partial' against
-        // 'full' is uEndCaps, a uniform the draw pass sets (see uEndCaps), and
-        // the width is another - neither has ever been a reason to rebuild.
-        // Only 'none' is, and only in the direction that needs building.
+        // INVARIANT: THE OUTLINE IS 91% OF A BUILD AND IS SKIPPED WHEN IT IS OFF, so switching it ON is a rebuild by construction and deliberately...
+        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l4643-the-outline-is-91-of-a-buil
         (((r.relativeOutlineWidth || 0) > 0 && r.outlineMode !== 'none')
             || !!(residentEdges && residentEdges.ed && residentEdges.ed.length)),
         // FORCED SECONDARY STRUCTURE IS GEOMETRY. objectsData[name].sse maps a
@@ -4740,21 +4366,8 @@ function captureFrom(renderer, w, h, colors) {
     }
     renderer.clipNear = null;
     renderer.clipFar = null;
-    // GIVE THE FLAT PIECES A REAL THICKNESS, on this path only.
-    //
-    // Ribbon asks for thickness 0 and a richardson helix for exactly 0, and in
-    // the 2D pass that is free: it paints polygons and a zero-thickness slab is
-    // simply one polygon. This renderer rebuilds a SURFACE, and a piece with no
-    // thickness has no outward direction - so it is carried as double-sided and
-    // oriented at the eye every frame, which is where the awkward cases live:
-    // normals whose sign means nothing, shared edges that are interior with
-    // nothing to test, and a front face and a back face at identical depth.
-    //
-    // A fraction of an Angstrom makes each piece an ordinary closed solid and
-    // all of that goes away by construction rather than by special case. Both
-    // are floors, so raising Thick past them still does what it says, and both
-    // are tunable: cartoonGpuRibbonThick / cartoonGpuHelixTh, either set to 0
-    // to get the old geometry back.
+    // INVARIANT: GIVE THE FLAT PIECES A REAL THICKNESS, on this path only.
+    // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l4743-give-the-flat-pieces-a-real
     const rich = renderer.cartoonRichardson === true;
     const ribThick = typeof renderer.cartoonGpuRibbonThick === 'number'
         ? renderer.cartoonGpuRibbonThick : GPU_RIBBON_THICK;
@@ -4768,42 +4381,8 @@ function captureFrom(renderer, w, h, colors) {
         renderer._thickAsAsked = renderer.cartoonThickness;
         renderer.cartoonThickness = Math.max(renderer.cartoonThickness || 0, ribThick);
     }
-    // 🔴 AND NO ORIENTATION-FOLD CUTS, ON THIS PATH, ALWAYS.
-    //
-    // geom.js cuts a ribbon piece wherever the face or width normal crosses
-    // zero. That cut is for a PAINTER THAT SORTS: a piece spanning a fold
-    // carries its near half's depth key, and the painter then hoists the whole
-    // footprint, folded-away part included, over lines plainly in front of it.
-    // A depth buffer resolves that per fragment and needs none of it - so on
-    // this path the cuts buy nothing, and they cost twice.
-    //
-    // They cost PRIMS: 201 pieces against 196 on 1UBQ, 1478 against 1454 on
-    // 1TIM. And they cost REBUILDS, which is the expensive half: oB and oN
-    // follow the geometry, so a cut MOVES when the structure does and the
-    // face-to-station mapping moves with it. That is why a flatness drag still
-    // rebuilt 2 or 3 times in 8 - at 0.7 the piece count went 201 -> 202 and
-    // the station comparison correctly stood down.
-    //
-    // Measured with the outline ON, which is the case the caveat was about,
-    // because a cut is also a piece boundary and piece boundaries are where the
-    // outline is drawn: ink 8.77% either way on 1UBQ and 19.27% on 1TIM, and
-    // 0.0000% of pixels moved, worst 1 level of 255. See
-    // tests/station_foldcuts.py.
-    //
-    // 🔴 HERE AND NOT ON A BUTTON, which is where it used to be set.
-    // This is a renderer flag geom.js reads on BOTH paths, so pinning it there
-    // also took the cuts away from the 2D painter - which does sort, and does
-    // need them. Set inside the capture and put back in the finally, it reaches
-    // the mesh and nothing else.
-    //
-    // 🔴 AND AN ESCAPE HATCH THAT IS ALSO THE GATE. `_keepFoldCuts` puts them
-    // back on this path, and tests/station_foldcuts.py is the reason it exists:
-    // without it that probe sets _noFoldCuts, this line overrules it in both
-    // arms, and the file compares a picture with itself and reports 0.0000% of
-    // pixels moved - a perfect score from measuring nothing, which is the
-    // failure mode this repository keeps paying for. With it the comparison is
-    // real, and anyone who finds a structure where the cuts matter has a switch
-    // rather than a patch.
+    // INVARIANT: AND NO ORIENTATION-FOLD CUTS, ON THIS PATH, ALWAYS.
+    // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l4771-and-no-orientation-fold-cuts
     renderer._noFoldCuts = renderer._keepFoldCuts !== true;
     renderer._noViewCull = true;
     renderer._frameProbe = true;
@@ -4825,22 +4404,8 @@ function captureFrom(renderer, w, h, colors) {
     // this codebase keeps paying for.
     renderer._traceProbe = (renderer._wantRibbonTrace
         && renderer._wantRibbonTrace()) ? null : undefined;
-    // CAPTURED AT THE LIVE ZOOM, not at 1. The unprojection divides the view
-    // scale back out, and it divides by whatever scale the renderer used - so
-    // any zoom works, and everything zoom-INDEPENDENT comes back identical
-    // either way.
-    //
-    // What is not zoom-independent is the ribbon's drawn THICKNESS: it fades
-    // with projected size, so a ribbon small on screen really is drawn thinner
-    // than the control says. The contact crop reads that thickness, and so does
-    // the side-chain attachment. Capturing at zoom 1 while the 2D pass drew at
-    // the live zoom therefore had the two renderers disagreeing about where a
-    // contact ends - measured 0.24 A at zoom 0.5 on 1UBQ, and nothing at all at
-    // zoom 1 and above, where the fade has saturated. Capturing at the zoom
-    // being looked at makes the mesh agree with the 2D pass exactly, and the
-    // draw divides that zoom out again so turning and zooming stay redraws.
-    // ...and never with the grain: it is composited over the finished frame,
-    // and there is no finished frame here.
+    // INVARIANT: CAPTURED AT THE LIVE ZOOM, not at 1.
+    // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l4828-captured-at-the-live-zoom-n
     const useRibCap = !stationDraw && !_DBG.gpuDiag && !_DBG.stationFaceProbes && renderer._keepFoldCuts !== true;
     if (useRibCap) {
         const segN = renderer.segmentIndices ? renderer.segmentIndices.length : 0;
@@ -5132,21 +4697,8 @@ function restoreMesh(sig) {
         m = meshCache.get(sig);
     }
     if (!m) return false;
-    // 🔴 A MESH CACHED BEFORE THE TABLE EXISTED IS NOT A RESTORE - IT IS THE
-    // TABLE THROWN AWAY. activateStations(null) clears the live one and puts
-    // nothing back, so returning to a value whose mesh was cached while the
-    // station path was off leaves the next change with no table at all, and
-    // that change rebuilds. A slider's OWN DEFAULT is always such a value: the
-    // page built its mesh at load, long before anything asked for a table, so
-    // sliding back to where the handle started threw the table away and the
-    // next move paid a full rebuild.
-    //
-    // Refusing the restore costs one rebuild, which is what was being paid
-    // anyway, and it is the last one: the build that follows installs a table
-    // and the mesh kept under that signature carries it, so the second visit
-    // to the same value is free. Only when there IS a live table to lose -
-    // with none, a restore takes nothing away and the ordinary decline
-    // handles it.
+    // INVARIANT: A MESH CACHED BEFORE THE TABLE EXISTED IS NOT A RESTORE - IT IS THE TABLE THROWN AWAY.
+    // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l5135-a-mesh-cached-before-the-tab
     if (m.stationsOnly && (!stationDraw || !m.residentStations)) return false;
     if (stationDraw && residentStations && !m.residentStations) return false;
     const capEntries = effectiveMeshCacheMaxEntries();
@@ -5910,23 +5462,8 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
     const w = ctx.canvas.width;
     const h = ctx.canvas.height;
     if (!(w > 0 && h > 0)) return false;
-    // 🔴 DO NOT BUILD A MESH FOR A SIZE NOBODY CHOSE.
-    //
-    // parts/viewport.js sets this while the container measures nothing - the
-    // state index.html is in until a structure arrives, because the viewer
-    // lives inside a `display: none` parent until then. The canvas size is
-    // config.display.size, everything built at it is thrown away when the
-    // viewer is shown, and on a large structure that is a whole mesh nobody
-    // ever saw.
-    //
-    // DECLINING, NOT SKIPPING THE FRAME. false is the answer this path gives
-    // whenever it cannot help, and the 2D renderer draws instead - so a hidden
-    // container still produces pixels, which tests/render_page.py,
-    // tests/embed.py and tests/colab.py depend on. What is saved is facesOf,
-    // buildMeshPart and the uploads.
-    //
-    // An embed has no #canvasContainer to measure and is never provisional; an
-    // export composes and is exempt.
+    // INVARIANT: DO NOT BUILD A MESH FOR A SIZE NOBODY CHOSE.
+    // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l5913-do-not-build-a-mesh-for-a-si
     if (ctx.canvas.__viewportProvisional && !compose) return false;
     try {
         let hadGl = !!gl;
@@ -5940,23 +5477,8 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
         if (swTarget) { targetInfo = swTarget; hadGl = false; }
         syncDirectGroupSurface(renderer, targetInfo);
         if (!hadGl) setAppState(null);
-        // ...and the SPARE IS DROPPED, because it holds a mesh captured on the
-        // old canvas and the slot is found by SIGNATURE. Come back to a
-        // signature that was current before the resize - clear a contact, hide
-        // an object and show it again - and the restore hands back that mesh,
-        // and the frame drawn from it is not this canvas's frame. Measured
-        // through tests/embed.py, which does exactly that: setContacts([]) left
-        // a picture that did not match the one before the contacts, every run,
-        // and dropping the slot here makes it match every run.
-        //
-        // 🔴 THE RESIDENT MESH IS KEPT AND THE SPARE IS NOT, which looks
-        // inconsistent and is not: the resident one carries capW/capH and the
-        // draw's ratio corrects for them (that is what makes a resize a redraw
-        // at all), while the spare is a SECOND answer to a question the
-        // signature no longer distinguishes. One mesh in the slot cannot be
-        // right for two canvases.
-        // `sig` below now appends `|wh${w}x${h}`, so distinct canvas sizes own separate
-        // cache keys cleanly and we no longer clear `meshCache` when concurrent viewers differ in size.
+        // INVARIANT: ...and the SPARE IS DROPPED, because it holds a mesh captured on the old canvas and the slot is found by SIGNATURE.
+        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l5943-and-the-spare-is-dropped
 
         if (!bufferFits(activeW, activeH)) { restoreExportTarget(renderer, targetInfo); return false; }
         setRot(renderer.viewerState.rotation);
@@ -6006,43 +5528,8 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
         // ...on always: MESH_KEEP_MAX_BYTES is the cap that matters, and a
         // single-object page alternates as much as a multi-object one.
         setKeepMeshArrays(true);
-        // 🔴 A TRAJECTORY GETS THE STATION TABLE WITHOUT BEING ASKED, and it
-        // is a claim about nothing: where the face-to-station mapping happens
-        // to hold, the frame is updated in place; where it does not,
-        // stationsMatch says so and the frame rebuilds exactly as it would
-        // have.
-        //
-        // 🔴 AND "THE PICTURE IS THE SAME EITHER WAY" IS NOT ESTABLISHED. This
-        // used to say so and cite tests/station_integrated.py - which only ever
-        // ran the table BESIDE the removed Keep SSE pin, so the unpinned case
-        // it was being credited with was never compared. Run unpinned on
-        // _traj_unfold.pdb it reports 0.083% of pixels differing from a rebuild
-        // of the same frame, worst channel 223, and the same numbers appear on
-        // the commit before Keep SSE was removed. So the auto-enable ships a
-        // configuration whose correctness nothing checks. OPEN, and the first
-        // thing docs/FRAME_STABILITY.md says to fix.
-        //
-        // The table is worth having on any trajectory:
-        // Interleaved medians of four, both orders:
-        //
-        //     _traj_1tim.pdb    17.26 ms a step -> 13.45   (14 of 29 steps)
-        //     _traj_unfold.pdb   3.88 ms        ->  2.63   (23 of 29)
-        //     _traj_1ehz.pdb     5.63 ms        ->  2.94   (7 of 7)
-        //
-        // A nucleic trajectory never moves its assignment at all, so the
-        // mapping holds for every step of it.
-        //
-        // ONLY EVER SWITCHED ON HERE. Turning it off automatically would undo
-        // the slider latch (see wantStationTable in parts/ui.js) and the
-        // button; both of those own the off switch, and a single structure
-        // still pays nothing until something asks.
-        //
-        // `renderer._autoStationTable = false` turns this off, and three gates
-        // need it: they measure the station path AGAINST a trajectory with no
-        // table, and that baseline stops existing the moment this is automatic.
-        // A switch is better than each of them reaching for setStationDraw and
-        // having it undone on the next frame.
-        // ...and a different structure is a fresh question
+        // INVARIANT: A TRAJECTORY GETS THE STATION TABLE WITHOUT BEING ASKED, and it is a claim about nothing: where the face-to-station mapping...
+        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6009-a-trajectory-gets-the-statio
         const stationOwnerKey = ownerTag + ':' + (renderer.currentObjectName || '');
         if (stationGaveUpFor !== null
             && stationGaveUpFor !== stationOwnerKey) {
@@ -6067,22 +5554,8 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
                 topoSig = ownerTag + '|' + signatureOf(renderer, w, h, colors, true);
             }
         }
-        // 🔴 A RESTORED MESH DOES NOT CLAIM THE SIGNATURE WHILE THE STATION
-        // TABLE STILL DESCRIBES ANOTHER FRAME. The slot holds the fills, the
-        // edges and the centroids; on the station path the ribbon's geometry is
-        // in neither - it is in the station textures, and those still hold
-        // whatever was drawn last. Claiming the signature here told the station
-        // branch below that nothing had changed, so it never wrote them: this
-        // frame's rows and flags on the last frame's stations, 10.27% of the
-        // picture at a worst channel of 214 on the first wrap of a playback of
-        // _traj_1bna.pdb, and once per wrap for as long as the slot was filled.
-        //
-        // 🔴 AND THE RESTORE ITSELF IS KEPT, which the first version of this
-        // fix threw away by declining outright - and tests/rebuild_actions.py
-        // caught it: toggling side chains off returns to the picture from two
-        // steps ago, and the slot is exactly what makes that a swap rather than
-        // a rebuild. Leaving `appSig` alone costs one station update, which is
-        // two texture writes, and is what that branch does anyway.
+        // INVARIANT: A RESTORED MESH DOES NOT CLAIM THE SIGNATURE WHILE THE STATION TABLE STILL DESCRIBES ANOTHER FRAME.
+        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6070-a-restored-mesh-does-not-cla
         const prevDeferVis = _deferVisAllocToApply;
         _deferVisAllocToApply = true;
         let restored = false;
@@ -6135,51 +5608,8 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
         // it needs has already been computed - from the same prims, by the same
         // function - a few hundred lines above.
         let stationMeshThisFrame = null;
-        // 🔴 THE TRAJECTORY FAST PATH, AND IT ARMS ITSELF.
-        // A frame change moves the atoms and nothing else: the face list, the
-        // flags, the colours and the palette are all still right, so the mesh
-        // does not have to be rebuilt - only the two geometry textures written.
-        //
-        // 🔴 THIS USED TO SAY "DEAD CODE UNLESS ASKED FOR" AND IT IS NOT TRUE
-        // ANY MORE. The auto-switch a hundred lines above turns stationDraw on
-        // for any object with more than one frame, so a trajectory takes this
-        // path without anyone pressing anything. What is still true is the half
-        // that matters: a SINGLE structure never steps, never arms the switch,
-        // and pays nothing for any of it.
-        // Measured on a 30-frame trajectory of 1TIM: 12.0 ms a step against
-        // 4.0, with the picture the same to 0.0002% of pixels
-        // (tests/station_frames.py).
-        //
-        // Three things have to hold, and each of them is a way this would
-        // otherwise be wrong:
-        //
-        //   stationDraw       the table is on - because the object has frames
-        //                     and the switch armed itself, or because the
-        //                     slider latch or the button asked. Only ever
-        //                     turned ON automatically; the off switch belongs
-        //                     to the two callers that own it.
-        //   topology unchanged  everything but the coordinates is the same. If
-        //                     a colour or an eye or the canvas moved, the
-        //                     instance row is stale and only a rebuild fixes it.
-        //   updateStations    the face-to-station MAPPING survived. geom.js
-        //                     cuts at orientation folds, which follow the
-        //                     geometry, so a cut can move and the row then
-        //                     points at the wrong slice. It compares, and says
-        //                     no when it must - and this falls straight through
-        //                     to the rebuild below.
-        // 🔴 THE OUTLINE MOVES TOO, NOW. It used to be the reason this declined
-        // whenever outlines were on - drawInk's instance buffer is edge
-        // endpoints and face normals in model space, and nothing updated it, so
-        // the ribbon moved and its outline did not: 5.4% of pixels at worst
-        // 224. updateStations rewrites those twelve floats a row from the same
-        // stations, using the provenance the edge pass records.
-        // ...and when it does not match, WHICH TERM moved. A topology key that
-        // shifts on a frame change is a rebuild nobody asked for, and the key is
-        // a dozen terms joined by a bar - so this names the index rather than
-        // leaving a reader to diff two long strings. It found the one that
-        // mattered: the segment COUNT, 3336 to 3337 and back, twice a cycle,
-        // because one CA-CA pair sat on the connectivity threshold and the
-        // trajectory pushed it across.
+        // INVARIANT: THE TRAJECTORY FAST PATH, AND IT ARMS ITSELF.
+        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6138-the-trajectory-fast-path-an
         if (!stationDraw) {
             stationDecline = 'the station path is off (setStationDraw)';
         } else if (!appTopoSig) {
@@ -6196,28 +5626,8 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
             _DBG.topoMoved = at;
             stationDecline = 'the topological key moved at ' + at.join('; ');
         }
-        // 🔴 AND THE TABLE MUST COVER THE WHOLE MESH, NOT A PREFIX OF IT.
-        //
-        // The table describes rib prims - the backbone and, since base plates
-        // were given a frame, the base plates. Everything else is a STICK: side
-        // chains, ligands, contacts, lone atoms. Those rows sit after the
-        // ribbon in the concatenation and drawResident issues them from the
-        // buffer exactly as they were built, which is right on the frame they
-        // were built for and wrong on every frame after it. Measured on
-        // _traj_1tim.pdb with 74 side chains shown: the steps that took this
-        // path drew them 1.53% of the frame out of place, at a worst channel of
-        // 224, standing still while the backbone moved.
-        //
-        // installStations already argued this and then it was not done: "a path
-        // that quietly drops a whole class of geometry is worse than one that
-        // declines". A stale row is the same fault as a dropped one.
-        //
-        // Declining costs nothing on the structures this path exists for - a
-        // protein or a nucleic trajectory with no side chains showing has a
-        // tail of exactly zero rows (6927 of 6927 on 1TIM, 1238 of 1238 on a
-        // tRNA, 1795 of 1795 on the unfolding one). It costs the speedup when
-        // side chains or ligands are on screen, which is the correct trade
-        // until those get a table of their own.
+        // INVARIANT: AND THE TABLE MUST COVER THE WHOLE MESH, NOT A PREFIX OF IT.
+        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6199-and-the-table-must-cover-the
         const tail = resident ? resident.count - (residentStations
             ? residentStations.count : 0) : 0;
         // 🔴 A CONTACT OR A PLUGIN LINE IS ALL EDGES AND NO FILL, so on a
@@ -6265,25 +5675,8 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
                 topoMoved: topoSig !== appTopoSig,
             };
         }
-        // 🔴 A RESIZE IS A REDRAW FOR THE RIBBON AND NOT YET FOR THE TAIL. The
-        // ribbon's stations are model space and the draw's scale carries the
-        // canvas the mesh was captured on, so a resized frame reuses them
-        // exactly - 0.0000% against the same frame rebuilt on 1UBQ.
-        //
-        // The tail is rebuilt by refreshSticksFrom, which UNPROJECTS the
-        // capture's quads with the scale it is handed - so that scale has to be
-        // the one the capture was projected at. `resident.scale` is the mesh's,
-        // which is right until the canvas moves. Two other numbers were tried
-        // and neither is it: the capture's own `scale` field, which on a GPU
-        // frame is the PREVIOUS frame's drawScale (the 2D block that would set
-        // it does not run), and the live span fit, which is what the frame is
-        // DRAWN at rather than what it was projected at. On 1EHZ's nine ions
-        // those read 1.41% and 1.20% of the frame at a worst channel of 255,
-        // against 1.92% doing nothing - closer, and not right.
-        //
-        // So while there is a tail, a canvas change declines and rebuilds. What
-        // it needs is the scale the 2D pass actually projected the capture at,
-        // recorded by captureFrom rather than inferred here.
+        // INVARIANT: A RESIZE IS A REDRAW FOR THE RIBBON AND NOT YET FOR THE TAIL.
+        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6268-a-resize-is-a-redraw-for-the
         const canvasMoved = !!resident && resident.capW !== undefined
             && (resident.capW !== displayWidth || resident.capH !== displayHeight);
         if (stationDraw && canvasMoved && hasTail && !stationDecline) {
@@ -6353,25 +5746,8 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
                 setAppState(sig, renderer);
                 residentPluginKey = pluginNow;
                 appColors = colors;
-                // 🔴 AND THE COLOURS ARE UPLOADED, NOT MERELY RECORDED. This
-                // assigned `appColourKey = colourKeyOf(colors)` and stopped,
-                // which tells the branch below - the one that turns a colour
-                // change into three texels per segment - that these colours
-                // are already on the card. They are not: `updateStations`
-                // rewrites POSITIONS. So a frame whose colours changed while
-                // the mesh held still kept the colours of the last real BUILD,
-                // and the key said so from then on, permanently.
-                //
-                // Reported through LocalFold as an AlphaFold 3 fold's pLDDT
-                // not reaching the structure. Its sampler frames are written
-                // with a ZERO B-factor on purpose and the finished one carries
-                // the confidence head's answer, so stepping to the last frame
-                // is a colour change over a resident mesh - exactly this. It
-                // was invisible during a live fold, where every frame is added
-                // and therefore rebuilt, and appeared after a session restore,
-                // where the mesh is resident and the station path takes every
-                // step. Measured: frame 14 (pLDDT 0) drew the finished frame's
-                // green, and only `invalidate()` put the red back.
+                // INVARIANT: AND THE COLOURS ARE UPLOADED, NOT MERELY RECORDED.
+                // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6356-and-the-colours-are-uploaded
                 const stationKey = colourKeyOf(colors);
                 if (stationKey !== appColourKey) {
                     appColourKey = stationKey;
@@ -6405,35 +5781,8 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
                 }
             }
         }
-        // 🔴 A DECLINE ON A STRUCTURE THE TABLE HAS NEVER HELPED. Twelve of
-        // those and it stops being offered for this object - see stationTries.
-        // Counted here rather than inside the branch above because a frame can
-        // decline before it gets that far (no previous key, a mapping that
-        // moved), and every one of those is the same answer.
-        //
-        // 🔴 AND A MOVED KEY IS NOT ONE OF THOSE. A decline because the
-        // topological key moved is new geometry - a bond across the threshold,
-        // a letter changing - and says nothing about whether the table can
-        // follow this structure once it holds still; only a decline with the
-        // key MATCHED (the mapping moved, or updateStations refused) does. A
-        // diffusion trajectory opens with dozens of frames of noise, every one
-        // a moved key, and the twelfth switched the path off for the object:
-        // measured on 60 added frames, the first 40 noisy, and the 20 settled
-        // ones after them all rebuilt (__stationGaveUp 1). So a moved key
-        // starts the count over - the structure it is being asked about is a
-        // different one - and a key mismatch costs only the signature, since
-        // the capture is behind the match above.
-        //
-        // 🔴 AND A MAPPING THAT MOVED WAS BRIEFLY RESET HERE TOO, WHICH IS THE
-        // OPPOSITE OF WHAT THE PARAGRAPH ABOVE SAYS. It was written while a
-        // ligand with side chains was refusing every frame and giving the
-        // object up twelve frames later - a symptom of the part-order fault in
-        // refreshSticksFrom, not of the counter. With that fixed the same fold
-        // declines TWICE in twenty-four steps, and removing the reset changes
-        // nothing there (2 of 24 either way, measured). A decline with the key
-        // MATCHED is the one piece of evidence this counter has; resetting on
-        // it would leave the path being offered forever to a structure it
-        // cannot follow.
+        // INVARIANT: A DECLINE ON A STRUCTURE THE TABLE HAS NEVER HELPED.
+        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6408-a-decline-on-a-structure-the
         if (stationAuto && renderer._autoStationTable !== false
             && stationDraw && !stationFast && !stationEverFast
             && sig !== appSig) {
@@ -6641,23 +5990,8 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
                 const sm = stationMeshThisFrame
                     || stationMeshNow(renderer, displayWidth, displayHeight, colors);
                 if (sm) installStations(sm, stationFillRows);
-                // 🔴 AND THE RIBBON'S SHARE OF THE DEPTH RANGE IS RETAKEN FROM
-                // THE TABLE, because that is where every LATER frame takes it
-                // from. The build had it from the faces' own corners and a
-                // station update has it from the table; the two agree to the
-                // eighth digit, which sounds like nothing until you remember
-                // it feeds uZRange and uZRange maps every vertex's depth. Two
-                // coincident surfaces - the two sides of a zero-thickness
-                // Richardson slab - then resolve differently, and the reader
-                // sees the other side of the slab on the frames that did not
-                // rebuild. Measured at 8 frames in 20 with every other byte on
-                // the card identical: tests/outline_sync.py.
-                //
-                // 🔴 IT HAS TO BE HERE AND NOT IN makeResident. installStations
-                // runs after it, so `residentStations` there is still the
-                // PREVIOUS mesh's table and the correction silently used the
-                // wrong face count - which is the version of this that changed
-                // nothing at all.
+                // INVARIANT: AND THE RIBBON'S SHARE OF THE DEPTH RANGE IS RETAKEN FROM THE TABLE, because that is where every LATER frame takes it from.
+                // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6644-and-the-ribbon-s-share-of-th
                 if (sm && resident && residentStations && residentStations.count > 0
                     && resident.centroids
                     && resident.centroids.length >= residentStations.count * 3) {
@@ -7148,6 +6482,9 @@ const _DEBUG = window.py2dmolPaintGLDebug({
 });
 const { setTimerOn, tmStart, tmEnd, tmCollect } = _DEBUG;
 const _STATIONS = window.py2dmolPaintGLStations({
+    FILL_BYTES, FILL_I16S, FILL_WORDS,
+    EDGE_BYTES, EDGE_I16S, EDGE_WORDS, _q15,
+    facesOf, buildMeshPart,
     CORNER_DK,
     CORNER_SG,
     CORNER_SURFS,
@@ -7219,6 +6556,8 @@ const {
     updateStations,
 } = _STATIONS;
 const _TUBE = window.py2dmolPaintGLTube({
+    prepareRenderTarget, syncDirectGroupSurface, restoreExportTarget,
+    finishRenderTarget, releaseViewportOverlay, releaseDirect,
     AO_GAIN,
     APP_SHRINK_FRAMES,
     CAP_Z,

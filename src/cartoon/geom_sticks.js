@@ -121,24 +121,8 @@ function mergeBondRuns(S) {
             return [bd.fr.t[0] * s, bd.fr.t[1] * s, bd.fr.t[2] * s];
         });
         let dir = dirAll;
-        // A TETRAHEDRAL CENTRE IS THREE LEGS PLUS ONE. The mitre below
-        // walks the legs in angular order about an axis, which is a
-        // two-dimensional idea: an sp3 centre has no such order, and
-        // forcing one puts the two corners that are meant to be a single
-        // point 0.36 A apart - most of a stick's width - which snapping
-        // then paints over. So it used to give up here and let the boxes
-        // overlap.
-        //
-        // But four sp3 directions SUM TO ZERO, so the sum of any three
-        // is exactly minus the fourth. The mitre's axis for a triple is
-        // that sum, therefore the leg left out points exactly back down
-        // the axis - straight through the middle of the bottom triangle
-        // the mitre already leaves behind. Nothing has to be invented:
-        // mitre three (exact, unchanged), and run a COLLAR from that
-        // triangle to the fourth leg's section instead of filling it.
-        // Measured in tests/junction_sp3.py: the leg leaves 0.00 deg off
-        // axis on an ideal centre and 1.1 / 10.6 deg on GDP's two real
-        // phosphates, and the mitre's residual goes 0.36 A -> 0.010 A.
+        // INVARIANT: A TETRAHEDRAL CENTRE IS THREE LEGS PLUS ONE.
+        // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l124-a-tetrahedral-centre-is-thre
         let collarBd = null;
         let collarDir = null;
         let forcedAx = null;
@@ -251,36 +235,8 @@ function mergeBondRuns(S) {
         } else if (legs.length === 4 && hasPlane && jTopo && !cachedJ) {
             jTopo.set(atom, { mode: 'planar' });
         }
-        // THE LEGS STOP WHERE THEY MEET, AND A POLYGON FILLS THE REST.
-        // Each leg is cut by the BISECTOR plane it shares with every
-        // neighbour - the same rule a two-way bend already uses - so the
-        // boxes cut EACH OTHER rather than being set back from the atom.
-        // Where two legs meet, their top faces meet along a ridge; the
-        // ridges meet three at a time, and the corners collapse to one
-        // point per pair. What is left open is a single polygon at each
-        // end - a triangle for three legs, a quadrilateral for four.
-        //
-        // Checked in tests/junction_math.py: every edge of the finished
-        // solid is used exactly twice, for a planar centre, a shallow
-        // pyramid and a full sp3 one alike. Nothing is widened, narrowed
-        // or sheared: each leg keeps its own square section, and its
-        // cut is where the neighbour actually is.
-        //
-        // THE AXIS the sections are rolled onto is the PLANE'S NORMAL
-        // wherever the legs have a plane, and only otherwise the way the
-        // tripod points.
-        //
-        // Deciding that by whether the legs sum to zero is wrong, and
-        // wrong in the worst way: a real planar centre is not perfectly
-        // symmetric - a haem's ring carbons come out at 127/124/106 -
-        // so its legs sum to something appreciable, lying IN the plane.
-        // Rolling the sections onto that stands every one of them on
-        // edge, and a flat porphyrin comes out twisted.
-        //
-        // So the plane is looked for first: fit a normal, and if every
-        // leg lies near it, that is the axis. A tripod that genuinely
-        // has no plane - an sp3 centre, 50 degrees out - falls through
-        // to the sum, which is what points along its apex.
+        // INVARIANT: THE LEGS STOP WHERE THEY MEET, AND A POLYGON FILLS THE REST.
+        // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l254-the-legs-stop-where-they-mee
         let ax = forcedAx;
         if (!ax) {
             let nx3 = 0; let ny3 = 0; let nz3 = 0;
@@ -375,23 +331,8 @@ function mergeBondRuns(S) {
                     const tj = -(off[0] * nx3 + off[1] * ny3 + off[2] * nz3) / den;
                     if (tj > t) t = tj;
                 }
-                // 🔴 CLAMPED, NOT ABANDONED, BECAUSE THIS DECIDES TOPOLOGY.
-                // A mitred junction emits two shared end polygons and an
-                // abandoned one emits none, so "is this cut too deep" moved the
-                // station and face counts - and it is measured from THIS
-                // frame's geometry, so a side chain swinging a little flipped
-                // it and the station fast path rebuilt the step. Measured on a
-                // 25-frame fold with every side chain shown: the stations were
-                // exactly 904 plus the number of mitred junctions, which swung
-                // between 38 and 56 frame to frame.
-                //
-                // What the test protects against is a leg cut back so far that
-                // the mitre eats it, and clamping gives exactly that protection
-                // without changing what is DRAWN: the cut stops at 0.35 of the
-                // leg either way. The difference is that the junction keeps its
-                // polygons, so the mesh a trajectory steps through has the
-                // topology of the BOND GRAPH - which no frame can move - rather
-                // than of whichever frame happened to be drawn first.
+                // INVARIANT: CLAMPED, NOT ABANDONED, BECAUSE THIS DECIDES TOPOLOGY.
+                // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l378-clamped-not-abandoned-beca
                 if (t > 0.35 * len) t = 0.35 * len;
                 four.push([pA.x + d[0] * t + off[0], pA.y + d[1] * t + off[1],
                     pA.z + d[2] * t + off[2]]);
@@ -406,37 +347,8 @@ function mergeBondRuns(S) {
         if (!cutOk) continue;
         const ord = legs.map((_, i2) => i2).sort((x, y) => ang[x] - ang[y]);
         const kk = ord.length;
-        // NEIGHBOURS ARE SNAPPED TOGETHER. Two legs' cuts land on the
-        // same point only where they are mirror images about their
-        // bisector; a real side chain is not that even, and the pair
-        // came out about 0.03 A apart - a hairline at the ridge. Each
-        // shared corner is moved to the midpoint of the two, which costs
-        // nothing visible and makes the faces meet exactly.
-        //
-        // 🔴 WHICH CORNER FACES WHICH NEIGHBOUR IS THE FRAME'S HANDEDNESS,
-        // NOT A DISTANCE. This was a nearest-of-four search over the two top
-        // corners of each leg and then the two bottom ones - and a search
-        // between two points 0.03 A apart is a coin toss that the molecule
-        // tosses again on every frame. Measured on an AlphaFold 3 fold with a
-        // 43-atom ligand: 70 junctions and 140 pairings on EVERY frame, the
-        // same legs in the same order, and the chosen index pair flipping on
-        // about eight of them a step. A flip is not harmless - the two
-        // neighbours of one leg can land on the SAME corner, which welds three
-        // cuts into one point instead of two pairs - so the ligand's 444 faces
-        // came out as anything from 568 to 692 outline edges, `refreshSticksFrom`
-        // refused the part, and every step rebuilt the whole mesh, protein
-        // included.
-        //
-        // There is nothing to search for. `u` is the AX-WARD vector of the
-        // leg's plane, so `v = d x u` is proportional to `d x ax` for every
-        // leg alike - which is minus the tangential direction of INCREASING
-        // angle about `ax`, the coordinate `ord` sorts on. So a leg's `v`
-        // negative corner always faces the NEXT leg round and its `v` positive
-        // corner always faces the PREVIOUS one, at every junction and on every
-        // frame. With SQ_V = [+1, -1, -1, +1] that is corner 1 and corner 2
-        // forward, corner 0 and corner 3 back - and because forward and back
-        // are different corners by construction, each leg gives exactly two
-        // away and the count cannot move.
+        // INVARIANT: NEIGHBOURS ARE SNAPPED TOGETHER.
+        // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l409-neighbours-are-snapped-toget
         const shareTop = []; const shareBot = [];
         for (let a2 = 0; a2 < kk; a2++) {
             const i2 = ord[a2]; const j2 = ord[(a2 + 1) % kk];
@@ -543,21 +455,8 @@ function mergeBondRuns(S) {
                 renderer._jointProbe.push({ at: atom, n: [nx, ny, nz] });
             }
         };
-        // THE COLLAR. The fourth leg leaves down the axis, through the
-        // bottom triangle, so that triangle is not filled: it is the far
-        // rim of a band running to the fourth leg's own section. Three
-        // points to four, stitched by angle about the leg - seven
-        // triangles, and every edge of the finished solid still used
-        // exactly twice (tests/junction_sp3.py, stage 8).
-        // ...but only where there is a solid to collar. At zero
-        // thickness the fourth leg's section is a LINE, not a square,
-        // and a band stitched from a triangle to a line is degenerate.
-        // The three mitred legs still join perfectly well, so the leg is
-        // simply left to overlap - what must NOT happen is losing the
-        // whole junction, which is what gating the TRIPLE on flatness
-        // did: collarBd stayed null, the four-way then hit the tilt
-        // bail, and a joined phosphate came apart the moment the
-        // Thickness control reached 0.
+        // INVARIANT: THE COLLAR. The fourth leg leaves down the axis, through the bottom triangle, so that triangle is not filled: it is the far...
+        // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l546-the-collar-the-fourth-leg-l
         let collared = false;
         if (collarBd && !stickIsFlat) {
             const d4 = collarDir;
@@ -718,50 +617,13 @@ function mergeBondRuns(S) {
         }
     }
 
-    // A LINEAR RUN IS MERGED, THE WAY A LOOP IS. A chain of atoms each
-    // carrying exactly two sticks - a propionate, a vinyl - is one path,
-    // and mitring it bond by bond is what wrings it. An exact mitre of
-    // SQUARE sections only closes when a section axis is perpendicular
-    // to both legs, so each bend pins the roll to its own local plane;
-    // along a zig-zag those planes swing, and the box twists to follow.
-    // Measured on a heme: 5 bonds twisting 25 to 66 degrees, every one
-    // of them touching a two-stick atom.
-    //
-    // So the run stops being mitred and starts being SWEPT. One section
-    // is built per station, perpendicular to the bisector of the two
-    // bonds there, and the SAME polygon is handed to both of them: they
-    // share a face by construction, which needs no alignment at all and
-    // frees the roll. The roll is then carried along by minimal
-    // rotation, and whatever residual the far end's junction demands is
-    // spread evenly over the run rather than dumped into one bond.
-    // Worst twist per bond drops from 40 degrees to 12.
+    // INVARIANT: A LINEAR RUN IS MERGED, THE WAY A LOOP IS.
+    // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l721-a-linear-run-is-merged-the
     {
         const legsOf = (a) => (inc.get(a) || []).filter(
             (b) => !b.flat && b.fr);
-        // THE PATH THROUGH A THREE-WAY ATOM IS A TOPOLOGICAL QUESTION,
-        // not a geometric one. A ring carbon carrying a substituent is
-        // trigonal: its three angles come out around 127/124/106, a
-        // spread of twenty degrees, so there is no "straight through"
-        // pair to pick out by angle - measured on a haem, the widest
-        // pair at C2A is a ring bond paired with the PROPIONATE arm,
-        // and at NA it is a ring bond paired with the bond to the IRON.
-        // Both read as the branch being smoothed into the ring.
-        //
-        // What distinguishes the ring path is that its two legs lie on
-        // a common cycle, and on the SMALLEST one: at NA every pair
-        // lies on some cycle, because the macrocycle joins everything,
-        // and only ring size separates the five-membered pyrrole from
-        // the way round through the iron. So for each pair of legs,
-        // measure the shortest way back from one neighbour to the other
-        // WITHOUT passing through this atom - that plus one is the
-        // smallest ring through both - and take the pair with the
-        // smallest, when it is a strict winner.
-        //
-        // Only where the mitre did not already solve the junction: a
-        // mitred one is exact and its legs already share their corners,
-        // so there is nothing to gain. And only for exactly three legs
-        // - with four the choice is genuinely ambiguous (an iron has
-        // two trans pairs, and no run can fork to take both).
+        // INVARIANT: THE PATH THROUGH A THREE-WAY ATOM IS A TOPOLOGICAL QUESTION, not a geometric one.
+        // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l741-the-path-through-a-three-way
         const throughPair = new Map();
         for (const [atom, arr] of inc) {
             const legs = [];
@@ -801,24 +663,8 @@ function mergeBondRuns(S) {
                 throughPair.set(atom, bestPair);
                 continue;
             }
-            // NO CYCLE HERE: THE PATH IS THE TWO LEGS CARRYING MOST.
-            // An acyclic branch point has no ring to appeal to, but it
-            // is still a chain with something hanging off it, and what
-            // separates them is how much structure each leg leads to.
-            // Rank every leg by the size of what lies beyond it and take
-            // the two largest: on a phosphate that picks the two oxygens
-            // continuing the backbone over the two loose ones, and on an
-            // ILE it picks CG1 - which carries CD1 - over the bare CG2.
-            //
-            // EVERY leg is ranked, not only the ones leading onward. A
-            // terminal methyl is still a bond that should flow out of
-            // the chain rather than sit against it, and on a trimmed
-            // side chain there may be only one leg leading anywhere at
-            // all: ILE, LEU, VAL and THR all have sp3 branch points with
-            // one onward leg or none, and asking for two left them as
-            // loose boxes. Ties are broken by the lower atom index -
-            // a symmetric centre has no better answer, and any answer
-            // beats none as long as it is the same one every frame.
+            // INVARIANT: NO CYCLE HERE: THE PATH IS THE TWO LEGS CARRYING MOST.
+            // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l804-no-cycle-here-the-path-is-t
             const reach = (bd) => {
                 const start = (bd.a === atom) ? bd.b : bd.a;
                 const seen = new Set([atom, start]);
@@ -985,32 +831,8 @@ function mergeBondRuns(S) {
                     // plane and either way round satisfies that.
                     while (a > Math.PI / 2) a -= Math.PI;
                     while (a < -Math.PI / 2) a += Math.PI;
-                    // A FREE START IS NOT A CONSTRAINT, SO TURN THE
-                    // WHOLE RUN. Only a junction pins a roll; at an open
-                    // end the section may sit any way round, and the
-                    // value the roll rule produced there is arbitrary.
-                    // So when a run starts free there is nothing to
-                    // spread the residual BETWEEN - rotating every
-                    // station by the same amount lands the far end on
-                    // its pin and leaves no twist anywhere. Relative
-                    // twist is untouched, since each station turns by
-                    // the same angle about its own tangent.
-                    //
-                    // This is what a side chain is: HIS runs CA-CB-CG,
-                    // free at CA and pinned at the imidazole, and
-                    // sharing the residual out gave 39 degrees on one
-                    // bond and 51 on the other where none was needed.
-                    //
-                    // SPREAD OVER THE BONDS when BOTH ends are pinned
-                    // and the residual has to go somewhere. There are
-                    // nB bonds and nB - 1 interior stations, and it is
-                    // the BONDS that carry it: station i takes i/nB, so
-                    // every bond turns the same a/nB, the last one
-                    // included. Dividing by nB - 1 instead brought the
-                    // last station all the way onto the pin, leaving
-                    // the final bond flat and cramming the residual into
-                    // the ones before it - on a two-bond run, all of it
-                    // into the first. The closed-run case divides by nB.
+                    // INVARIANT: A FREE START IS NOT A CONSTRAINT, SO TURN THE WHOLE RUN.
+                    // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l988-a-free-start-is-not-a-constr
                     if (!endRoll(bonds[0], atoms[0])) {
                         for (let i = 0; i < nB; i++) {
                             U[i] = rej(rot(U[i], T[i], a), T[i]) || U[i];
@@ -1064,57 +886,15 @@ function mergeBondRuns(S) {
                     L: bonds[nB - 1], R: bonds[0],
                     pPrev: P[nB - 1], pNext: P[1], u: U[0] });
             }
-            // 🔴 A STATION EXISTS BECAUSE THE BOND GRAPH SAYS TWO BONDS
-            // MEET HERE, so it emits its shared section on every frame. Three
-            // geometric exits used to skip one - an unusable bisector, a cut
-            // too oblique to fit the bonds, a frame parallel to the plane -
-            // and each of them is the SAME fault as the mitre's abandoned cut
-            // two hundred lines above: a shared section is one polygon that
-            // both boxes end on, and skipping it gives each its own square
-            // end. That is a different mesh. Measured on an AlphaFold 3 fold
-            // whose ligand is still diffusing, where the bond angles are
-            // nonsense early and settle later: of ten stations that reach this
-            // test, between 0 and 10 fired per frame - the ratio swinging from
-            // 0.75 to 34 - so the ligand's outline moved by forty edges a step,
-            // `refreshSticksFrom` refused the part, and the whole mesh rebuilt.
-            //
-            // So the topology is fixed and the GEOMETRY degrades instead:
-            //   - no bisector (the run doubles back on itself) means a plane
-            //     square across the outgoing bond, which for antiparallel
-            //     tangents is square across the incoming one too. 🔴 NEVER
-            //     OBSERVED: 3,343 stations on _traj_3ptb, 3,512 on _traj_1ehz
-            //     and 261 over every frame of the diffusing ligand this was
-            //     written for, and not one of them had `tIn + tOut` round to
-            //     zero. It is here so the rule has no exception - the
-            //     alternative at that station is the `continue` this replaced,
-            //     which is a topology that depends on the frame - and not
-            //     because it was seen. The same goes for the floor under the
-            //     narrowing below;
-            //   - too oblique means the section is NARROWED until its reach
-            //     fits, which is the mitre's clamp by the other handle - there
-            //     the cut stops short, here the polygon it cuts with does;
-            //   - a frame parallel to the plane takes any perpendicular.
+            // INVARIANT: A STATION EXISTS BECAUSE THE BOND GRAPH SAYS TWO BONDS MEET HERE, so it emits its shared section on every frame.
+            // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l1067-a-station-exists-because-the
             for (const st of stations) {
                 let b = un([st.tIn[0] + st.tOut[0], st.tIn[1] + st.tOut[1],
                     st.tIn[2] + st.tOut[2]]);
                 if (!b) b = un(st.tOut) || un(st.tIn);
                 if (!b) continue;   // both tangents are zero: no bond at all
-                // HOW FAR THE CUT REACHES ALONG EACH BOND, from the PLANE
-                // rather than from the bend. A plane whose normal makes an
-                // angle phi with a bond carries its corners r*tan(phi) along
-                // that bond, and the bisector makes the same angle - half the
-                // bend - with both, which is the `r * tan(theta / 2)` this
-                // used to say.
-                //
-                // 🔴 IT HAS TO BE THE PLANE'S because the plane is not always
-                // the bisector any more: where a run doubles back there is no
-                // bisector to normalise and the section is cut square across
-                // the outgoing bond instead. Asked of the BEND, that case
-                // reports tan(90 degrees) - so the narrowing below took the
-                // section to a POINT at exactly the station the fallback
-                // exists to serve. Asked of the plane it reports ~0, which is
-                // what a square cut costs. Identical for a bisector, which is
-                // every other station.
+                // INVARIANT: HOW FAR THE CUT REACHES ALONG EACH BOND, from the PLANE rather than from the bend.
+                // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l1102-how-far-the-cut-reaches-alon
                 const reach = Math.max(slantReach(b, st.tIn),
                     slantReach(b, st.tOut));
                 const lenL = len3(st.p.x - st.pPrev.x,
@@ -1122,44 +902,15 @@ function mergeBondRuns(S) {
                 const lenR = len3(st.pNext.x - st.p.x,
                     st.pNext.y - st.p.y, st.pNext.z - st.p.z);
                 const lim = 0.30 * Math.min(lenL, lenR);
-                // 🔴 AND THE SECTION IS NOT NARROWED, BECAUSE THE PINCH IS
-                // THE THING A READER SEES. This shrank the shared section to
-                // `lim / reach` - as far as a twentieth of the width - so that
-                // its corners would not reach more than 0.30 of the shorter
-                // neighbour along the bond. What that costs is a NOTCH at
-                // every sharp elbow: reported as lost faces in the side chains
-                // while rotating, and visible on a lysine's zigzag at the
-                // reader's own saved view, where each bend showed a step.
-                //
-                // What the reach costs, on the other hand, is OVERLAP - the
-                // section's corners slide along a bond that is already solid
-                // and already that colour - and overlap inside an opaque solid
-                // cannot be seen. The pre-e915167 code made the same trade by
-                // SKIPPING the section at such a station, which left each box
-                // its own square end; those ends interpenetrate near the
-                // corner and read as closed. Sharing the polygon keeps the
-                // topology frame-independent, which is what the station fast
-                // path needs, so the polygon stays shared and full width.
+                // INVARIANT: AND THE SECTION IS NOT NARROWED, BECAUSE THE PINCH IS THE THING A READER SEES.
+                // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l1125-and-the-section-is-not-narro
                 const narrow = 1;
                 const secHT = stickHT * narrow;
                 const secHW = stickHW * narrow;
                 let uS = rej(st.u, b);
                 if (!uS) uS = anyPerp(b);
-                // ONE POLYGON, TRAVERSED TWO WAYS. The section is built
-                // once, in the plane bisecting the two bonds, so both
-                // boxes end on the very same four points and the seam
-                // is a shared face rather than two faces that have to
-                // agree. Taking v from each bond's own tangent instead
-                // would rotate one quad against the other by the bend
-                // angle - measured 0.32 A of daylight at the join.
-                //
-                // What does differ per bond is the ORDER. A bond is
-                // stored with whatever endpoints it came with, so its
-                // tangent may run into this station rather than out of
-                // it, which reverses the corner cycle; walking it the
-                // wrong way turns the box inside out and culls every
-                // face. Reversing v maps the cycle (+u+v, +u-v, -u-v,
-                // -u+v) onto indices 1, 0, 3, 2 of the forward one.
+                // INVARIANT: ONE POLYGON, TRAVERSED TWO WAYS.
+                // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l1148-one-polygon-traversed-two-w
                 const vS = un(crs(b, uS));
                 if (!vS) continue;   // cannot happen: uS is across b
                 const Q = new Array(4);
@@ -1201,21 +952,8 @@ function mergeBondRuns(S) {
         // annotation drawn over the structure, and they keep the flat
         // bright stroke the 'line' path gives them.
         if (!bd.flat && stickBox(bd)) continue;
-        // A CONTACT IS CUT INTO PIECES, for the same reason a base
-        // plate is: "as one quad a rung carries a single sort key
-        // across ~7 A, so it cannot order correctly against everything
-        // it overlaps". A contact reaches further than any rung - it
-        // joins two residues anywhere in the structure - and as one
-        // prim it sorts as though it were all at its midpoint, so it
-        // passes in front of what it should go behind and behind what
-        // it should cross in front of, along its whole length.
-        //
-        // Stations are interpolated in 3D and projected one by one, not
-        // interpolated on screen: under perspective those are different
-        // curves, and it is the DEPTH of each piece that this is for.
-        //
-        // Cartoon only - this file is the cartoon. The tube path draws
-        // its contacts as one stroke and stays that way.
+        // INVARIANT: A CONTACT IS CUT INTO PIECES, for the same reason a base plate is: "as one quad a rung carries a single sort key across ~7 A,...
+        // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l1204-a-contact-is-cut-into-pieces
         if (bd.flat && bd.va && bd.vb) {
             const dxc = bd.vb.x - bd.va.x;
             const dyc = bd.vb.y - bd.va.y;
@@ -1383,67 +1121,15 @@ function drawSticks(ctx) {
         let [nx, ny, nz] = slab.n;
         const [ux, uy, uz] = slab.s;
 
-        // WHICH SURFACE DOES IT LEAVE THROUGH? A ray/slab exit: run out
-        // from the CA along the bond and take whichever surface it reaches
-        // FIRST, the face at halfT/|d.n| or the side at halfW/|d.s|.
-        //
-        // Cutting every stick against the FACE, as this used to, assumes
-        // they all leave that way - very nearly true wherever the ribbon
-        // has a real frame, not true at all where it does not:
-        //
-        //   |bond . face normal|, 21,274 CA-CB bonds over the whole corpus
-        //     helix   0 of 7,607 below 0.17     strand  2 of 4,581
-        //     coil    9.5% below 0.17, min 0.0004
-        //
-        // A helix and a strand FIX the ribbon's roll, so their side chains
-        // genuinely come out of the faces. A loop's roll is a free choice
-        // made for smoothness, so the side chain points wherever it likes
-        // relative to it, and ~10% of the time that is edge-on. Edge-on the
-        // cut runs away: each corner slides (offset)/(d.n) along the bond,
-        // measured at 0.37/|d.n| Angstrom, which at the observed minimum is
-        // 1009 A. THAT is the "random long lines". The exit test takes the
-        // worst corner travel over the corpus to 1.0 A.
-        //
-        // TWO WRONG ANSWERS, both measured, because both look plausible:
-        //
-        //  - Take the better-CONDITIONED plane, the one the bond meets most
-        //    squarely. Fixes the runaway and breaks helices: a helix ribbon
-        //    is ~3x wider than thick and its side chains leave at a median
-        //    50 deg to the face normal, so |d.s| routinely beats |d.n| on a
-        //    bond that plainly exits the FACE. That put the joint out at
-        //    the ribbon's edge and the flush contact was gone. The exit
-        //    test weighs the angle against how far each surface actually
-        //    is, which is the difference.
-        //  - Turn the ribbon to face the side chain. The CB axis swings a
-        //    median 57 deg between consecutive loop residues against 18 deg
-        //    for the frame in use, so the ribbon would tumble through every
-        //    loop. Its job is to be smooth; reading the right surface off
-        //    it costs it nothing.
+        // INVARIANT: WHICH SURFACE DOES IT LEAVE THROUGH? A ray/slab exit: run out from the CA along the bond and take whichever surface it reaches...
+        // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l1386-which-surface-does-it-leave
         const dx = tip.x - o.x, dy = tip.y - o.y, dz = tip.z - o.z;
         const dl = len3(dx, dy, dz) || 1;
         const onFace = Math.abs((dx * nx + dy * ny + dz * nz) / dl);
         const onSide = Math.abs((dx * ux + dy * uy + dz * uz) / dl);
 
-        // EVERY SURFACE IS AVAILABLE, on every element.
-        //
-        // A helix was briefly restricted to its two faces, to stop the
-        // ATTACHMENT POINT jumping between surfaces when contacts anchored
-        // on them. That restriction does not survive the move to cropping,
-        // and cannot: a line that genuinely leaves through the EDGE has no
-        // face to be cropped at, so halfT/|d.n| runs away with it. Measured
-        // on a helix slab, faces-only against the true exit:
-        //
-        //     90 deg off the face normal   >50 A   against  1.30 A
-        //     80 deg                        2.59 A          1.32 A
-        //     70 deg                        1.32 A          1.32 A
-        //
-        // and past 80 degrees the crop guard clamps, taking most of the
-        // contact with it.
-        //
-        // compared as 1/t, so a surface the bond runs parallel to is one it
-        // never reaches rather than a division to guard. Both cannot be
-        // zero: d is a unit vector, and the two axes span everything but
-        // its component along the chain.
+        // INVARIANT: EVERY SURFACE IS AVAILABLE, on every element.
+        // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l1427-every-surface-is-available
         const useSide = (onSide / slab.hW) > (onFace / slab.hT);
         if (useSide) { nx = ux; ny = uy; nz = uz; }
         const sgn = (dx * nx + dy * ny + dz * nz) >= 0 ? 1 : -1;
@@ -1577,27 +1263,8 @@ function drawSticks(ctx) {
         // atoms, lone dots), so those are unaffected.
         let v1 = at(seg.idx1) || rotated[seg.idx1];
         let v2 = at(seg.idx2) || rotated[seg.idx2];
-        // PROLINE'S RING CLOSES ON A BACKBONE ATOM, and the backbone here is
-        // a solid. Its N sits 1.46 A from the CA - inside the ribbon at any
-        // normal width - so the arm that closes the ring ran into the slab
-        // and vanished, and the pentagon read as a loop diving through the
-        // tube.
-        //
-        // THE WHOLE RING MOVES, as one. Lifting the buried atom alone bends
-        // the pentagon: that vertex ends up on the face while the other
-        // three stay where they were, and a ring with one corner pulled in
-        // is a worse drawing than one sitting a third of an Angstrom out.
-        // The shift is what it takes to bring the buried atom to the nearer
-        // FACE of the slab, along that face's normal, and every atom of the
-        // residue takes it - so the ring keeps its shape and rests on the
-        // ribbon instead of cutting through it. The two bonds back to the
-        // CA stretch by the same amount and stay anchored, and the existing
-        // cut at the surface takes care of where they meet it.
-        //
-        // Only what is DRAWN moves. The atoms keep their measured positions
-        // for everything else - element colour, picking, the distance
-        // search - which is the same split a base plate makes when it runs
-        // from its ribbon's face rather than from the trace inside it.
+        // INVARIANT: PROLINE'S RING CLOSES ON A BACKBONE ATOM, and the backbone here is a solid.
+        // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l1580-proline-s-ring-closes-on-a-b
         if (scMap && scMap.size) {
             const shiftOf = (owner) => {
                 if (bbShift.has(owner)) return bbShift.get(owner);
@@ -1632,23 +1299,8 @@ function drawSticks(ctx) {
         const scRollN = [null, null];
         const scRollP = [null, null];
         const scRollFlush = [false, false];
-        // A SIDE CHAIN LEAVES THROUGH THE RIBBON'S FACE, not out of its
-        // middle. Its CA end is a backbone position, which is the CENTRE of
-        // the slab - so the first stick began inside the ribbon, the two
-        // solids interpenetrated, and no paint order was correct for both:
-        // seen along a sheet the side chains printed over the backbone.
-        //
-        // This is what a base plate already does, and for the same reason -
-        // "a rung runs from its own ribbon's FACE to the centre of the
-        // pair, so it never crosses either backbone it connects". Moving
-        // the start out to the surface separates the two solids, and then
-        // ordinary depth sorting is enough.
-        //
-        // Only the CA END moves. The side-chain atoms stay exactly where
-        // they were measured - their direction is real geometry (see the
-        // flattening note in the posArr pass) and this must not rotate it.
-        // It also closes the gap flattening leaves: the stick now starts on
-        // the ribbon you can see rather than beside it.
+        // INVARIANT: A SIDE CHAIN LEAVES THROUGH THE RIBBON'S FACE, not out of its middle.
+        // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l1635-a-side-chain-leaves-through
         if (scMap && scMap.size) {
             const a1 = scMap.has(seg.idx1);
             // EXACTLY ONE END, which is only ever the CA-CB bond - see
@@ -1659,31 +1311,8 @@ function drawSticks(ctx) {
                 const tip = a1 ? v1 : v2;
                 const face = ribbonSurfaceToward(own, tip);
                 if (face) {
-                    // THE BOND KEEPS ITS OWN AXIS. It used to have this end
-                    // MOVED out to the ribbon's surface, which is a shift
-                    // along the face normal - sideways to the bond - so the
-                    // stick stopped being collinear with the CA-CB bond it
-                    // represents and leant off it by the slab's
-                    // half-thickness. What actually happens physically is
-                    // that the bond runs all the way to the CA and the
-                    // BACKBONE CUTS IT: the stick is whole, and the slab's
-                    // surface takes a slice off the end. Where that slice
-                    // falls along the bond then depends on the thickness,
-                    // which is right - a thicker ribbon swallows more of it.
-                    //
-                    // So only the cutting plane is recorded here; the end
-                    // point stays where the atom is. (Recorded just below,
-                    // once the end index is known.)
-                    // ROLL THE SECTION ONTO THE RIBBON. A stick's square is
-                    // otherwise rolled by its neighbours, so it meets the
-                    // surface at whatever angle that happened to give and
-                    // the joint shows a corner. Taking the ribbon's face
-                    // normal as the section's thickness axis lays the box's
-                    // flat faces parallel to the ribbon's own and its width
-                    // across the surface - which is what a base plate does
-                    // at its joint, "matches the ribbon's own half-width and
-                    // side vector, so the two line up exactly".
-                    // which END of this bond is the ribbon one
+                    // INVARIANT: THE BOND KEEPS ITS OWN AXIS.
+                    // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l1662-the-bond-keeps-its-own-axis
                     const scEndIdx = a1 ? 1 : 0;
                     scRollN[scEndIdx] = face.n;
                     scRollP[scEndIdx] = face;
@@ -1720,30 +1349,8 @@ function drawSticks(ctx) {
                 }
             }
         }
-        // A CONTACT RUNS CA TO CA AND THE RIBBON CROPS IT - the same
-        // thing the backbone does to a side chain, and for the same reason.
-        //
-        // It used to be drawn from CA to CA with nothing removed, and a CA
-        // is the CENTRE of the slab, so both ends began buried inside the
-        // ribbon they point at: line and slab interpenetrate, no paint
-        // order is right for both, and the contact reads as passing THROUGH
-        // the backbone. So the line keeps its full CA-to-CA axis and each
-        // end is cut back to where it leaves the slab - a crop along its
-        // own direction, which cannot tilt it off the two residues it
-        // names.
-        //
-        // WHERE THE CROP FALLS DEPENDS ON THICKNESS AND WIDTH, because the
-        // slab it is leaving has both: the exit is the nearer of
-        // halfT/|d.n| and halfW/|d.s|, bounded by the residue's own
-        // half-step along the chain. A thicker or wider ribbon swallows
-        // more of the contact, which is what those controls are for.
-        //
-        // Anchoring each end at the surface point straight out from the CA
-        // was tried instead. It puts every joint at the same spot, but the
-        // line then no longer points at the partner - each end is displaced
-        // by up to the ribbon's half-extent, about 23 degrees of bearing
-        // over a 6 A contact - and a contact's whole job is to say WHICH
-        // TWO residues are in contact.
+        // INVARIANT: A CONTACT RUNS CA TO CA AND THE RIBBON CROPS IT - the same thing the backbone does to a side chain, and for the same reason.
+        // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l1723-a-contact-runs-ca-to-ca-and
         if (seg.type === 'C' && v1 && v2) {
             const e1 = ribbonSurfaceToward(seg.idx1, v2);
             const e2 = ribbonSurfaceToward(seg.idx2, v1);
@@ -1812,31 +1419,8 @@ function drawSticks(ctx) {
         }
         const A = project(v1.x, v1.y, v1.z);
         const B = project(v2.x, v2.y, v2.z);
-        // A CONTACT SORTS ON ITS NEAR SURFACE. It is drawn as a flat stroke
-        // but stands for something with thickness, so what should sort is
-        // the surface facing the viewer, not the centre line. The case that
-        // matters is a contact joining two parts at the same depth - two
-        // strands of a flat sheet above all - where the centre lines
-        // coincide and the order is a coin toss.
-        //
-        // ...UNLESS THE RIBBON IS THICKER, in which case it genuinely is in
-        // front and should cover the contact. So the bias is the difference
-        // of the two radii and never negative.
-        //
-        // IT GOES IN THE DEPTH CHANNEL, not on the sort key. project()
-        // returns [x, y, z, pe] with z the world depth in Angstrom, and
-        // that third slot is what the painter sorts on AND what the ink
-        // pass registers as an occluder. Biasing only the sort key - as
-        // this used to - left the two modelling different solids: the
-        // painter drew the contact over a ribbon while the ink pass still
-        // believed the ribbon was in front, so the ribbon's outline showed
-        // through the contact. Biasing the channel keeps them agreed, and
-        // costs nothing: x and y are already fixed, so the drawn line does
-        // not move.
-        // ...AND A BOX DOES NOT NEED IT. The bias exists because a flat
-        // stroke "stands for something with thickness" and has no near
-        // surface of its own to sort on. A box has one, so biasing it as
-        // well would push it in front of things it genuinely sits behind.
+        // INVARIANT: A CONTACT SORTS ON ITS NEAR SURFACE.
+        // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l1815-a-contact-sorts-on-its-near
         const zBias = (seg.type === 'C' && !contactBoxes)
             ? Math.max(0, CONTACT_TUBE_R - (renderer.cartoonThickness || 0) / 2)
             : 0;
@@ -1956,21 +1540,8 @@ function drawSticks(ctx) {
     // against the file's backbone, and this renderer has since moved it.
     // The posArr pass near the top of the draw puts them back on it.
 
-    // BONDS JOIN UP INTO RUNS before they are drawn, the same way the
-    // backbone's intervals do. One primitive per bond meant one round cap
-    // per bond END: at every junction the later-painted bond laid its
-    // full-width shadow band over its neighbour's narrow highlight, so each
-    // bond read as a separate capsule and a ligand came out as a string of
-    // sausages. A run is a single polyline, stroked once per band, so the
-    // joints inside it are lineJoin's problem and simply disappear.
-    //
-    // A run stops where the chain branches (an atom with three bonds is a
-    // fork, and there is no single polyline through it), and wherever
-    // colour, width or kind changes - a run has one of each.
-    // How many bonds each atom carries, and which they are. Needed by the
-    // sticks (a cap ring is drawn only where an atom has ONE bond, and the
-    // section's roll is read off the neighbours) and by the run merging
-    // below, so both read one copy.
+    // INVARIANT: BONDS JOIN UP INTO RUNS before they are drawn, the same way the backbone's intervals do.
+    // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l1959-bonds-join-up-into-runs-befo
     const deg = new Map();
     const inc = new Map();
     // ...and the same count over the bonds that actually become BOXES. A
@@ -1990,27 +1561,8 @@ function drawSticks(ctx) {
         inc.get(bd.a).push(bd);
         inc.get(bd.b).push(bd);
     }
-    // --- LIGAND STICKS ---------------------------------------------------
-    // One box per bond, running atom to atom. Boxes at a shared atom simply
-    // OVERLAP: the union of two opaque solids is a solid, and every part of
-    // one that lies inside the other is behind its surface, so the ink
-    // pass removes it. There is no junction geometry, so there is nothing
-    // at a junction to get wrong.
-    //
-    // The section's ROLL comes from the local plane normal - the sum of
-    // t x (q - mid) over the bonded neighbours of both atoms. Each term is
-    // perpendicular to the bond and to the plane through it and that
-    // neighbour, so bonds sharing a plane come out sharing their face
-    // planes exactly (measured: 0.0 degrees around an aromatic ring).
-    // It is built from the molecule, so it turns with it.
-    // WHAT THE SECTION IS: v spans the width, u the thickness - u being the
-    // axis a mitre rolls onto its junction plane, which is what makes it the
-    // thickness direction everywhere below. The numbers, the preset rule and
-    // the flat test are all `stickHalfThickness` / `sectionIsFlat` at module
-    // scope, because cartoon/paintgl.js has to ask the same question; the
-    // pair is destructured at the top of this function, ABOVE the generic
-    // segment loop, since the side-chain cut needs the half-thickness to know
-    // how far its corners will travel.
+    // INVARIANT: One box per bond, running atom to atom.
+    // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l1993-one-box-per-bond-running-at
     const forceFlatSticks = !!(renderer && renderer.cartoonLigandsFlat === true);
     const stickScale = effectiveStickScale(renderer, scale);
     const stickIsFlat = forceFlatSticks || sectionIsFlat(stickHW, stickHT, stickScale);
@@ -2037,30 +1589,8 @@ function drawSticks(ctx) {
         const mx = (va.x + vb.x) / 2;
         const my = (va.y + vb.y) / 2;
         const mz = (va.z + vb.z) / 2;
-        // Each neighbour gives t x (q - mid), which is perpendicular to
-        // the bond and to the plane through it and that neighbour. They are
-        // summed to average out of a noisy environment - but the sign of
-        // each term depends on WHICH SIDE the neighbour is on, so a
-        // symmetrically substituted centre (the commonest kind: a trigonal
-        // carbon with two neighbours either side) cancels to nothing and
-        // the rule falls through to its fallback, leaving the section
-        // rolled arbitrarily. So each term is flipped to agree with the
-        // first before adding: a plane has a normal, not a signed normal.
-        // Each neighbour gives t x (q - mid), which names a PLANE through
-        // the bond - a direction with no sign to it. Averaging such things
-        // by flipping each term to agree with the running total works until
-        // a term lands square across that total: the sign is then decided
-        // by whichever way the rounding fell, and at a tetrahedral centre,
-        // where the remaining neighbours sit symmetrically about the bond,
-        // that is exactly what happens. The inputs are ROTATED coordinates,
-        // so it fell differently at different viewing angles and the roll
-        // jumped between two answers 60 degrees apart - the boxes spun and
-        // flickered as the structure turned.
-        //
-        // Undirected directions are averaged by DOUBLING THE ANGLE, where
-        // a direction and its opposite land on the same place and there is
-        // no sign to get wrong. The basis it is measured in cancels out of
-        // the answer, so any perpendicular pair will do.
+        // INVARIANT: Each neighbour gives t x (q - mid), which is perpendicular to the bond and to the plane through it and that neighbour.
+        // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l2040-each-neighbour-gives-t-x-q
         const perp = (x, y, z) => {
             const d = x * tx + y * ty + z * tz;
             const ax = x - tx * d;
@@ -2216,26 +1746,8 @@ function drawSticks(ctx) {
         const tx = fr.t[0]; const ty = fr.t[1]; const tz = fr.t[2];
         const u = fr.u; const vv = fr.v;
         const mx = fr.mid[0]; const my = fr.mid[1]; const mz = fr.mid[2];
-        // The four corners at each end: the mitred quad where a junction
-        // solved one, otherwise the plain square section.
-        // ONE SECTION FRAME PER END, not one per bond. A mitred end is
-        // rolled onto its own junction's plane, and a bond running between
-        // two junctions in different planes has to TWIST from one to the
-        // other along its length - the ruled side faces do exactly that.
-        // The half turn is a symmetry of a square, so the far end's sign is
-        // flipped where that turns it the shorter way, keeping the twist
-        // under 90 degrees; past that a square prism starts to pinch. That
-        // flip relabels the corners by two places, so a mitred quad already
-        // written in the other sign is rotated to match rather than being
-        // rebuilt.
-        // AN UNPINNED END TAKES THE OTHER END'S ROLL. Only a junction or a
-        // sweep fixes a section; an end with neither is free to sit any way
-        // round, and the value the roll rule produced there is arbitrary.
-        // Keeping it anyway is twist for nothing: the bond turns from that
-        // arbitrary roll to whatever the pinned end needs. A terminal bond
-        // off a junction is the common case - measured on an ILE with its
-        // sp3 centre mitred, CA-CB turned 28 degrees and CB-CG2 24, both
-        // with a free far end that could simply have matched.
+        // INVARIANT: The four corners at each end: the mitred quad where a junction solved one, otherwise the plain square section.
+        // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l2219-the-four-corners-at-each-end
         const alongT = (v) => {
             const d = v[0] * tx + v[1] * ty + v[2] * tz;
             const ax = v[0] - tx * d;
@@ -2272,22 +1784,8 @@ function drawSticks(ctx) {
         // need it too - it used to be computed further down, for the face loop
         // alone.
         const bondSc = bondTouchesSidechain(scMap, bd.a, bd.b);
-        // 🔴 ONLY A SIDE CHAIN'S STICKS CARRY STATIONS, BECAUSE ONLY THEY ARE
-        // IN A PART THE TABLE CAN COVER. The mesh is ribbon, then side chains,
-        // then `other` - ligands, base plates, contacts - and the station
-        // table describes a PREFIX of it. A ligand's sticks are four-sided
-        // like a side chain's, so they were stationed and counted by the
-        // table, which then described more faces than the prefix holds and
-        // was REFUSED outright: `the station table describes 4298 faces and
-        // the mesh holds 4150`.
-        //
-        // What that cost is the whole trajectory fast path for any structure
-        // with a ligand in it - measured as every frame rebuilding on 3PTB,
-        // 4HHB and a 41-model diffusion trajectory with a bound peptide. The
-        // limitation was known and written down here; this is the fix.
-        //
-        // The ligand's sticks are rebuilt by refreshSticksFrom like the rest
-        // of `other`, which is where they were being drawn from anyway.
+        // INVARIANT: ONLY A SIDE CHAIN'S STICKS CARRY STATIONS, BECAUSE ONLY THEY ARE IN A PART THE TABLE CAN COVER.
+        // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l2275-only-a-side-chain-s-sticks-c
         if (frameProbe && bondSc && bSides === 4 && secA.length === 4 && secB.length === 4) {
             segId = ++stickSegCount;
             const stationOfSec = (sec) => {
@@ -2322,25 +1820,8 @@ function drawSticks(ctx) {
                 V.push(q);
             }
         }
-        // Orientation against the EYE RAY, taken once at the bond's middle
-        // - the same quantity the ribbon uses, for the same reason: under
-        // perspective the rays diverge, so a face near the edge of the
-        // canvas can look at the eye while its normal's raw z is negative.
-        //
-        // IN VIEW SPACE, WHERE THE NORMALS LIVE. The camera sits at
-        // (0, 0, fl) in Angstroms, so the ray from a point to the eye is
-        // simply (-x, -y, fl - z) there. Feeding the PROJECTED point in
-        // instead mixes spaces: screen x and y carry the canvas-centre
-        // offset and the pixel scale while z stays in Angstroms, so the
-        // centre offset dominates and the "eye ray" points off sideways.
-        // Faces that plainly face the viewer then test as back-facing and
-        // are culled - whole sides of a stick go missing, but only under
-        // perspective, because ortho never evaluates this branch.
-        // ONE SUM, TWO DIVISORS. This mean and the solid's centre below
-        // walked the same corners in two passes - and they are NOT the same
-        // point: one divides by a literal 8 and the other by W.length, which
-        // part company the moment a bond is a TUBE rather than a box. So the
-        // sum is shared and the two divisions are not.
+        // INVARIANT: Orientation against the EYE RAY, taken once at the bond's middle - the same quantity the ribbon uses, for the same reason:...
+        // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l2325-orientation-against-the-eye
         let swx = 0; let swy = 0; let swz = 0;
         for (let i2 = 0; i2 < W.length; i2++) {
             const w = W[i2]; swx += w[0]; swy += w[1]; swz += w[2];
@@ -2485,47 +1966,8 @@ function drawSticks(ctx) {
         // edges.
         for (let fi = 0; fi < SF.length; fi++) {
             const f = SF[fi];
-            // A CAP IS INTERIOR EXACTLY WHEN ITS END WAS CUT. An interior
-            // face has material on both sides, and painting one is a fault
-            // no depth sort can repair: it is front-facing for exactly one
-            // of the two solids that share it, and that one paints it over
-            // its neighbour. From behind a bend it read as a panel laid
-            // across the joint.
-            //
-            // An end is cut in exactly two situations, and both put solid
-            // on the far side:
-            //   MERGED SEAM  - the neighbouring box holds the identical
-            //                  polygon, so the two are face to face;
-            //   MITRED JOINT - the cut quad is the side wall of the little
-            //                  prism in the middle, which is solid and is
-            //                  filled top and bottom.
-            // Checked rather than assumed: with the cut quads dropped, the
-            // remaining faces use every edge exactly twice - a closed
-            // surface - for 3-way and 4-way junctions alike, so nothing can
-            // show through. See tests/junction_math.py.
-            //
-            // An end that is FREE, or that merely OVERLAPS its neighbours
-            // (a tetrahedral centre, where there is no shared plane and so
-            // no prism), is never cut, and its cap is boundary. Suppressing
-            // those by degree alone opened real holes - 2.7% of a three-way
-            // planar centre's area, 3.1% of a heme's.
-            // A SIDE CHAIN'S CA END KEEPS ITS CAP ONLY IF THAT CAP LIES IN
-            // THE RIBBON. Cut into the surface plane it IS the square lying
-            // on the backbone, and drawing it is what closes the box - drop
-            // it and you see in through the end. Where the cut declined -
-            // the bond running too nearly along the surface to solve - the
-            // cap is back to being perpendicular to the stick, a lid at the
-            // wrong angle over the join, and is buried instead, exactly
-            // like the internal joints the same flag already covers.
-            // WHICH END this cap belongs to: ax 2 is the pair of end
-            // sections, and its sign says which.
-            // ...AND ONLY ON THE RUN'S OWN OUTER ENDS. A long bond is cut
-            // into pieces, and every piece reads the same bond record - so
-            // each of them thought its end sections were the ones meeting
-            // the ribbon. The interior ones are buried and never painted,
-            // so it did not show as a wrong face, but it did suppress their
-            // ink and mark them as bases. A contact makes it easy to hit:
-            // it is the one bond long enough to be cut routinely.
+            // INVARIANT: A CAP IS INTERIOR EXACTLY WHEN ITS END WAS CUT.
+            // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l2488-a-cap-is-interior-exactly-wh
             const capEnd = f.ax === 2
                 ? (f.sgn < 0 ? (firstSeg ? 0 : -1) : (lastSeg ? 1 : -1))
                 : -1;
@@ -2656,21 +2098,8 @@ function drawSticks(ctx) {
                     })),
                 } : null;
             if (probe) renderer._stickProbe.push(probe);
-            // A SILHOUETTE EDGE LIES ON THE OUTLINE. That is what the word
-            // means, and for a convex box with flat faces the front/back
-            // test below delivers it. A junction solved out of plane does
-            // not give a box like that: its section is rolled onto the
-            // junction's plane at one end and carried at the other, so the
-            // side faces are RULED and the test can pass for an edge that
-            // sits well inside the shape. Drawn, it is a line ruled across
-            // the face - the exact fault this whole construction exists to
-            // avoid. Measured on a 3-legged centre lifted out of plane, it
-            // reached 12 px inside at 25 degrees of pyramidalisation.
-            //
-            // So the rule is checked against the outline itself: the hull
-            // of the box's own eight projected corners. An edge both of
-            // whose ends lie clearly inside it is not a silhouette, whatever
-            // the face test says.
+            // INVARIANT: A SILHOUETTE EDGE LIES ON THE OUTLINE.
+            // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l2659-a-silhouette-edge-lies-on-th
             const hullPts = (() => {
                 const p = V.map((q) => [q[0], q[1]])
                     .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -2730,27 +2159,8 @@ function drawSticks(ctx) {
         return true;
         };
 
-        // BREAK THE BOND UP TO GIVE THE TWIST SOMEWHERE TO GO. The two ends
-        // of a bond can be pinned by different things - a junction's plane
-        // at one, a sweep's carried frame at the other - and where those
-        // disagree the section has to turn on the way across. Over a single
-        // box that turn happens all at once, and the stick reads as wrung.
-        // Split into enough pieces and the same total turn is shared out:
-        // each piece carries the SAME shape, only less of the rotation, and
-        // consecutive pieces hold the identical section polygon between
-        // them so no seam can open.
-        //
-        // The count comes from the turn itself, so a straight bond stays a
-        // single box and pays nothing. Only the interior sections are new
-        // geometry; the two ends are exactly what they were, mitre or
-        // sweep or square.
-        // THE SECTION. Four corners is a square box; more is a tube, and
-        // the ring is the SAME shape the square is - u is the thickness
-        // axis and v the width, so a tube with unequal half-sizes is an
-        // ellipse, and it rolls onto the ribbon and cuts into its plane
-        // through exactly the code the square does. The 4-point case keeps
-        // its own corner list so a ligand stick is unchanged: a generated
-        // ring of 4 would be the same square rotated 45 degrees.
+        // INVARIANT: BREAK THE BOND UP TO GIVE THE TWIST SOMEWHERE TO GO.
+        // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l2733-break-the-bond-up-to-give-th
         const ring = RT.ring;
         const squareAt = (px, py, pz, uu) => {
             const vvv = vOf(uu);
@@ -2764,22 +2174,8 @@ function drawSticks(ctx) {
             }
             return out;
         };
-        // A SQUARE THAT LIES ON THE BACKBONE.
-        //
-        // A stick's end section is perpendicular to the STICK. Where it
-        // meets the ribbon that is the wrong plane: unless the side chain
-        // happens to leave exactly along the face normal, a perpendicular
-        // cap cuts down through the surface on one side and lifts off it on
-        // the other, and no amount of placing or rolling the box makes that
-        // edge sit flat. What lies flat on the ribbon is a section in the
-        // RIBBON's plane, so the four corners are slid along the bond until
-        // they reach it - an oblique cut, the same thing a mitred junction
-        // does to a leg, and the answer to "how would you draw a square
-        // that lays on the backbone".
-        //
-        // Declines only when the bond runs exactly ALONG the surface, where
-        // it never meets the plane and the slide is unbounded. There is no
-        // angle cutoff above that - see SC_FLUSH_EPS.
+        // INVARIANT: A SQUARE THAT LIES ON THE BACKBONE.
+        // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l2767-a-square-that-lies-on-the-ba
         const flushCut = (end) => {
             const n = bd.rollN && bd.rollN[end];
             const pl = bd.rollP && bd.rollP[end];
@@ -2829,36 +2225,8 @@ function drawSticks(ctx) {
                     mB[0] * mA[0] + mB[1] * mA[1] + mB[2] * mA[2])));
         }
         const bl = len3(vb.x - va.x, vb.y - va.y, vb.z - va.z);
-        // 🔴 HOW MANY PIECES ONE BOND IS CUT INTO IS A QUESTION ABOUT THE
-        // BOND GRAPH, NOT ABOUT THIS FRAME. It used to be cut until no piece
-        // twisted more than MAX_SEG_TWIST - and the twist is the rotation of
-        // the section frame between the two ends, which every frame of a
-        // trajectory moves. So a side chain turning a little further asked for
-        // another piece, that piece is stations and faces, and the station fast
-        // path refused the step: 20 of 24 steps of a 25-frame fold rebuilt with
-        // "the station mapping moved", with the ribbon itself rock steady.
-        //
-        // Both halves of the old rule are still here where they are constant:
-        // a CONTACT raises K by its own pitch over its length, and a
-        // two-coloured bond takes an even K so a piece boundary lands at the
-        // middle. What has gone is the term measured from the drawn frame.
-        //
-        // 🔴 WHAT IT COSTS is the case that rule was written for: a bond
-        // carrying real twist now spans it in one ruled piece, whose two
-        // triangles fold. That was measured before it was accepted - at 4
-        // degrees per segment against the shipped 18, over a full rotation of
-        // this fold with every side chain shown, 16 of 18 angles are pixel
-        // IDENTICAL and the two that differ do so by 227 and 51 pixels. The
-        // twist rule was paying for itself on 15 bonds of 791 (its own note),
-        // and it was costing every trajectory its fast path.
-        //
-        // What that rule knew, kept because it is still true of the geometry:
-        // twist is the rotation of the section frame between a bond's two ends,
-        // so a SHORT bond can carry all of it and a length gate (`bl > 3.0`)
-        // refused all fifteen of 3PTB's twisted bonds, the worst 2.72 A turning
-        // 59 degrees. And a CONTACT twists not at all while crossing the whole
-        // structure, so its pitch (`bd.segA`) raises K by LENGTH - which is why
-        // that term survives here and the twist one does not.
+        // INVARIANT: HOW MANY PIECES ONE BOND IS CUT INTO IS A QUESTION ABOUT THE BOND GRAPH, NOT ABOUT THIS FRAME.
+        // Full note: docs/INCIDENT_HISTORIES.md#geom-sticks-l2832-how-many-pieces-one-bond-is
         let K = 1;
         if (bd.segA) {
             K = Math.max(K, Math.min(CONTACT_SEG_MAX,

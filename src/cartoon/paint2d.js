@@ -325,25 +325,8 @@ function paintPrims(S) {
         return exportHidden([cx / k, cy / k, cz / k]);
     };
 
-    // ROUND SHADING FOR ANYTHING STROKED AS A CYLINDER: the backbone
-    // tube, and now ligand bonds too. A run of nested strokes, each
-    // narrower than the last and pushed further toward the light, reads as
-    // a round section - no gradients, so it survives the SVG export the way
-    // a gradient fill would not.
-    //
-    // Factored out of the tube branch rather than reimplemented: the
-    // fiddly parts (per-point normals signed toward the light, and the
-    // longitudinal extension that stops a narrow band being erased at a
-    // joint by the next primitive's full-width band) are exactly as
-    // necessary for a bond meeting another bond as for two tube pieces.
-    //
-    // `ext` carries one extension point beyond each end where the caller
-    // has them, for a true central difference at the ends.
-    // `gain` scales how far the modelling goes, in tone AND in how much of
-    // the section the lit core covers. The tube uses the full amount; a
-    // ligand uses a fraction of it, because a stick that models as hard as
-    // the backbone stops reading as a small thing in front of a big one and
-    // starts competing with the structure it sits in.
+    // INVARIANT: ROUND SHADING FOR ANYTHING STROKED AS A CYLINDER: the backbone tube, and now ligand bonds too.
+    // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l328-round-shading-for-anything-s
     const strokeRound = (P, lw, col, near, dim, ext, gain) => {
         // Modelling FADES IN with width rather than switching on at a
         // threshold. Bond widths vary with perspective and with the width
@@ -567,60 +550,14 @@ function paintPrims(S) {
             // surfaces; with a constant lum they cannot pop. Directional
             // light + inner shadow remain on the wide faces only.
             const sideLumAt = () => soft(LIGHT_AMB + LIGHT_DIFF * 0.5);
-            // fill one sub-quad, splitting BOW-TIES (twisted quads whose
-            // outline self-intersects fill only two opposing triangles;
-            // the uncovered pair flashes against the lighting)
-            // Goes through painter.quad() - see the backend seam above.
-            // fillStyle/strokeStyle are read off ctx so the many call sites
-            // that set them before calling keep working unchanged.
-            // The seam stroke stays: removing it measured only ~7% and
-            // reintroduces the antialiasing seams it exists to hide.
-            // ONE path, always. A twisted quad projects to a BOW-TIE, and
-            // the nonzero winding rule already fills it correctly: each
-            // lobe winds +-1 so both paint, while the two remaining
-            // triangles of the hull wind 0 and stay empty - which is
-            // right, because no ruling of the surface between (a0,b0) and
-            // (a1,b1) ever sweeps them.
-            //
-            // This used to special-case the bow-tie and emit all four
-            // triangles of the four corners. That covers the whole convex
-            // hull - measured 100% MORE area than the surface actually
-            // occupies - and the surplus paints over whatever neighbouring
-            // face lies behind it. Which quads were classified as bow-ties
-            // changed with the view, so faces appeared and vanished as the
-            // structure turned. It showed only with smooth shading on,
-            // because cel faces go through pathStrip (a single closed path,
-            // already nonzero-filled) and never reached this code.
+            // INVARIANT: fill one sub-quad, splitting BOW-TIES (twisted quads whose outline self-intersects fill only two opposing triangles; the...
+            // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l570-fill-one-sub-quad-splitting
             const fillQuadSafe = (a0x, a0y, a1x, a1y, b1x, b1y, b0x, b0y) => {
                 painter.quad(a0x, a0y, a1x, a1y, b1x, b1y, b0x, b0y,
                     ctx.fillStyle, ctx.strokeStyle, ctx.lineWidth);
             };
-            // SIDE strips per sub-quad with the same twist handling:
-            // the thin thickness bands twist at every flank, and the
-            // whole-piece path left bow-tie holes that flickered
-            // LOOP ROUNDNESS. A loop is a slab of SQUARE section, and what
-            // makes it read as square is not its silhouette - at loop width
-            // that is 2-3 px - but its SHADING: four surfaces, four flat
-            // tones, meeting at hard steps. A cylinder is the same lighting
-            // sampled continuously around the section, so interpolating
-            // toward "round" means giving the thickness bands the same
-            // directional model the broad faces already use, evaluated on
-            // the band's own outward direction (+-n instead of +-b).
-            // At 0 the bands keep the constant neutral value they were
-            // purged down to; at 1 all four surfaces are lit consistently
-            // and the section reads as a tube.
-            //
-            // Reusing faceLum rather than raw diffuse matters: it carries
-            // the grazing/dive convergence to LUM_NEUTRAL, which is what
-            // stops edge bands flashing when overlapping pieces swap paint
-            // order - the reason side shading was removed in the first
-            // place.
-            // Applies to EVERY element, not just loops. The thickness band
-            // is the same surface whether it edges a loop, a helix or a
-            // sheet, and lighting it consistently is what stops an element's
-            // edge reading as a flat facet against its own face. Restricting
-            // it to loops left helix and sheet edges shaded by a constant,
-            // which is the discontinuity it exists to remove.
+            // INVARIANT: SIDE strips per sub-quad with the same twist handling: the thin thickness bands twist at every flank, and the whole-piece path...
+            // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l598-side-strips-per-sub-quad-wit
 
             const paintSide = (A, B, outward, cullWind = false) => {
                 // SHEET EDGES ARE WHITE in the Richardson convention: the
@@ -637,23 +574,8 @@ function paintPrims(S) {
                     ? SHEET_EDGE_RGB : g.c;
                 ctx.lineWidth = 1;
                 ctx.lineJoin = 'round';
-                // CEL SHADING, same as paintFace above. This branch was
-                // MISSING, so with smooth off the broad faces went flat
-                // and the thickness bands kept their per-station gradient
-                // - one surface of every loop still airbrushed while the
-                // rest of the drawing was banded. The constant sideLumAt
-                // below is why it went unnoticed: it reads as though the
-                // sides were already flat, but BOTH call sites pass a
-                // non-zero `outward`, so that constant is never the value
-                // actually used.
-                //
-                // Piece means of the band's OWN outward direction (+-n),
-                // exactly as paintFace means over +-b. The quantization
-                // range is paintFace's with the inner-shadow term at
-                // zero, which is what it collapses to here (k = 0), so a
-                // side band lands on the SAME level ladder as the faces
-                // it meets - a band off the faces' ladder puts a visible
-                // step along an edge that should be continuous.
+                // INVARIANT: CEL SHADING, same as paintFace above.
+                // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l640-cel-shading-same-as-paintfa
                 if (cel) {
                     const isPos = outward > 0;
                     let lnA = 0;
@@ -743,22 +665,8 @@ function paintPrims(S) {
                             isPosSide, isPosSide ? g.oN[s + 1] : -g.oN[s + 1], g.oT[s + 1])
                         : sideLumAt(s + 1);
                     prevL = l1v;
-                    // 🔴 AN ARROWHEAD'S SIDE STRIPS ARE CULLED QUAD BY QUAD.
-                    // oN describes a strip as a whole, which is right for a
-                    // plain slab whose two sides are parallel to n. A head is
-                    // not one: a barb's outer edge slants, so its outward is
-                    // part n and part tangent, and the BACK EDGE - the quad
-                    // between two stations at the same point with different
-                    // widths - faces along the tangent alone. Culled by oN a
-                    // whole strip went, and with it the white card edge of a
-                    // barb or half of the back edge: reported from three
-                    // angles as faces missing from the arrow, drawn as an
-                    // outline with nothing inside it.
-                    //
-                    // After projection a quad's WINDING is its facing, with no
-                    // normal needed, and it is per sub-quad - so the near edge
-                    // is kept and the far one dropped, which is what the strip
-                    // cull was for. Only arrow pieces pay for it.
+                    // INVARIANT: AN ARROWHEAD'S SIDE STRIPS ARE CULLED QUAD BY QUAD.
+                    // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l746-an-arrowhead-s-side-strips-a
                     if (cullWind) {
                         const ax = A[s][0]; const ay = A[s][1];
                         const bx2 = A[s + 1][0]; const by2 = A[s + 1][1];
@@ -856,28 +764,8 @@ function paintPrims(S) {
                 ctx.fill();
                 ctx.stroke();
             };
-            // Fills: all six surfaces of the slab are painted in one
-            // depth-sorted pass at the end of this branch (see "SURFACE
-            // ORDER WITHIN THE PIECE"), so the nearest of them - face,
-            // thickness band, or cap - is the one painted last. Face
-            // colours ramp smoothly with the piece's mean orientation so
-            // grazing pieces converge to one mid-tone instead of flipping
-            // bright/dark.
-            // BACKFACE CULLING: the piece is a closed slab, so any
-            // surface whose outward direction points away from the viewer
-            // across the WHOLE piece is covered by the piece's own front
-            // surfaces and can never be seen. Skipping it removes exactly
-            // the paint that flashes when the depth order of overlapping
-            // pieces swaps during rotation. Mixed/grazing surfaces still
-            // draw (they carry the silhouette); the margin keeps a
-            // surface alive until it is clearly turned away.
-            // 0.12, not hairline: culling assumes the front faces
-            // cover a culled face's projection exactly, but the strips
-            // are POLYLINES - at extreme grazing the discretized front
-            // strips undercover by a sliver and the culled thickness
-            // face shows as a white gap along the rim. Keep any surface
-            // alive until it is clearly turned away; a nearly-edge-on
-            // extra face is sub-pixel overdraw at the side tone.
+            // INVARIANT: Fills: all six surfaces of the slab are painted in one depth-sorted pass at the end of this branch (see "SURFACE ORDER WITHIN...
+            // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l859-fills-all-six-surfaces-of-t
             const CULL_EPS = renderer._cullEps !== undefined ? renderer._cullEps : 0.12;
             let nMax = -2, nMin = 2, bMax = -2, bMin = 2;
             for (let s = 0; s < ns; s++) {
@@ -926,28 +814,8 @@ function paintPrims(S) {
                 showTop = bSum >= 0;
                 showBot = !showTop;
             }
-            // 🔴 ARROWHEAD FACES ARE CULLED LIKE ANY OTHER FACE NOW, and the
-            // special case that used to force them is gone. It read `if
-            // (g.arrow) { showTop = true; showBot = true; }`, on the reasoning
-            // that the barb step rode in the TOP/BOTTOM strips and was culled
-            // by oB, which says nothing about a face whose normal is the
-            // tangent. The reasoning was half right: the step's normal IS the
-            // tangent - but it rides in the SIDE strips, and those top/bottom
-            // quads are collinear, with no area to force. What the override did
-            // do was draw the arrow's BACK-facing broad face as well, and at
-            // orientations where the piece paints after the step, that face
-            // covered the step's wall: measured on 6MRR 34-37 seen from behind
-            // and below, the white back edge of the head came out as a teal
-            // sliver, 1,320 px off the GPU's picture against 281 without the
-            // override. The step is reached through the side strips now, by
-            // the winding cull in paintSide, so nothing is left for the
-            // override to rescue.
-            // Terminal cross-section rim: the ORIGINAL piece-attached
-            // understroke, drawn just before this piece's fills. Under
-            // the fills it yields to everything painted later (loops at
-            // the junction included), which reads correctly at element
-            // ends - the depth-sorted thin-rim experiment either crossed
-            // the junction loop (up-bias) or hollowed out (down-bias).
+            // INVARIANT: ARROWHEAD FACES ARE CULLED LIKE ANY OTHER FACE NOW, and the special case that used to force them is gone.
+            // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l929-arrowhead-faces-are-culled-l
             if (paintInkW && (g.capStart || g.capEnd)) {
                 ctx.strokeStyle = inkOf(g, nearS);
                 // The rim is the outline's own width - no separate floor,
@@ -991,21 +859,8 @@ function paintPrims(S) {
             // start cap outward = -T, end cap outward = +T
             const showCapStart = g.capStart && g.oT[0] < CULL_EPS;
             const showCapEnd = g.capEnd && g.oT[ns - 1] > -CULL_EPS;
-            // INTERIOR CAP: when the chain tangent points nearly at (or
-            // away from) the viewer, all four strips project edge-on -
-            // they degenerate to the OUTLINE of the cross-section
-            // rectangle and its interior goes unpainted (the missing
-            // face inside a winding seen down the tube). Fill the
-            // cross-section explicitly in that regime; where the strips
-            // still have area, every sorted strip below paints after and
-            // covers it (this is the one fill that is deliberately NOT
-            // depth-sorted - it is a backstop for a hole, not a surface).
-            // 0.85, not 0.6: the interior cap only needs to cover the
-            // degenerate-projection hole near a TRUE dive (|oT| ~ 1).
-            // Switching on at 0.6 painted neutral-toned patches all
-            // along the flanks, phase-locked per winding - the "brighter
-            // regions between residue boundaries" (measured: bright
-            // bumps repeating at exactly the winding pitch).
+            // INVARIANT: INTERIOR CAP: when the chain tangent points nearly at (or away from) the viewer, all four strips project edge-on - they...
+            // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l994-interior-cap-when-the-chain
             const capT = renderer._capT !== undefined ? renderer._capT : 0.85;
             if (Math.abs(g.oT[0]) > capT) {
                 ctx.fillStyle = capCol;
@@ -1113,59 +968,13 @@ function paintPrims(S) {
             kAvg /= Math.max(1, ns);
             lbAvg /= Math.max(1, ns);
             tAvg /= Math.max(1, ns);
-            // CEL SHADING (cartoonSmooth off): one flat tone per face
-            // per piece, filled as a SINGLE strip path. The smooth path
-            // below varies tone per sub-quad (and per station within it),
-            // which is physically right but reads as an airbrushed render
-            // rather than a cartoon. Flat tone is the whole point of the
-            // cartoon look, so this is not a quality reduction - it is a
-            // different target.
-            // Uses the piece MEANS, so the tone still steps between
-            // pieces (that is the cel banding), and pathStrip rather than
-            // per-sub-quad quads because equal-toned neighbouring quads
-            // still leave antialiasing seams that let the face underneath
-            // show through as thin lines.
-            // CEL LEVELS: flat-per-piece was not flat enough on its own.
-            // Pieces are quarter-cut AND cut at every orientation fold,
-            // so a 30-residue helix carries ~120 of them; one mean tone
-            // each still stepped ~165 distinct colours down the ribbon,
-            // which is visually a gradient however it is computed.
-            // Quantizing tone and lum to a few levels collapses that to a
-            // handful of bands per colour - the actual cartoon look.
-            // Face tone painted PER SUB-QUAD, each with a two-stop
-            // gradient whose endpoint tones come from the SHARED
-            // stations: the tone field is then continuous across every
-            // sub-quad AND piece boundary by construction. A single
-            // per-piece gradient runs along the piece's chord axis, and
-            // neighbouring pieces' axes twist ~25 deg apart - their
-            // gradients disagreed along the slanted cross-section cut,
-            // which parked a visible tone edge on the cut that jumped a
-            // quarter-piece at a time under rotation.
+            // INVARIANT: CEL SHADING (cartoonSmooth off): one flat tone per face per piece, filled as a SINGLE strip path.
+            // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l1116-cel-shading-cartoonsmooth-o
             const paintFace = (isTop) => {
                 const A = isTop ? Lp : Lm;
                 const B = isTop ? Rp : Rm;
-                // TWO-TONE RIBBON: a palette may give an SS class a second
-                // colour for the ribbon's INNER face, so a helix reads dark
-                // on the outside of the spiral and pale on the inside the
-                // way Richardson hand-coloured them. Only in ss colouring -
-                // by chain or b-factor the ribbon is one colour by
-                // definition and a second hue would be a lie.
-                // Selected by CONCAVITY, not by isTop: which of Lp/Rp and
-                // Lm/Rm is the physical outside of the spiral depends on how
-                // the local frame came out for this piece, so keying off the
-                // top/bottom label put the dark face inward on some helices
-                // and outward on others. `inner` is the same frame-
-                // independent term faceLum uses to shade the concave face,
-                // which is why the shading was already right when the colour
-                // was not. On 1TIM the two rules disagree on 55% of helix
-                // pieces, which is what made the pale face land inside on
-                // some helices and outside on others.
-                // NOTE for anyone giving a palette an explicit inner
-                // colour per SS class - which one of them used to have: a
-                // helix curves hard enough for this call to be decisive
-                // (|kAvg| median 0.87, nothing below 0.02), but flat strands
-                // sit AT zero half the time, so an inner colour on E would
-                // pick a side from sign noise and flicker under rotation.
+                // INVARIANT: TWO-TONE RIBBON: a palette may give an SS class a second colour for the ribbon's INNER face, so a helix reads dark on the...
+                // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l1147-two-tone-ribbon-a-palette-m
                 const inward = (isTop ? kAvg : -kAvg) > 0;
                 // ...AND HOW MUCH THAT SIGN IS WORTH. A transition interval
                 // is classed H for its COLOUR and is half loop, so its
@@ -1322,34 +1131,8 @@ function paintPrims(S) {
                         B[s + 1][0], B[s + 1][1], B[s][0], B[s][1]);
                 }
             };
-            // SURFACE ORDER WITHIN THE PIECE: the slab is a closed body,
-            // so its own surfaces paint back-to-front by how much each
-            // outward direction points at the eye. oN/oB/oT are all unit
-            // dot products against the SAME eye ray (evalSlab), so the
-            // six keys below are directly comparable: top +bAvg, bottom
-            // -bAvg, left +nAvg, right -nAvg, start cap -oT[0], end cap
-            // +oT[last]. Ascending order = most-turned-away first.
-            //
-            // This used to be positional: both side bands, then the caps,
-            // then the two faces ordered by bAvg alone. That hard-codes
-            // "a wide face is always nearer than a thickness band", which
-            // is false for a large part of every helix winding (the
-            // ribbon twists ~100 deg per residue, so |oN| > |oB| often).
-            // A convex body's visible faces tile without overlap, so the
-            // order would not matter if the projection were exact - but
-            // three things make neighbouring surfaces overlap for real:
-            // CULL_EPS deliberately keeps turned-away surfaces drawing,
-            // fillQuadSafe strokes each sub-quad at lineWidth 1 (so every
-            // strip is dilated ~0.5px past its polygon), and a twisted
-            // slab is a saddle, not convex. The last painter wins in that
-            // overlap band, so a fixed order let the wide face eat ~1px
-            // of the thickness band along its whole length whenever the
-            // band was actually in front.
-            //
-            // Sign-fold cutting (see cutSet above) splits pieces wherever
-            // oN or oB changes sign, so within one piece each key holds a
-            // constant sign and the per-piece mean is an honest key, not
-            // an average over a fold.
+            // INVARIANT: SURFACE ORDER WITHIN THE PIECE: the slab is a closed body, so its own surfaces paint back-to-front by how much each outward...
+            // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l1325-surface-order-within-the-pie
             const surfaces = [];
             if (showTop) surfaces.push([bAvg, () => paintFace(true)]);
             if (showBot) surfaces.push([-bAvg, () => paintFace(false)]);
@@ -1404,26 +1187,8 @@ function paintPrims(S) {
                 if (capAt(g, g.joints[0])) blackCap(g.pts[0][0], g.pts[0][1], r, ink);
                 if (capAt(g, g.joints[1])) blackCap(g.pts[last][0], g.pts[last][1], r, ink);
             }
-            // BUTT caps for the banded path. Round caps extend half a
-            // line width PAST each endpoint, so the next tube's
-            // full-width shadow band reached backwards over the previous
-            // tube's highlight and chopped the stripe into dashes at
-            // every residue - the depth sort draws the two tubes at
-            // different times, so the overlap is not self-covering the
-            // way a single-tone stroke was. Butt caps abut exactly at the
-            // shared knot instead. (The single-stroke fallback below
-            // keeps round caps: one tone per tube means overlap is
-            // invisible there, and free run-ends want the rounding.)
-            // CYLINDER SHADING. A tube is radially symmetric, so its
-            // cross-section shading is fully determined by the light's
-            // component PERPENDICULAR to the tube on screen - no surface
-            // normals needed in the primitive (it carries none). Paint
-            // the full width at the shadow tone, then progressively
-            // narrower strokes offset toward the light at brighter
-            // tones: nested bands across the tube, which is the standard
-            // comic treatment and reuses the same cel levels the ribbon
-            // faces use. Falls back to the old flat stroke when the light
-            // is off or the tube is too thin for bands to resolve.
+            // INVARIANT: BUTT caps for the banded path.
+            // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l1407-butt-caps-for-the-banded-pat
             strokeRound(g.pts, lw, g.c, near, LOOP_DIM, g.ext);
         } else if (g.kind === 'line') {
             const pts = g.pts.map((q2) => [q2[0], q2[1]]);
@@ -1579,47 +1344,8 @@ function paintPrims(S) {
         const _pt = () => (typeof performance !== 'undefined' ? performance.now() : 0);
         const _ph = renderer._phase;
         if (_ph) _ph.inkStart = _pt();
-        // Occluder grid pitch, sized from the occluder COUNT rather than
-        // fixed. A fixed pitch cannot win at both ends: coarse cells pile
-        // unrelated occluders into every list (measured 4284 per cell and
-        // 99.85% bounding-box rejects at 10000 residues, which is what made
-        // the ink pass scale ~n^1.8), while a fixed fine pitch pays for a
-        // huge mostly-empty grid on small inputs. Target a few occluders
-        // per cell and let density pick the pitch.
-        // OCCLUSION BACKEND. 'grid' (default) is the exact analytic test.
-        // 'zbuf' rasterises every occluder into a depth buffer once, making
-        // a visibility query a single array lookup. Opt in with
-        // renderer._inkMode = 'zbuf'.
-        //
-        // The zbuf path is much faster at what it does: the grid path
-        // spends most of a large frame in the query loop - measured at
-        // 10000 residues, 515 ms of 1093 ms, doing 68.5 M occluder scans
-        // for 271 k queries, i.e. 253 scans per query, and that ratio GROWS
-        // with n (29 -> 79 -> 76 -> 150 -> 253 across 500..10000). The
-        // adaptive cell pitch does not fix it: cells are sorted far-to-near
-        // and the loop breaks at the first occluder that is not nearer, but
-        // in a dense structure most surfaces genuinely ARE nearer, so the
-        // break never fires and every query walks its whole list.
-        // Rasterising is linear in covered pixels instead. Ink output stays
-        // vector either way (SVG-safe) - only the visibility TEST changes.
-        //
-        // It is NOT the default because of where the win lands. Measured:
-        //   - ink pass 3-5x faster (ribosome 356 -> 143 ms), but the ink
-        //     pass is only ~28% of a real frame, so end to end it is 1.20x
-        //     on 4UG0 and 1.2x on the nucleic set. The 1.8x on synthetic
-        //     10000-residue chains is not representative - those render as
-        //     sub-pixel-thin ribbons where ink dominates.
-        //   - a depth buffer answers at pixel resolution where the analytic
-        //     test answers exactly at the query point, so ~5-12% of drawn
-        //     pixels differ and outline segments flip 2x as often between
-        //     nearly identical views (churn 3.9 vs 1.9 per 1000 segments
-        //     per 0.02 deg). That is visible as flickering outlines.
-        //   - the speedup lands on every frame now that there is no
-        //     gesture downgrade, but so does the flicker, and a wrong
-        //     outline is more noticeable than a slower one.
-        // Slope bias and sample filtering were both tuned against this
-        // (see BIAS_K and hiddenZBilinear); neither closes the gap, because
-        // the error is quantisation, not bias or noise.
+        // INVARIANT: Occluder grid pitch, sized from the occluder COUNT rather than fixed.
+        // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l1582-occluder-grid-pitch-sized-f
         const inkMode = renderer._inkMode || 'grid';
         const useZBuf = inkMode !== 'grid';
         let CELL;
@@ -2340,24 +2066,8 @@ function paintPrims(S) {
         }
     }
 
-    // --- COLOURED-PENCIL GRAIN -----------------------------------------
-    // One composite pass over the finished frame, not a change to how any
-    // surface is painted. That is the whole reason it is affordable: the
-    // per-quad path is untouched, so this costs one fillRect regardless of
-    // structure size.
-    //
-    // Multiply blending is what makes it read as pencil rather than as
-    // dirt on the lens - it darkens where the tooth of the paper catches
-    // pigment and leaves the highlights alone, which is how a pencil
-    // actually lays down colour. The tile is generated once and cached; it
-    // is deliberately low-contrast, because grain that is legible as
-    // individual dots looks like noise rather than paper.
-    //
-    // RASTER ONLY. SVG export runs this same function through
-    // SimpleCanvas2SVG, which has no pattern or composite support, so the
-    // guard below skips the pass entirely and exports come out as clean
-    // flat colour. That is a deliberate, graceful degradation rather than a
-    // broken export - an SVG equivalent would need a filter primitive.
+    // INVARIANT: One composite pass over the finished frame, not a change to how any surface is painted.
+    // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l2343-one-composite-pass-over-the
     const _pencilT0 = (renderer._phase && typeof performance !== 'undefined')
         ? performance.now() : 0;
     // SVG EXPORT: hand the amount to the serializer, which expresses the
@@ -2393,30 +2103,8 @@ function paintPrims(S) {
                     || renderer._pencilPatW !== dw || renderer._pencilPatH !== dh) {
                     pat = g2.createPattern(tile, 'repeat');
                     if (pat) {
-                        // THE GRAIN DOES NOT ZOOM. The paper is the MEDIUM, not
-                        // part of the subject: a drawing is made on one sheet at
-                        // one tooth, and moving closer to it does not coarsen the
-                        // tooth. So the tile is pinned to the canvas and stays
-                        // fine at every zoom.
-                        //
-                        // It used to scale with the view, on the argument that a
-                        // fixed speckle over a shrinking drawing reads as the
-                        // noise coarsening rather than the drawing shrinking.
-                        // That is true of the zoomed-OUT end and wrong at the
-                        // other: following the zoom up multiplied the tile by as
-                        // much as 3, and grain that coarse stops being paper and
-                        // becomes a visible texture laid over the picture, which
-                        // is the more damaging of the two. It also meant the same
-                        // structure never looked like the same sheet twice.
-                        //
-                        // GRAIN_SCALE shrinks the whole texture, all three
-                        // octaves together. Done here rather than by raising the
-                        // octave grid counts because the finest octave already
-                        // sits near one cell per 1.3 px on a 128 px tile - push
-                        // that further and it degenerates into the per-pixel
-                        // film static the octave construction exists to avoid.
-                        // Minifying a texture is filtered by the browser, so it
-                        // softens rather than aliases.
+                        // INVARIANT: THE GRAIN DOES NOT ZOOM. The paper is the MEDIUM, not part of the subject: a drawing is made on one sheet at one tooth, and...
+                        // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l2396-the-grain-does-not-zoom-the
                         const zoomK = GRAIN_SCALE;
                         if (pat.setTransform && typeof DOMMatrix !== 'undefined') {
                             try {
@@ -2524,45 +2212,8 @@ function paintPrims(S) {
             renderer.screenValid[i] = fid;
         }
     }
-    // WHAT A FULL-QUALITY FRAME COSTS, which is what the gesture degrade
-    // decides on. Recorded ONLY when the ink actually ran: measuring every
-    // frame would feed the decision its own result - drop the ink, the
-    // frame gets fast, the ink comes straight back - and the outline would
-    // flicker on and off through the drag.
-    // A frame that REBUILT the caches is not a sample of what a gesture
-    // frame costs. Secondary structure, pairing and sheet frames are keyed
-    // on secKey, which a drag never changes, so that work happens once and
-    // then never again for the whole gesture - but it lands in the same
-    // timer. Measured at 900px, Richardson, ink on:
-    //     1TIM (494 residues)  cold 46.0, 49.6, 38.3, 30.1, 23.1 ms
-    //                          warm 11.2 ms median
-    //     3A3A ( 86 residues)  cold 22.7 ms   warm  3.5 ms
-    // A five-frame history cannot absorb this on its own, by either
-    // estimator: the cold frames arrive CONSECUTIVELY, so right after any
-    // cache invalidation EVERY sample in the window is cold - a median of
-    // 38 ms, and a minimum still of 23. Hence the exclusion here rather
-    // than a cleverer average. A drag started at that moment dropped the
-    // outline on a 494-residue protein, and - because nothing is recorded
-    // while the ink is off - stayed degraded for the entire gesture. A
-    // drag started a second later read 11 ms and behaved perfectly. That
-    // is the whole of the
-    // reported "sometimes fine, sometimes not": the decision was reading the
-    // cost of building the structure, not the cost of drawing it.
-    // THE HISTORY BELONGS TO A STRUCTURE. It used to persist across loads,
-    // so opening a ribosome and then a small protein left the small one
-    // carrying the ribosome's 260 ms samples, and spent its first drags
-    // degraded for no reason. (The minimum recovers from a stale history
-    // in ONE cheap sample where the median needed three - but only once
-    // such a sample is taken, and while the outline is off none is.)
-    // Keyed on the object rather than on
-    // secKey, which also changes per FRAME: a trajectory step is the same
-    // structure at the same cost, and resetting there would mean the history
-    // never fills during playback.
-    // ...AND TO THE CANVAS, because cost is per pixel as much as per
-    // structure. Measured: keeping the key on the object alone, a resize
-    // from 900 to 1400 px - 2.4x the pixels - left the 900 px samples and
-    // their median in place to decide 1400 px frames. Rounded to 100 px so
-    // a drag on a resize handle does not clear the history every frame.
+    // INVARIANT: WHAT A FULL-QUALITY FRAME COSTS, which is what the gesture degrade decides on.
+    // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l2527-what-a-full-quality-frame-co
     {
         const px = Math.round((renderer.displayWidth || 0)
             * (renderer.displayHeight || 0) / 1e4);
@@ -2580,39 +2231,8 @@ function paintPrims(S) {
     if (!cacheRebuilt) {
         const _t1 = (typeof performance !== 'undefined' && performance.now)
             ? performance.now() : Date.now();
-        // THE MINIMUM OF THE LAST FIVE, not the last one and not their
-        // median. A single frame is a bad estimate - the first render
-        // after any change pays JIT and cache costs (measured 52 and 60 ms
-        // on a structure that settles at 16), and a GC can land anywhere.
-        //
-        // The min rather than the median because EVERY SOURCE OF NOISE HERE
-        // IS ONE-SIDED. JIT, a cold cache, a GC pause, another tab getting
-        // the CPU - all of them only ever make a frame slower; nothing
-        // makes one faster than the work it does. So the cheapest of the
-        // last five IS the cost of the frame, and the dearer ones are that
-        // cost plus an accident. The median only helps against noise that
-        // goes both ways, and against a RUN of consecutive cold frames -
-        // which is exactly how warm-up arrives - its median is cold too.
-        // Measured, six 5-frame drags on 1UBQ with nothing else changing:
-        // the median read 27.7 ms on the first and 6.1 on the second, so
-        // the first drag dropped the outline and the rest kept it. That is
-        // the whole of the reported "same structure, sometimes slow".
-        //
-        // It biases LOW, which is the safe direction: an underestimate
-        // keeps the outline on for a frame or two more and is corrected by
-        // the next sample, while an overestimate drops it for the whole
-        // gesture and - with no inked frame left to measure - cannot be.
-        //
-        // BOTH KINDS OF FRAME ARE TIMED, into their own histories. Timing
-        // only the inked ones was a one-way door: the moment the outline
-        // came off, the estimate froze at whatever had just been measured -
-        // and what had just been measured was the warm-up, since the drag's
-        // first inked frames are its most expensive. On 1TIM those first
-        // frames cost 27 ms against a 25 ms budget while frame 30 of the
-        // same drag cost 9, so the estimate latched 3x high and the outline
-        // stayed off for a gesture that could easily have carried it.
-        // Timing the bare frames too means the estimate keeps tracking while
-        // degraded and the outline can come back.
+        // INVARIANT: THE MINIMUM OF THE LAST FIVE, not the last one and not their median.
+        // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l2583-the-minimum-of-the-last-five
         const inked = renderer._inkRan;
         const hist = inked
             ? (renderer._inkedMs || (renderer._inkedMs = []))
@@ -2625,25 +2245,8 @@ function paintPrims(S) {
         }
         if (inked) renderer._lastInkedMs = best;
         else renderer._lastBareMs = best;
-        // What the ink COSTS, as a multiplier on a bare frame. Measured at
-        // 900px: 1BNA 2.6x, 3A3A 2.3x, 1TIM 1.6x - it falls as the structure
-        // grows, because the fills grow faster than the silhouette does.
-        // Taken from this structure's own two histories once both are real,
-        // so it needs no constant.
-        // Updated ONLY on a frame where the ink actually ran, so the two
-        // sides of the ratio are contemporaneous. Recomputing it every frame
-        // was circular and did nothing: while degraded the inked estimate
-        // is frozen, so bare x (frozenInked / bare) is just frozenInked
-        // again.
-        // CLAMPED AT 1, because a frame that also draws the ink cannot
-        // be cheaper than the same frame without it. Measured on one
-        // structure across six drags the raw quotient read 4.26, 0.94,
-        // 1.12, 0.94, 0.97 and 0.77 - the two sides are measured at
-        // different moments, so a warm bare frame divided into a
-        // cold inked one, or the reverse, gives a number the geometry
-        // forbids. Below 1 it made the degraded estimate cheaper than the
-        // bare frame it is built from, which brings the outline back and
-        // the next cold frame takes it away again: the flip-flop.
+        // INVARIANT: What the ink COSTS, as a multiplier on a bare frame.
+        // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l2628-what-the-ink-costs-as-a-mul
         if (inked && renderer._lastBareMs > 0.01
             && renderer._inkedMs.length >= 3 && renderer._bareMs.length >= 3) {
             renderer._inkRatio = Math.max(1,

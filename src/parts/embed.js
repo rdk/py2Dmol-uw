@@ -590,25 +590,8 @@ function _mountFrames(el, _requestedId, frames, opts) {
             // for is settled below, by hiding the panel when they did not.
             controls: !!(opts.controls || wantsPlay),
         }),
-        // THE PANEL AND THE CLICK, one key, AND IT HAS TO BE IN THE CONFIG.
-        // `renderer.selectionEnabled = opts.select !== false` below is the same
-        // decision, but it runs AFTER the viewer is built - and parts/ui.js
-        // mounts the selection panel during that build, on this flag. Set only
-        // there, an embed with chrome came up with picking on and no panel to
-        // show what was picked.
-        //
-        // 🔴 `opts.controls`, NOT `wantsChrome`. The two differ for a PLAY-ONLY
-        // embed: `wantsChrome` is also true when `play` was asked for, because
-        // the play strip lives in the same shell - and the line below then
-        // HIDES the whole control column, which is where the panel goes. So a
-        // play-only embed mounted a selection panel into a hidden box, and
-        // being in the document was enough to do damage: the panel is looked up
-        // by id, so the FIRST one on the page is the one every click drove.
-        // Measured on embed.html, where clicking the controls example opened
-        // the play example's invisible panel five sections up.
-        //
-        // A bare canvas still PICKS - the halo paints on it and select() is on
-        // the API - and has nowhere to put a panel, which is the same split.
+        // INVARIANT: THE PANEL AND THE CLICK, one key, AND IT HAS TO BE IN THE CONFIG.
+        // Full note: docs/INCIDENT_HISTORIES.md#embed-l593-the-panel-and-the-click-one
         selection: { enabled: !!opts.controls && opts.select !== false },
     });
     delete config.width;
@@ -1071,27 +1054,8 @@ function attach(renderer) {
         return renderer;
     };
 
-    // A SELECTION REDRAWS THE CANVAS, WHOEVER MADE IT.
-    //
-    // setResidueSelection and clearResidueSelection change the field, dispatch
-    // py2dmol-residue-selection-change and stop. That is not an oversight in
-    // the renderer: in the web app the panel is listening and redraws as part
-    // of rebuilding itself, so a render here would be a second one.
-    //
-    // In an embed nobody is listening, and the effect was a halo that appeared
-    // LATE - the pick landed, the canvas kept the old picture, and the next
-    // rotate or zoom brought the halo in with it. Every click looked ignored
-    // until you moved the structure. (An earlier check here missed this: it
-    // compared the canvas against a frame from several steps back rather than
-    // against the one immediately before the click, so any difference at all
-    // read as a repaint.)
-    //
-    // WRAPPED, NOT EVENT-SUBSCRIBED. The bus is document-scoped, so a listener
-    // would fire once per viewer on the page for a selection made in any one of
-    // them. This is the renderer's own pair of methods, so it redraws exactly
-    // the canvas whose selection changed - and it catches every route in: the
-    // click, shift-click, double-click-for-a-chain and the background clear all
-    // go through these two, as does select() below.
+    // INVARIANT: A SELECTION REDRAWS THE CANVAS, WHOEVER MADE IT.
+    // Full note: docs/INCIDENT_HISTORIES.md#embed-l1074-a-selection-redraws-the-canv
     for (const m of ['setResidueSelection', 'clearResidueSelection']) {
         const base = renderer[m].bind(renderer);
         renderer[m] = (...a) => {
@@ -1183,22 +1147,8 @@ function attach(renderer) {
     renderer.select = (sel) => editSelection(sel, true);
     renderer.unselect = (sel) => editSelection(sel, false);
 
-    // WHAT IS DRAWN, AS THREE VERBS INSTEAD OF AN INVERTED PATCH.
-    //
-    // setVisibility takes the set that STAYS - so hiding a chain meant passing
-    // the other ones, and an empty set means "unset" and shows everything
-    // unless you also say visibilityMode:'explicit'. Both of those are real and
-    // neither is guessable; embed.html documented the first one backwards for
-    // as long as it had a reference, and the demo button labelled "hide chain
-    // B" drew chain B alone.
-    //
-    // hide and show say what they do. This is the web app's own model -
-    // parts/selectpanel.js setSelectionVisible - which starts from what is visible
-    // now, adds or removes, DERIVES THE CHAIN SET from what survives, and
-    // switches to the explicit mode. The chain derivation is not optional: an
-    // empty chain set means "all chains" under the default mode and "no chains"
-    // under explicit, so leaving it alone made every chain label read as
-    // unselected while most of the structure was still on screen.
+    // INVARIANT: WHAT IS DRAWN, AS THREE VERBS INSTEAD OF AN INVERTED PATCH.
+    // Full note: docs/INCIDENT_HISTORIES.md#embed-l1186-what-is-drawn-as-three-verb
     const visibleNow = () => (renderer.visiblePositions
         ? new Set(renderer.visiblePositions)
         : new Set(rangeOf(0, (renderer.coords || []).length)));
@@ -1420,25 +1370,8 @@ function loadFrames(renderer, frames, name, orient) {
     } else if (soloReset && typeof renderer.clearResidueSelection === 'function') {
         renderer.clearResidueSelection();
     }
-    // ...AND TURNED TO FACE THE READER. Every other entry point does this and
-    // the embed did not: a structure came up in whatever frame its file was
-    // deposited in - for most PDB entries an arbitrary crystal setting - with
-    // the rotation matrix reading as the identity.
-    //
-    // It was not an oversight in one place so much as a branch nobody came
-    // through. The orient in parts/ui.js sits in the STATIC-PAYLOAD path, the
-    // objects viewer.py writes into the config; show() does not go that way, it
-    // feeds the renderer here.
-    //
-    // EVERY OBJECT, NOT JUST THE FIRST, which is what the website does -
-    // app/main.js calls applyBestViewRotation(false) for each newly applied
-    // object. The camera is per-object anyway (addObject gives each its own
-    // viewerState), so a second structure was arriving at the identity while
-    // the first sat correctly oriented, and the reader's view of the first is
-    // not disturbed either way.
-    //
-    // NOT ANIMATED, for ui.js's reason: the viewer has only just appeared, and
-    // something that opens mid-flight reads as a bug rather than a flourish.
+    // INVARIANT: ...AND TURNED TO FACE THE READER.
+    // Full note: docs/INCIDENT_HISTORIES.md#embed-l1423-and-turned-to-face-the-re
     const persistKey = renderer.config && renderer.config.cameraStorageKey;
     const restoredCam = !!(persistKey && typeof renderer.restoreStoredCamera === 'function'
         && renderer.restoreStoredCamera(persistKey));

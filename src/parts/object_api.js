@@ -612,27 +612,8 @@
             // Reset data
             this.objectsData = Object.create(null);
             this.currentObjectName = null;
-            // ...AND BACK TO THE RESTING STATE, WHICH IS null. It was an
-            // empty SET, and the reasoning was sound as far as it went - a set
-            // naming objects that no longer exist would open the next load
-            // into a merge of one - but an empty set is not "nothing is shown".
-            // `objectMultiOn` IS `shownObjects instanceof Set`, so an empty one
-            // is MULTI, ON, with every object switched off: a mode the reader
-            // never asked for, surviving a Clear All.
-            //
-            // And in that mode `addObject` joins each new object to the set,
-            // which is exactly right when the reader chose Multi - a file
-            // dropped while two structures are up must appear - so loading
-            // three files after a Clear All merged all three. Nothing in the
-            // markup said so beyond the Multi button being lit.
-            //
-            // null has no dead names either, which is the whole of what the
-            // empty set was for, and it is the state a fresh viewer starts in.
-            // Reported through LocalFold, where each object is a different
-            // prediction run: a restored session came back merged, so the
-            // frames would not advance and `auto` colouring resolved to chain
-            // instead of pLDDT (a merge of two objects has no PAE - see
-            // _mergeObjects).
+            // INVARIANT: ...AND BACK TO THE RESTING STATE, WHICH IS null.
+            // Full note: docs/INCIDENT_HISTORIES.md#object-api-l615-and-back-to-the-resting-s
             this.shownObjects = null;
             this._framedObjects = new Set();
             this.multiState.enabled = false;
@@ -769,24 +750,8 @@
             // Clear selection
             this.hideAll();
 
-            // ...AND THE LOOK, FROM THE ONE PLACE THAT KNOWS IT.
-            //
-            // This method used to state cartoonShade, lineWidth,
-            // relativeOutlineWidth and outlineMode as literals - a fourth copy
-            // of numbers that LOOK_DEFAULTS already holds - so Clear All
-            // dropped richardson's shade of 0.7 to 1 and its outline of 1.0 to
-            // 3.0 and left them there, on a viewer still calling itself
-            // richardson. Loading again did not put them back, because nothing
-            // re-enters the style you are already in.
-            //
-            // The latches go first: a reset that kept "the user has dragged
-            // this" would restore the preset and then immediately override it
-            // with the drag it is supposed to be clearing.
-            // _widthByStyle is the per-style memory of a dragged Width; there
-            // is deliberately no single "the user took it over" latch, because
-            // one flag for both styles is how a tube radius arrived in cartoon
-            // as a ribbon width - see tests/interaction.js, which forbids the
-            // name outright and caught it being written back here.
+            // INVARIANT: ...AND THE LOOK, FROM THE ONE PLACE THAT KNOWS IT.
+            // Full note: docs/INCIDENT_HISTORIES.md#object-api-l772-and-the-look-from-the-on
             this._widthByStyle = {};
             this._applyLookDefaults(
                 this.style === 'cartoon' ? (this.stylePreset || 'richardson') : 'tube');

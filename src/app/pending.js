@@ -667,31 +667,8 @@ async function buildPendingObject(text, name, paeData, targetObjectName, tempBat
         }
     }
 
-    // ========================================================================
-    // STEP 3: NOTHING. FRAMES KEEP THE COORDINATES THEIR FILE GAVE THEM.
-    // ========================================================================
-    // There was a centring here, and it moved every frame so that its first
-    // chain's centroid sat on the reference frame's - the object's own first
-    // frame, or the first of the batch. It was for DRIFT: frame 30 of a
-    // trajectory that has wandered off, put back beside frame 0.
-    //
-    // 🔴 IT ONLY EVER RAN WITH ALIGN FRAMES OFF, WHICH IS THE ONE STATE THAT
-    // ASKS FOR NOTHING TO MOVE. With the switch on, STEP 2 has already placed
-    // every frame by Kabsch - the rotation AND the translation - so the block
-    // took a zero offset and did nothing; with it off, it translated each
-    // frame onto the first one's centre. Reported exactly that way: "when I
-    // disable this, frames are still being aligned, or at least being centred
-    // to match the first frame". A switch whose OFF position still moves the
-    // structure halfway is worse than no switch.
-    //
-    // So the drift removal is gone rather than gated: gated on the switch it
-    // is unreachable code, since the only state it fires in is the one the
-    // switch turns off. Align Frames is the whole of "put these frames on top
-    // of each other"; off means the file's own coordinates, which is also what
-    // makes an unaligned trajectory show the drift it actually has.
-    // The camera still frames each object on its own centre
-    // (_recomputeObjectStats), so a structure far from the origin is drawn
-    // where it always was.
+    // INVARIANT: STEP 3: NOTHING. FRAMES KEEP THE COORDINATES THEIR FILE GAVE THEM.
+    // Full note: docs/INCIDENT_HISTORIES.md#pending-l670-step-3-nothing-frames-keep
 
     // ========================================================================
     // STEP 4: Add processed frames to targetObject

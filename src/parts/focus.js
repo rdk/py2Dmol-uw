@@ -139,24 +139,8 @@
             // zoom come back because the mode moved them; the rotation does
             // not, because only the reader did.
             this.viewerState.zoom = snap.zoom;
-            // 🔴 ...AND NEVER TO A CAMERA THAT DOES NOT SHOW WHAT IS DRAWN.
-            // The snapshot was measured on the picture that was there when the
-            // mode was entered, and the picture can change under it: turning
-            // Multi on adds an object without re-framing (an eye toggle moves
-            // nothing, deliberately - see parts/multi.js), so a click on the
-            // background restored a camera framed on one object and left the
-            // rest off the screen, every time. Reported as being stuck zoomed
-            // out, and Orient was the only way back.
-            //
-            // Widen only, and only when it does not fit: a reader who was
-            // zoomed in when they entered gets their zoom back, because zoom
-            // and extent are different fields.
-            // ...ONLY WHEN THE PICTURE ITSELF CHANGED, which is what the
-            // snapshot's `drawn` records. Materialising side chains grows the
-            // drawn extent by a few Angstrom without changing the picture, and
-            // comparing extents alone made clearFocus hand back 36 where it
-            // had borrowed 33 - the mode's whole contract is that it gives
-            // back what it took.
+            // INVARIANT: ...AND NEVER TO A CAMERA THAT DOES NOT SHOW WHAT IS DRAWN.
+            // Full note: docs/INCIDENT_HISTORIES.md#focus-l142-and-never-to-a-camera-tha
             const sameShown = pictureSame;
             const drawn = this._currentExtent();
             let want = (snap.extent !== null && snap.extent !== undefined)
@@ -200,23 +184,8 @@
                 };
                 settle();
             }
-            // THE MARK GOES BACK WHEN THE MODE IS OVER, AND NOT BEFORE.
-            // 🔴 This restored it on every clearFocus, and clearFocus INSIDE
-            // the mode is the way out of one focus rather than out of the
-            // mode - so a click on the background, or anything else that
-            // empties the selection, took the outline off and left the mode
-            // running with the reader's mark on. Loading a new structure is
-            // exactly that: it clears the selection, ui.js reads an empty
-            // selection as the background gesture, and the Sele dropdown
-            // dropped to Highlight while Focus stayed lit. `_focusMode` is
-            // already false by the time exitFocusMode restores, so this needs
-            // no argument.
-            //
-            // Same line as the rotation otherwise: what focus changed, focus
-            // puts back; what the reader changed while they were in there is
-            // theirs. If they picked Highlight or None from the panel
-            // mid-focus, that is a choice about how they want selections
-            // marked, not a thing the mode borrowed.
+            // INVARIANT: THE MARK GOES BACK WHEN THE MODE IS OVER, AND NOT BEFORE.
+            // Full note: docs/INCIDENT_HISTORIES.md#focus-l203-the-mark-goes-back-when-the
             if (!this._focusMode && this.selectionMark === 'outline'
                 && snap.selectionMark && snap.selectionMark !== 'outline') {
                 this.selectionMark = snap.selectionMark;
@@ -448,31 +417,8 @@
             if (!seed || !seed.size) return null;
 
             const cut = (o.cutoff > 0) ? o.cutoff : this.focusCutoffA();
-            // 🔴 SIDE CHAIN TO SIDE CHAIN, NOT ATOM TO ATOM.
-            //
-            // residuesWithin counts the TRACE POINT as an atom unless told
-            // otherwise, and a residue is one CA plus its side chain in this
-            // model. Two things follow that are not interactions:
-            //
-            //   i-1 and i+1, always. Consecutive CAs are 3.8 A apart, so the
-            //   sequence neighbours are inside any useful cutoff on the
-            //   backbone alone. They are the chain, not something it is doing.
-            //
-            //   THE RESIDUE ACROSS A SHEET. Adjacent strands sit ~5 A apart CA
-            //   to CA, so the partner opposite is picked up even when its side
-            //   chain points at the other face. Measured on 1UBQ, seeded at
-            //   residue 4 mid-strand: atom-to-atom finds 3, 5 and 11 that side
-            //   chain to side chain does not, and 11 is exactly that partner.
-            //
-            // A LIGAND IS ALL SIDE CHAIN, so this does not weaken the case
-            // focus exists for - residuesWithin says so and slices nothing off
-            // a ligand.
-            //
-            // AND IT NEEDS A TABLE. Without one every residue is a bare trace
-            // point, side-chain-only measures nothing and the answer would be
-            // the seed alone - so a structure with no side chains (a CA trace,
-            // or anything a notebook payload carries) falls back to what it
-            // always did.
+            // INVARIANT: SIDE CHAIN TO SIDE CHAIN, NOT ATOM TO ATOM.
+            // Full note: docs/INCIDENT_HISTORIES.md#focus-l451-side-chain-to-side-chain-no
             const scOnly = (o.sidechainsOnly !== undefined)
                 ? !!o.sidechainsOnly : !!this.sidechains;
             const near = (typeof this.residuesWithin === 'function')
@@ -521,24 +467,8 @@
                 if ('prior' in o) this._focusPrev.selection = o.prior;
             }
 
-            // THE HALO FIRST, AND THE SIDE CHAINS AFTER.
-            //
-            // 🔴 THE OTHER ORDER COST 48 ms A CLICK. setResidueSelection
-            // dispatches py2dmol-residue-selection-change on DOCUMENT, and the
-            // listeners - the sequence strip, the selection panel - rebuild
-            // themselves against a structure whose position count has just
-            // changed, because materialising side chains APPENDS real
-            // positions. Announced before that change it is 0.2 ms on 4HHB;
-            // announced after it, 47.8. The search everyone suspects
-            // (residuesWithin) is 0.2 either way.
-            //
-            // Safe in this order because side-chain positions are APPENDED:
-            // every index the selection names still means the same residue
-            // afterwards.
-            //
-            // The halo stays on WHAT WAS CLICKED, not on the neighbourhood:
-            // the side chains already say what is near, and lighting all of it
-            // up leaves nothing to say which residue you asked about.
+            // INVARIANT: THE HALO FIRST, AND THE SIDE CHAINS AFTER.
+            // Full note: docs/INCIDENT_HISTORIES.md#focus-l524-the-halo-first-and-the-side
             const wasBusy = this._focusBusy;
             this._focusBusy = true;
             try {
@@ -624,24 +554,8 @@
             // against. A residue's own reach is about 7 A.
             const FOCUS_MIN_EXTENT_A = 8;
             const extent = Math.max(Math.sqrt(r2), FOCUS_MIN_EXTENT_A);
-            // 🔴 AND THE FLOOR APPLIES TO THE SHAPE TOO, or it does not do its
-            // job. The extent is floored so that every focused residue is
-            // drawn at the same magnification - and the aspect was measured
-            // raw, from the residue's own blob, which at this size is noise:
-            // one click gave (0.431, 1), the next (1, 0.861), the next
-            // (1, 0.874). The scale is min(w / ax, h / ay) / 2 * extent, so
-            // that noise went straight into the magnification and the zoom
-            // swung 10-15% on every click while the extent never moved off 8.
-            // Reported as clicking from side chain to side chain zooming in,
-            // moving, and zooming back out.
-            //
-            // Flooring the half-spans by the SAME number makes a neighbourhood
-            // smaller than the floor come out isotropic - which is what it is,
-            // since what gets framed is the floor's own sphere and not the
-            // residue - and leaves a genuinely elongated selection, a chain or
-            // a pocket, with the shape it really has. Continuous across the
-            // boundary, because a half-span at exactly the floor is unchanged
-            // by the max().
+            // INVARIANT: AND THE FLOOR APPLIES TO THE SHAPE TOO, or it does not do its job.
+            // Full note: docs/INCIDENT_HISTORIES.md#focus-l627-and-the-floor-applies-to-the
             hx = Math.max(hx, FOCUS_MIN_EXTENT_A);
             hy = Math.max(hy, FOCUS_MIN_EXTENT_A);
 
@@ -726,21 +640,8 @@
                     y: lerp(from.center.y, target.center.y, e),
                     z: lerp(from.center.z, target.center.z, e),
                 }, lerp(from.extent, target.extent, e),
-                    // 🔴 THE SHAPE IS INTERPOLATED TOO, AND IT HAS TO BE. It
-                    // used to be applied at once, on the reasoning that it
-                    // belongs to the target and lerping it would make the
-                    // picture "breathe sideways" - but nothing here scales
-                    // anisotropically. The aspect only decides WHICH side of
-                    // the viewport binds, and what comes out is a single
-                    // isotropic scale (min(w / ax, h / ay) / 2 * extent). So
-                    // snapping it is not a shape correction, it is a step in
-                    // the ZOOM - and every click on a side chain lands on a
-                    // neighbourhood of a different shape, so every click
-                    // stepped. Reported as an abrupt zoom in and out per
-                    // click, once the drawn scale started honouring the live
-                    // aspect at all (see cartoon/paintgl.js's framing
-                    // multiplier); before that this was invisible rather than
-                    // absent.
+                    // INVARIANT: THE SHAPE IS INTERPOLATED TOO, AND IT HAS TO BE.
+                    // Full note: docs/INCIDENT_HISTORIES.md#focus-l729-the-shape-is-interpolated-to
                     lerpAspect(from.extentAspect, target.extentAspect, e));
                 this.render('focusMove');
                 if (t < 1 && !this._disposed && this._focusAnim === anim) {

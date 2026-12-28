@@ -160,26 +160,8 @@ function renderObjectList() {
         sele.title = 'Select every residue of this object'
             + ' (click again to unselect; other objects stay selected)';
         sele.setAttribute('aria-pressed', 'false');
-        // 🔴 A LATCH, NOT A ONE-WAY DOOR. The button lights up while its
-        // selection stands, and a lit button that does nothing when you press
-        // it is the worst kind: it looks like the click was missed. Pressing
-        // again clears, which is what Clip already does and what the arrow on
-        // the button's own state promises.
-        //
-        // Asked of the SELECTION, not of the attribute: the attribute is the
-        // answer syncObjectSeleState computed on the last selection change,
-        // and one question with two answers is how they come to disagree.
-        // 🔴 A PER-OBJECT TOGGLE THAT COMPOSES, AND NO MODIFIER TO KNOW ABOUT.
-        // Each button owns its own object's residues: click to put them in,
-        // click again to take them out, and what the other rows put in stays
-        // where it is. Two structures selected is two clicks, and letting one
-        // go is a click on the one you want gone - not a rebuild of the
-        // selection from whichever row you happen to press next.
-        //
-        // It was a replace with shift for the relative pair, which is the
-        // convention a file list uses; here every row is a whole object rather
-        // than one of a thousand lines, so the modifier bought a rule to learn
-        // and nothing else.
+        // INVARIANT: A LATCH, NOT A ONE-WAY DOOR.
+        // Full note: docs/INCIDENT_HISTORIES.md#objects-l163-a-latch-not-a-one-way-door
         sele.addEventListener('click', (e) => {
             e.stopPropagation();
             selectWholeObject(name, covered(name) ? 'remove' : 'add');

@@ -102,21 +102,8 @@
                 // Normal mode: load individual frame data
                 this._loadFrameData(frameIndex, true); // Load without render
 
-                // Apply selection mask after frame data is loaded
-                // 🔴 QUIETLY, AND THE COMMENT BELOW USED TO BE WRONG BECAUSE OF
-                // IT. _composeAndApplyMask renders unless told not to, so
-                // "render once unless skipped" was two renders a frame - every
-                // step of every trajectory drew the picture twice. Counted by
-                // wrapping render() during playback of _traj_1tim.pdb:
-                // ["_composeAndApplyMask", "setFrame"] on every frame.
-                //
-                // The load beside it already knew: _loadFrameData is passed
-                // `true` on the line above, for exactly this reason.
-                //
-                // It also hid the reason a frame rebuilt: stationDecline is
-                // cleared at the top of each frame, so the second render wiped
-                // what the first had recorded and every decline read "no reason
-                // recorded".
+                // INVARIANT: Apply selection mask after frame data is loaded QUIETLY, AND THE COMMENT BELOW USED TO BE WRONG BECAUSE OF IT.
+                // Full note: docs/INCIDENT_HISTORIES.md#playback-l105-apply-selection-mask-after-f
                 this._composeAndApplyMask(true);
 
                 if (!skipRender) {

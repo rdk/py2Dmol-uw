@@ -31,21 +31,8 @@ const _DBG = (typeof window !== 'undefined') ? (window.__py2dmolDebug || (window
 function len3(x, y, z) { return Math.sqrt(x * x + y * y + z * z); }
 function len2(x, y) { return Math.sqrt(x * x + y * y); }
 
-// ------------------------------------------------------------------------
-// Thresholds for the C-alpha-only secondary-structure assignment.
-// ------------------------------------------------------------------------
-//
-// 🔴 THE ASSIGNMENT ITSELF IS NOT IN THIS FILE ANY MORE - see
-// tests/ss_legacy.js. It is the superseded TMalign make_sec pipeline, kept
-// only as the baseline tests/ss_bench.js scores the shipped assignment
-// against, and nothing the app can reach calls it. It shipped in every
-// bundle regardless, so every reader downloaded and parsed it to run a
-// benchmark they were not running.
-//
-// These parameters stay because the LIVE path reads two of them:
-// `SS.chainMax` sizes the ribbon's loop, and `SS.minStrand` drops a short
-// strand run in assignSecondary. The rest are the baseline's, and
-// tests/ss_tune.js sweeps them through py2dmolCartoon.SS_PARAMS.
+// INVARIANT: Thresholds for the C-alpha-only secondary-structure assignment.
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l34-thresholds-for-the-c-alpha-o
 
 // Tunable thresholds for the CA-only SS assignment, in one place so
 // tests/ss_bench.js can sweep them against pydssp instead of them being
@@ -96,65 +83,11 @@ const SS = {
 // loop is built by the slab pipeline with width == thickness, giving a
 // square-section tube instead of a stroked round one.
 const SS_HALF_A = { H: 1.3, E: 1.1, C: 0.42 };
-// ---- RICHARDSON PRESET -------------------------------------------------
-// Jane Richardson's hand-drawn convention, as a set of per-SS overrides on
-// the same slab pipeline. The differences from the default cartoon are all
-// about which elements read as SOLID and which read as RIBBON:
-//   - strands are the widest thing on the page and carry an ARROWHEAD, and
-//     they have real thickness so the sheet reads as a slab you could
-//     stack. They are also the only element with a light edge.
-//   - helices are WIDE but essentially FLAT - a paper streamer coiling in
-//     space. Thickness there would fight the coil, which is why the
-//     default single global thickness cannot serve both.
-//   - loops are thin and round, closer to a wire than a ribbon, so they
-//     recede and let the elements dominate.
-// C is 0.525 rather than 0.30 so that a loop keeps the size it had when its
-// width was taken from the THICKNESS control: 0.525 * (2/3 width scale) is
-// the 0.35 half-side it used to get from thickness 0.7. Same picture at the
-// defaults, but Width now moves it.
-// RESCALED SO THE WIDTH CONTROL MEANS THE SAME THING IN EVERY PRESET.
-//
-// These were 1.45 / 1.65 / 0.525, and richardson compensated for them by
-// asking for a Width of 2.0 where the other presets ask for 3.0 - so with
-// widthScale = lineWidth / 3, the drawn half-widths came out at 2/3 of the
-// table. Two knobs cancelling each other: the slider read 2.0 against 3.0
-// for the same ribbon on screen, richardson sat pinned on the slider's
-// minimum, and giving all three presets one width silently made richardson
-// half again as wide because it removed one side of the cancellation.
-//
-// The factor is folded in here instead. Every preset now starts at
-// PRESET_WIDTH, one slider value means one width everywhere, and richardson
-// draws exactly the ribbon it drew before: these are the old numbers times
-// 2/3, which is what the old pairing produced.
+// INVARIANT: Jane Richardson's hand-drawn convention, as a set of per-SS overrides on the same slab pipeline.
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l99-jane-richardson-s-hand-drawn
 const RICH_HALF_A = { H: 0.9667, E: 1.1, C: 0.35 };
-// Per-SS thickness, RELATIVE to the Thick setting rather than absolute.
-// The whole point of the preset is that one global thickness cannot give
-// flat helices and solid strands at once - but the Thick slider still has
-// to work, and thickness 0 still has to mean "flatten everything", so
-// these are ratios and the slider supplies the scale. Loops are ignored
-// here: they take thickness == width (square section) so they read round.
-// 🔴 THE HELIX IS THIN, NOT FLAT, AND THE DIFFERENCE IS NOT COSMETIC. It was
-// 0, and a zero-thickness slab is a DEGENERATE solid: its two broad faces are
-// coincident, its two width bands have no area, and everything downstream has
-// a special case for it - the interior weld's `flatPair` exemption, which
-// exists because welding coincident quads once deleted both faces of every
-// helix; the coincident pair the depth test has to break a tie on, which is
-// where the two-tone flicker lives; and `nLenOf < 1e-6`, the zero-area skip.
-// It is also a singularity in the middle of any interpolation between letters,
-// which is what an SS axis would have to cross - see the plan in
-// docs/archive/PERF_NOTES.md.
-//
-// 0.2 of RICH_THICK_DEFAULT is 0.14 A against a 1.93 A width: an aspect of
-// about fourteen to one, which still reads as a flat streamer, and about one
-// pixel at the scale a ribbon is drawn at - enough for the depth test to have
-// an answer.
-//
-// 🔴 AND THERE IS NO SMALLER VALUE THAT COSTS LESS. Measured against the
-// zero-thickness drawing: 0.05 moves 6.6% of 1UBQ and 18.1% of 3CHY, 1.0 moves
-// 7.4% and 23.1%. The width bands are already in the face list - the count does
-// not change at any value - they are simply zero-area today, so ANY thickness
-// gives every helix two visible side faces and the outlines that go with them.
-// The cliff is at zero; past it the curve is nearly flat.
+// INVARIANT: Per-SS thickness, RELATIVE to the Thick setting rather than absolute.
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l130-per-ss-thickness-relative-t
 const RICH_TH_REL = { H: 0.2, E: 1.0, C: 1.0 };
 // Default total thickness when the Richardson style is selected. The
 // global default is 0 (flat ribbons), which would cancel the preset
@@ -206,43 +139,13 @@ const DETAIL_MAX_N = 8;
 // half the frame time, and 8 reproduces the old look outright. 2 is
 // the geometric floor (see MIN_SUB) and reads as deliberately faceted.
 const DETAIL_DEFAULT_N = 4;
-// --- HAND-DRAWN BUILD-UP (see animateDrawing in core/mol.js) ----------
-// Graphite, not black: a pencil under-drawing is grey and slightly warm,
-// and it has to sit UNDER the ink without competing with it. Light, too -
-// this is the layer you are meant to look past.
-// Dark warm graphite on white paper. It was lighter once, on the theory
-// that an under-drawing should be something you look past - but the layer
-// has to be READABLE first: thin strokes at low alpha over a white ground
-// disappear long before they read as pencil. Fine AND dark is a sharp
-// pencil; fine and pale is nothing at all.
-//
-// On a black ground the same argument runs the other way: graphite on black
-// is invisible, and what an illustrator reaches for is a white pencil - so
-// the layer flips with the background, exactly as the ink and the paper
-// tone already do. Warm off-white rather than pure white, to keep it a
-// pencil rather than a highlight.
+// INVARIANT: Graphite, not black: a pencil under-drawing is grey and slightly warm, and it has to sit UNDER the ink without competing with it.
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l209-graphite-not-black-a-penci
 const SKETCH_ON_WHITE = 'rgb(74, 68, 62)';
 const SKETCH_ON_BLACK = 'rgb(228, 223, 213)';
 let SKETCH_CSS = SKETCH_ON_WHITE;
-// ONE pencil line, continuous - not several passes overlaid. The layers of
-// the drawing do not accumulate on top of each other; each one ERASES what
-// is under it as it advances. So a given stretch of the picture is pencil
-// until the colour reaches it, and colour from then on, and the pencil
-// exists only in the band between where the hand has drawn and where the
-// brush has caught up.
-//
-// No dashes either. A dashed line is what a pencil looks like from close
-// up on rough paper; on screen, at this size, it just looks dashed.
-// Time to draw one residue: PACE_FLOOR on a dead straight run, plus
-// PACE_CURVE x (turn angle / pi). Measured over 40 chains of the SS
-// benchmark, this puts the sharpest 5% of turns at 2.0x the time of a
-// straight step, loops at 1.28x and helices at 1.12x. A helix is close to
-// straight here on purpose - its AXIS is what the hand follows, and paying
-// for its per-residue coil made the pen crawl through most of a typical
-// protein, which reads as uniformly slow rather than as slowing down.
-//
-// The floor matters as much as the coefficient: with the floor at 1 the
-// whole range compresses into 1.0-1.5x and the effect stops being visible.
+// INVARIANT: ONE pencil line, continuous - not several passes overlaid.
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l227-one-pencil-line-continuous
 const PACE_FLOOR = 0.4;
 const PACE_CURVE = 2.6;
 // A gap longer than this is a chain break, not a corner.
@@ -341,43 +244,8 @@ const RIBBON_TH_A = 0.25;              // slab half-thickness (total 0.5 A)
 // over the moment the user moves it.
 const NA_THICK_DEFAULT = 1.5;
 const NA_TUBE_A = 1.0;                 // nucleic backbone tube radius
-// BASE PLATES. Only the C4' atom survives parsing (viewer.py keeps one
-// point per nucleotide), so there is no glycosidic vector and no base
-// plane to read - the plate frame has to come from the backbone curve
-// itself. Smoothing the trace over roughly one helical turn yields the
-// local helix AXIS; the base then lies along the inward radial direction,
-// in the plane whose normal is the axis. That is exactly true for an ideal
-// duplex and degrades gracefully elsewhere (see NA_PLATE_MIN/MAX).
-// Fitted over 550 nucleotides from 1BNA/1EHZ/1AOI/355D/2R8S in the local
-// (T, N, B) frame of the C4' trace. Direction of the base centroid from
-// C4', and the base-plane normal; DNA and RNA are separate because the
-// binormal term changes sign between B-form and A-form.
-// An earlier attempt placed each base independently by a direction fitted
-// in a local frame of the C4' trace (scripts kept in the scratchpad
-// analysis: median error 8.3 deg for DNA, 18.4 for RNA). It is not used:
-// pairing gives the frame EXACTLY, since a pair's midpoint lies on the
-// helix axis, and a fitted per-residue direction cannot guarantee the two
-// halves of a pair end up coplanar - which is the thing that makes them
-// read as base pairs.
-// Just enough to bury the joint. A flat ribbon's surface is the C4' plane
-// itself, so anything much past it protrudes out the far side as a tab.
-// 0.5, not 0.25. Measured facing (fraction of pairs whose ribbon face
-// actually points at its partner): 1BNA 88% -> 100%, and the 1YNE RNA
-// hairpin 45% -> 100%. A hairpin transports its frame THROUGH the
-// unpaired loop with nothing to correct it, so it arrives on the
-// returning strand rotated; a weak gain never catches up, which showed
-// as the two halves not facing each other past the loop.
-// The backbone face should point where the BASE points, not at the partner's
-// C4' - those differ by ~40 deg. Fitted C4'->base direction in the local
-// (T, N=curvature, B=TxN) frame; benchmarked in tests/na_bench.py, which
-// scores the face against the real base centroid from full-atom structures.
-// Overall median error 39.9 -> 21.6 deg, and 43 -> 14 on B-DNA duplexes.
-// HYBRID frame (local tangent; second axis the radial toward the helix axis
-// fitted through pair midpoints). Refit in exactly that frame - reusing the
-// local-curvature constants here scored 47 deg because the frame changed and
-// the numbers did not. Benchmark: overall median 21.2 -> 15.5 deg, B-DNA
-// 14.4 -> 8.7. Held out (fit on 1BNA+1EHZ, scored on the other three) it
-// reproduces, so this is not fitting itself.
+// INVARIANT: BASE PLATES. Only the C4' atom survives parsing (viewer.py keeps one point per nucleotide), so there is no glycosidic vector...
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l344-base-plates-only-the-c4-at
 const NA_BASE_DIR_D = [0.024, 0.679, 0.734];   // DNA, hybrid frame
 const NA_BASE_DIR_R = [0.071, 0.914, 0.400];   // RNA, hybrid frame
 // Fallback for unpaired residues, where there is no axis: the older fit in
@@ -399,21 +267,8 @@ const NA_TWIST_MAX = 60 * Math.PI / 180;
 const NA_PLATE_SEG = 4;      // rung depth-sort pieces at detail 1
 const NA_JOINT_CLEAR = 0.02; // A, min offset from the backbone face
 const NA_PLATE_W = 3.6;     // plate width along the helix axis, A (~the 3.4 A rise)
-// (A rung's thickness is no longer its own number: it follows the
-// backbone at half, so renderer.cartoonNaPlateTh no longer has an
-// effect. NA_PLATE_W still sets the rung's WIDTH at the pair.)
-// NEGATIVE: the outline stroke is wider than the plate (thPx + outlineW),
-// so it has to be painted BEHIND the fills, which then cover its middle
-// and leave only the rim. Biased in front it simply swallows the plate.
-// BASE PAIRING. C4'-C4' across a Watson-Crick pair sits near 10.5 A in
-// B-DNA and A-RNA alike (the sugars are on opposite backbones, so the
-// span is set by the duplex diameter, not by which bases are involved).
-// Pairing is what makes the plates read as RUNGS instead of two rows of
-// inward stubs, so it is worth detecting even without base atoms.
-// MEASURED, not assumed: across a Watson-Crick pair (identified by the
-// N1/N3 H-bond being under 3.2 A) the C4'-C4' span is 14.61 A with sd 0.33
-// in both 1BNA and 355D - a tight enough band to identify pairs on its own.
-// An earlier guess of 10.5 A here excluded every real pair.
+// INVARIANT: (A rung's thickness is no longer its own number: it follows the backbone at half, so renderer.cartoonNaPlateTh no longer has...
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l402-a-rung-s-thickness-is-no-lo
 const NA_PAIR_MIN = 11.0;   // A, C4'-C4' across a pair
 const NA_PAIR_MAX = 16.5;
 const NA_PAIR_IDEAL = 14.6;
@@ -459,26 +314,8 @@ const LIGAND_STICK_H = 0.30;
 // 2.5 on the same scale the control uses, so the section no longer depends
 // on it at all.
 const LIGAND_WIDTH = 2.5;
-// A LONE ATOM IS A BALL, AND ITS SIZE IS THE ELEMENT'S. A metal ion is a
-// position with no bonds at all, so it misses every width the sticks use
-// and came out at the 'L' baseline like everything else: 0.6 A of radius,
-// the same for a zinc as for a chloride, and thinner than the bonds around
-// it. Nothing else in a structure is drawn to a size that says WHAT it is,
-// because nothing else is a bare atom - a ribbon stands for a residue.
-//
-// van der Waals radii, Bondi (1964) where he gives one and Alvarez (2013)
-// for the transition metals he does not. NOT ionic radii: an ion in a
-// structure is drawn at the size it occupies, which is the vdW sphere, and
-// Zn(2+) at 0.74 A would be smaller than the sticks again.
-// THE SAME NUMBERS PYMOL USES, taken from its ElementTable (pymol-open-source,
-// layer2/AtomInfo.cpp). Bondi's van der Waals radii where Bondi has them, and
-// 1.80 for everything else - which is most of the metals, and is why this is
-// not simply "the vdW radii": the published sets disagree wildly above argon
-// and Alvarez gives calcium 2.31 where PyMOL gives 1.80.
-//
-// Matching a reference people already have on screen beats being defensibly
-// right on our own. Both complaints about the calcium were the distance from
-// this table: 2.31 was visibly too big, and an ionic 1.00 visibly too small.
+// INVARIANT: A LONE ATOM IS A BALL, AND ITS SIZE IS THE ELEMENT'S.
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l462-a-lone-atom-is-a-ball-and-i
 const VDW_A = {
     H: 1.20, LI: 1.82, C: 1.70, N: 1.55, O: 1.52, F: 1.47, NA: 2.27,
     MG: 1.73, AL: 2.00, SI: 2.10, P: 1.80, S: 1.80, CL: 1.75, K: 2.75,
@@ -528,29 +365,8 @@ function loneAtomRadiusA(el) {
     return (VDW_A[k] || VDW_DEFAULT) * ION_VDW_FRAC;
 }
 
-// ...and its own THICKNESS, for the same reason. 0.5 A total against the
-// 0.5 A width the line above works out to, so the section is square. The
-// control still takes it over the moment the user moves it (0 included,
-// which is the flat single-face path); what this replaces is the ribbon
-// PRESET reaching in - plain cartoon asks for 0 because it wants a flat
-// ribbon, and a ligand followed it into being a sheet, so the same molecule
-// changed shape between cartoon and richardson.
-// A CONTACT IS CUT FOR DEPTH. Target length of one piece, in Angstrom, and
-// a ceiling on how many: a contact can cross the whole structure, and past
-// a point the extra pieces buy no ordering and cost prims. 2 A is about a
-// residue's spacing, which is the scale at which it can pass behind one
-// thing and in front of the next.
-// A CONTACT KEEPS ITS OWN WIDTH, in ANGSTROM, on the same scale the Line
-// Width control works in - so the control no longer reaches it at all (see
-// the generic segment loop) but it still grows and shrinks with the
-// structure. For reference the ribbon's own half-widths are SS_HALF_A:
-// 0.42 A for a loop, 1.3 for a helix. Each contact then scales this by its
-// own stored weight, which is at most 1.
-// The SAME number core/mol.js calls CONTACT_WIDTH_A - a contact that
-// changed width when you switched style is what this exists to stop, and
-// tests/interaction.js checks the two against each other. It is HALF what
-// tube used to draw at its widest: the Line Width slider tops out at 4.7,
-// a contact took half of that, and half again is 1.175.
+// INVARIANT: ...and its own THICKNESS, for the same reason.
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l531-and-its-own-thickness-fo
 const CONTACT_WIDTH = 1.175;
 // A CONTACT SITS TOWARD THE VIEWER BY ITS OWN RADIUS. It is drawn as a line
 // but stands for something with thickness, so what should sort is its NEAR
@@ -569,30 +385,8 @@ const LIGAND_TH_DEFAULT = 0.5;
 // past this they stop reading as sticks; the ribbon has no such limit and
 // carries on.
 const LIGAND_TH_MAX = 0.5;
-// NO ANGLE CUTOFF: every side chain gets its end square cut into the
-// surface it leaves through, however shallowly it leaves. There was a 0.35
-// floor on |axis.normal| - about a tenth of real side chains fall below it
-// - on the grounds that the corners travel far and the section stretches
-// into a sliver. The floor is gone because the CAUSE is: the runaway came
-// from assuming the bond exits through the face, and picking the surface it
-// really exits through bounds the travel instead. See ribbonSurfaceToward.
-//
-// This epsilon is only the divide-by-zero guard. A bond running exactly
-// along a surface never meets its plane, so the divisor goes to zero and
-// the corners go to infinity - a broken frame, not a shallow joint.
-//
-// TWO CORRECTIONS TO WHAT USED TO BE WRITTEN HERE, both worth keeping
-// because both misled:
-//
-//  - a distance bound was once removed on the strength of "measured well
-//    behaved down to |axis.normal| = 0.002". That was wrong. The real law
-//    is corner travel = 0.37/|d.n| Angstrom, so 0.002 is 185 A; the
-//    measurement that said otherwise happened to sample bonds whose offset
-//    was tiny. A travel bound is back, at the side-chain cut, expressed as
-//    "no corner past the bond it is cutting".
-//  - the 379 A corner that prompted that bound in the first place was not
-//    real either: it came of comparing a prim's PROJECTED corners, which
-//    are screen pixels, against an Angstrom position.
+// INVARIANT: NO ANGLE CUTOFF: every side chain gets its end square cut into the surface it leaves through, however shallowly it leaves.
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l572-no-angle-cutoff-every-side
 const SC_FLUSH_EPS = 1e-4;
 // Thickness DOES reach the ligand, from the same control the ribbon uses,
 // and carries the same unit it does there: the value is the TOTAL thickness
@@ -612,23 +406,8 @@ const STICK_FACES = [
     { q: [0, 3, 2, 1], ax: 2, sgn: -1 },    // cap at the first atom
     { q: [4, 5, 6, 7], ax: 2, sgn: 1 },     // cap at the second
 ];
-// The twelve edges, each with the two faces that meet along it. `end` is 0
-// or 1 for the rings round the two caps and -1 for the four running along
-// the bond - which is how a cap ring is suppressed at an atom where other
-// bonds arrive, without any geometric test.
-// AT ZERO THICKNESS THE BOX IS A SHEET. The +u and -u faces land on each
-// other and the remaining four have no area, so the solid's six faces
-// collapse to one quad that has to be drawn from both sides. Its outline is
-// simply its own four edges - with one face there is no front/back pair to
-// test, and no interior crease to exclude, because there is no interior.
-// `end` keeps the meaning it has for the box: those edges are the cap ring,
-// and are inked only where the atom carries nothing else.
-// AN N-SIDED SECTION, for a bond that is a TUBE rather than a box. The
-// vertex layout is the box's generalised: 0..n-1 is the near section and
-// n..2n-1 the far one, so every consumer that indexes V/W is unchanged.
-// n = 4 returns the hand-written tables above rather than a generated copy,
-// so a ligand stick's geometry is bit-for-bit what it was.
-// The two per-face results emitSeg computes, reused across segments.
+// INVARIANT: The twelve edges, each with the two faces that meet along it.
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l615-the-twelve-edges-each-with
 const STICK_SQ = [[1, 1], [1, -1], [-1, -1], [-1, 1]];
 // ...and the same four as two flat lists, for the loops that only want
 // the signs. Written as an array literal inside a per-junction or
@@ -706,29 +485,8 @@ const HELIX_SUB = 8;
 // Strands drawn as flat plates (every cartoon convention flattens the
 // pleat because it competes with reading the packing).
 const FLAT_SHEETS = true;
-// 🔴 AND THERE IS NO SECOND RATE ANY MORE: EVERYTHING IS SAMPLED AT
-// HELIX_SUB. There used to be a SHEET_SUB of 6 for a flat strand and a loop,
-// and the difference was the whole reason a letter could not change for free -
-// a residue carries as many STATIONS as its rate, so H <-> C moved 3 stations,
-// 2 pieces and 4 faces for one residue and 33/22/44 for a run of eleven, which
-// stationsMatch compares, which is a rebuild.
-//
-// One rate makes an H <-> C flip move NOTHING - +0 stations, +0 pieces, +0
-// faces, whole runs included - which is what tests/ss_axis.py measures, and it
-// is why a trajectory that only reassigns letters never rebuilds. The cost is
-// sampling everything at 8: measured at 823 -> 1021 stations on 3CHY.
-//
-// 🔴 AND HOLDING THE COUNTS STILL WAS NOT ENOUGH ON ITS OWN, which
-// tests/station_unpinned.py caught the first time this was tried. Invariance is
-// necessary and not sufficient: with the counts held the fast path REUSES the
-// mesh across a letter change, and the letters also drive data baked into the
-// instance row - the colour, the palette slot, the two-tone flag, `fullOutline`
-// for a Richardson strand. An unpinned fast step drew 0.1529% of the frame
-// differently from the same frame rebuilt. That data follows the frame now
-// (see the piece row's two-tone candidacy in paintgl.js), and the probe reads
-// 0.0287% at its worst - but the rule survives the fix: if you make a new
-// quantity depend on the letter, it has to ride the per-frame tables, or the
-// picture goes stale instead of the mesh going wrong, which is harder to see.
+// INVARIANT: AND THERE IS NO SECOND RATE ANY MORE: EVERYTHING IS SAMPLED AT HELIX_SUB.
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l709-and-there-is-no-second-rate
 const {
     CO_BOND_MAX, CO_BOND_MIN, NA_PURINES, NUCLEIC_STEP_MAX, NUCLEIC_STEP_MIN,
     SHEET_FLAT_CYCLES, SHEET_PROJECT, SHEET_SMOOTH,
@@ -738,47 +496,12 @@ const {
 } = window.py2dmolCartoonSS({ SS, _DBG, len3 });
 const SUB = 6;            // loop samples per residue interval
 const NA_SUB = 6;         // nucleic samples (coarser geometry, fatter tube)
-// DETAIL (renderer.cartoonDetail, an integer 1-4) is the ONLY thing that
-// sets sampling: subdivisions per residue = the per-element ratio above
-// scaled by it (a helix, ratio 8, gets exactly Detail subdivisions).
-//
-// There used to be a second, ADAPTIVE term targeting a fixed on-screen
-// chord length, and it usually won: a 30-residue helix on a 900px canvas
-// ran at 27 subdivisions per residue while the floor asked for 8. That
-// made Detail mostly decorative, made cost depend on canvas size and
-// zoom in ways nobody could predict, and was the single largest term in
-// the frame (halving sampling halves the frame). Removed: sampling is now
-// exactly what the control says, and identical at every canvas size and
-// zoom level. Magnified curves facet rather than resample - the
-// deliberate "cartoon" look, and what Detail is for.
-// 2 is a HARD FLOOR, not a preference. A helix turns ~100 degrees per
-// residue, so a single sample per residue cannot represent the coil at
-// all (it collapses to a flat zigzag), and with nsub 1 the sign-fold
-// cutting loop below - `for k = 1; k < nsub` - never runs, so no piece
-// is ever cut where a surface turns over and the depth sort has nothing
-// to work with: overlapping faces and dropped outlines. The Detail range
-// therefore starts at 2; the range, not the clamp, is what makes every
-// step of the control distinct.
+// INVARIANT: DETAIL (renderer.cartoonDetail, an integer 1-4) is the ONLY thing that sets sampling: subdivisions per residue = the...
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l741-detail-renderer-cartoondeta
 const MIN_SUB = 2;
 let detailCur = 1;
-// SAMPLING IS THE CONTROL, AND NOTHING ELSE. There used to be a second cap
-// here, from how big a residue came out on screen: stations closer than a
-// few pixels apart are curvature the display cannot show, so subdivision
-// was capped by the projected scale. Removed - twice over, and the second
-// reason is why it is gone for good:
-//
-//   * on the GPU the sampling is baked into a MESH, so the cap made the
-//     detail of a picture depend on the zoom it was first built at - a
-//     ribosome built while small stayed faceted when you zoomed in - and
-//     tracking it properly meant rebuilding the mesh (1.1 s) whenever the
-//     cap moved. A saving that costs a rebuild is not a saving;
-//   * and it made the drawing depend on something invisible in the
-//     controls. Detail said 4 and the picture was drawn at 2, with nothing
-//     on screen to say why.
-//
-// Sampling is now exactly what the control asks for, at every canvas size,
-// zoom and structure. Large structures cost what they cost; the Detail
-// slider is how you buy that back, and it says what it does.
+// INVARIANT: SAMPLING IS THE CONTROL, AND NOTHING ELSE.
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l764-sampling-is-the-control-and
 const subFloor = (base) => Math.max(MIN_SUB, Math.round(base * detailCur));
 // Depth fade DISABLED by default (user decision): 1.0 = uniform tone
 // at any depth. The old 0.45 fade read as "the object fading into the
@@ -902,22 +625,8 @@ const LIGHT_DIFF = 0.28;
 // into a blend toward white. Off when renderer.cartoonHighlight is 0.
 const LIGHT_HI = 0.22;    // peak lift above base colour
 const HI_KNEE = 0.55;     // n.L below this gets no lift at all
-// ... except in Richardson, where the highlight is BROAD. Measured on 1TIM,
-// the fraction of each helix carrying any highlight and how much that
-// fraction varies between helices:
-//     knee 0.55   21% coverage, sd 10.9%, 3 of 49 helices get none
-//     knee 0.25   38% coverage, sd  5.8%, none missed
-// A tight knee is a specular highlight - it suits the '3d' preset, which is
-// pretending to be a rendered solid. Richardson's are pencil, laid down
-// broadly along every coil, which is why they read across the whole picture
-// rather than picking out the helices that happen to face the light.
-// NOTE the light ANGLE is not the lever here, though it looks like it
-// should be: a helix spirals through every orientation, so any angle
-// catches about the same fraction of each spiral. Measured across 0-60 deg
-// off the view axis, coverage stayed ~21% and a head-on light was slightly
-// WORSE (9 of 49 helices unhighlighted, against 3 at the current 45 deg).
-// The angle moves highlights ALONG a helix; the knee decides how many
-// helices have one at all.
+// INVARIANT: ... except in Richardson, where the highlight is BROAD.
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l905-except-in-richardson-wh
 const RICH_HI_KNEE = 0.25;
 // extra darkening for the concave (inner) side of curved elements -
 // "the inside of the helix is darker"
@@ -929,48 +638,11 @@ const INNER_SHADE = 0.22;
 // contrast with the dark outer face that is the whole point of the
 // two-tone. Not zero: a little shading still models the ribbon's curl.
 const BACK_INNER_SHADE = 0.3;
-// Richardson mode LIGHTENS the inner face instead of shadowing it. Her
-// paintings light the inside of a helix spiral brighter than the outside -
-// a drawing convention, not a light-transport result, which is why it
-// belongs to the STYLE and applies whatever palette is loaded.
-// Done as a TINT TOWARD WHITE, not as a brightness multiplier. A multiplier
-// cannot deliver this: palette hues are already near-saturated in their
-// dominant channel (pymol helix red is 224), so scaling up clips at 255 and
-// the effect flattens - measured, an 18% lift moved the inner face only
-// ~1.8 luminance and tripling it bought ~1.2 more. A tint raises every
-// channel toward 255 instead, so it keeps working on saturated colours.
-// 0.68 was set against a palette that carried an explicit two-tone helix
-// of its own (one of the Richardson pair, both since removed), so that
-// every palette would read with the same inner/outer separation. Measured
-// inner-minus-outer median luminance on an ideal helix at this value: 58.4
-// for that palette's own two-tone, 57.3 pymol, 52.2 jmol. It has to be
-// this large because the tint competes with an already-light outer face -
-// at 0.40 the others reached only ~30-37, well short of it.
-// Helices only: strand concavity sits AT zero about half the time, so
-// tinting there would pick a side from sign noise and flicker on rotation.
+// INVARIANT: Richardson mode LIGHTENS the inner face instead of shadowing it.
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l932-richardson-mode-lightens-the
 const RICH_INNER_TINT = 0.68;
-// 🔴 ...AND THE SIGN OF THE CONCAVITY HAS TO MEAN SOMETHING BEFORE IT MAY
-// DECIDE A COLOUR. The note above says strands are excluded because their
-// concavity sits at zero and the side would come from sign noise - and the
-// SAME is true of the intervals a helix wins at its ends. `ssCls` gives a
-// transition interval to the helix (both painters read `p.ss`), which is
-// right for the COLOUR - the ribbon leaving a helix must not wear a stub of
-// loop green - and it hands the two-tone rule an interval that is half loop.
-// Measured on 6MRR, richardson, ss colouring: the 128 pieces INSIDE the four
-// helices carry |kAvg| 0.717 to 0.975, median 0.939, and the 16 transition
-// pieces carry 0.012 to 0.666, median 0.22 - and the sign CROSSES ZERO
-// inside a single transition interval (58 runs -0.469, -0.187, +0.22, +0.417
-// over its four pieces). So the pale face swapped sheets a quarter of the
-// way along and the tint landed on the outside of the turn: a pale patch in
-// the loop leaving a helix, with a hard step across the ribbon where the
-// sign flipped. Reported exactly that way.
-// THE RAMP, NOT A THRESHOLD. A cut-off moves the hard step rather than
-// removing it; fading the tint out as the curvature stops being decisive
-// leaves nothing to step. It is the same shape the inner SHADOW already has
-// (`Math.min(1, inner)` in faceLum), which is why the shading was never
-// reported: it was proportional all along and only the colour was binary.
-// The two ends are set from that measurement - full tint by 0.6, which every
-// piece inside a helix clears twice over, and nothing at all below 0.15.
+// INVARIANT: ...AND THE SIGN OF THE CONCAVITY HAS TO MEAN SOMETHING BEFORE IT MAY DECIDE A COLOUR.
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l952-and-the-sign-of-the-conca
 const RICH_TINT_K0 = 0.15;
 const RICH_TINT_K1 = 0.6;
 // How much of the two-tone this face has earned: 0 where the ribbon is not
@@ -1177,38 +849,8 @@ function render(renderer, ctx, displayWidth, displayHeight, colors) {
     // renders the same view three times larger. Without it an export comes
     // out with hairline outlines over a full-size structure.
     const pxScale = renderer._exportPxScale || 1;
-    // Outline width follows the outline control, matching the ribbon
-    // style: black ink under/between the fills. Declared before the
-    // geometry loop because ribbon ink prims are emitted DURING
-    // construction (sorted at their own depth).
-    // No lower clamp beyond zero-means-off: the control is a width in
-    // pixels and fractional widths are meaningful - canvas draws a
-    // sub-pixel stroke as a lighter line, which is exactly what a finer
-    // outline should look like. A floor of 1 here (with the ink floor
-    // below) made the whole bottom half of the slider draw identically,
-    // so the outline appeared to stop thinning and then snap off at 0.
-    // THE OUTLINE SCALES WITH ZOOM, like everything else in the drawing.
-    // The ribbon's own width is baseLineWidthPixels = lineWidth * scale, and
-    // `scale` carries vs.zoom - so zooming out shrank the ribbon while the
-    // outline stayed a fixed pixel width, and the ink took over the drawing
-    // until a zoomed-out structure read as a mass of black. Anchored at
-    // zoom 1, which is the fit-to-view scale, so the default look is
-    // unchanged and only zooming away from it moves the weight.
-    //
-    // Clamped, and ASYMMETRICALLY, because the two failure modes are not
-    // the same size. Zoomed out, a fixed-width outline swamps a shrinking
-    // ribbon and the drawing turns into a mass of ink - that is the fault
-    // being fixed, so real thinning is allowed, down to about a third.
-    // Zoomed in, a fixed outline is merely a little fine, and following the
-    // ribbon all the way up turns a drawn LINE into a band: 3 px would
-    // reach 7.5 at 2.5x. So growth stops at 1.5x.
-    //
-    // KEPT, deliberately, when the thickness fade below was removed. They
-    // look like the same thing and are not: this keeps the outline in
-    // PROPORTION to a ribbon that is itself shrinking, so the drawing holds
-    // its balance. The thickness fade changed the ribbon's actual geometry
-    // - the same setting drew a solid slab or a flat strip depending on how
-    // big the file was - which is a different fault.
+    // INVARIANT: Outline width follows the outline control, matching the ribbon style: black ink under/between the fills.
+    // Full note: docs/INCIDENT_HISTORIES.md#geom-l1180-outline-width-follows-the-ou
     const zoomW = Math.max(0.35, Math.min(1.5,
         (renderer.viewerState && renderer.viewerState.zoom) || 1));
     // Ink the ring where a side chain meets the backbone? No, by default -
@@ -1271,21 +913,8 @@ function render(renderer, ctx, displayWidth, displayHeight, colors) {
     // number; if it is high the outline stays off one gesture longer.
     const INK_COST_RATIO_DEFAULT = 2.0;
     const gesturing = !!(renderer.isDragging || renderer.isZooming);
-    // the pencil is TRACED from the ink pass, so a sketch must keep it
-    // HYSTERESIS. A structure whose cost sits near the budget would
-    // otherwise flip between drags - outline on, outline off, outline on -
-    // which reads as the viewer being unreliable rather than as it adapting.
-    // Once dropped, the outline stays dropped until the cost falls clearly
-    // back under; once kept, it is kept until the cost clearly exceeds.
-    // Kept on its OWN field rather than reusing _inkSkipped: viewer-mol
-    // clears that one on every settle, which would reset the hysteresis
-    // between gestures - exactly where the flip-flop is visible.
-    // WHAT A FULL-QUALITY FRAME WOULD COST RIGHT NOW. While the outline is
-    // off there is no inked frame to measure, so it is estimated from the
-    // bare frame that IS being measured every frame, times what the ink is
-    // known to cost on this structure. That is what lets the outline come
-    // back mid-gesture once the machine has warmed up, instead of the
-    // decision standing on a measurement taken before it was made.
+    // INVARIANT: the pencil is TRACED from the ink pass, so a sketch must keep it HYSTERESIS.
+    // Full note: docs/INCIDENT_HISTORIES.md#geom-l1274-the-pencil-is-traced-from-th
     let inkCost = renderer._lastInkedMs || 0;
     if (renderer._inkDegraded && renderer._lastBareMs !== undefined) {
         inkCost = renderer._lastBareMs
@@ -1309,42 +938,11 @@ function render(renderer, ctx, displayWidth, displayHeight, colors) {
     // otherwise the last degraded frame is what stays on screen
     renderer._inkSkipped = dropInk;
     const inkW = Math.max(INK_W_MIN * pxScale, outlineW * INK_W_MUL);
-    // NO INK ANYWHERE WHILE A DRAWING IS UP, OR WHILE A GESTURE HAS DROPPED
-    // IT. Switching the ink PASS off is not enough: ink is also laid down in
-    // the paint loop, as the rim across the end of an element, the outline
-    // under a tube or a ligand bond, and the long edges of a base plate.
-    // Those kept drawing through the watercolour - most visibly as a dark
-    // line across the tip of every strand, which is where a cap rim is.
-    //
-    // The gesture degrade had exactly the same hole, and in the same places:
-    // a strand's C-terminal arrow and every nucleic base plate kept their
-    // outlines through a rotation while the ribbon around them lost theirs,
-    // so the drawing came apart into outlined and un-outlined halves rather
-    // than simply going quieter. dropInk is decided above this line for that
-    // reason.
-    //
-    // Selection ink is not ink in this sense and is exempt from the drawing
-    // case: it is an indicator and has to stay legible.
+    // INVARIANT: NO INK ANYWHERE WHILE A DRAWING IS UP, OR WHILE A GESTURE HAS DROPPED IT.
+    // Full note: docs/INCIDENT_HISTORIES.md#geom-l1312-no-ink-anywhere-while-a-draw
     const paintInkW = (anim || dropInk) ? 0 : outlineW;
-    // SELECTION INK. The selected residues are outlined using the ink pass
-    // itself rather than a separate overlay: the silhouette machinery
-    // already knows the exact contour of every element, so re-colouring its
-    // curves gives an outline that hugs the ribbon for free, in the right
-    // depth order, and in SVG export too.
-    // Width is a CONSTANT, not the style's outline width: this is a UI
-    // indicator, so at outline 0 it must still appear and at a heavy setting
-    // it must not swamp the structure it points at.
-    // NO IN-GEOMETRY SELECTION INK. The selection used to be inked into the
-    // prims and depth-sorted with them, so a selected residue on the far
-    // side of the molecule was covered by everything in front of it -
-    // exactly the case you need it for. It is painted as a translucent band
-    // over the finished frame instead: see _paintSelectionHalo in
-    // core/mol.js, which the draw calls once this returns.
-    //
-    // Kept as a null rather than torn out: the `sel` flag it sets threads
-    // through the prim builders, the merge test and both paint passes, and
-    // this is the hottest code in the renderer. One switch, dead by
-    // construction, until the ink path is removed in its own change.
+    // INVARIANT: SELECTION INK. The selected residues are outlined using the ink pass itself rather than a separate overlay: the silhouette...
+    // Full note: docs/INCIDENT_HISTORIES.md#geom-l1329-selection-ink-the-selected
     const selInk = null;
     const SELECTION_INK_CSS = 'rgb(255, 190, 0)';
     // absolute stroke width here, unlike core/mol.js's
@@ -1361,56 +959,14 @@ function render(renderer, ctx, displayWidth, displayHeight, colors) {
     // way out, because a constant cannot track anything. Scaled, the ring
     // holds at 0.87-1.03 x the ball's radius from zoom 0.25 to 4.
     const SELECTION_INK_WIDTH = 2.5 * pxScale * zoomW;
-    // ... which also means the ink pass has to RUN when the outline is off
-    // but something is selected.
-    // The pencil is traced from the ink pass's own visibility (see the
-    // sketch collection there), so that pass has to RUN while a drawing is
-    // being sketched even if the style has no outline at all.
-    // DROP THE OUTLINE WHILE A GESTURE IS IN FLIGHT, on big structures.
-    // Measured with the ink pass on and off, interleaved, minimum of 9:
-    //   1k residues 20.8 -> 7.4 ms, 3k 32.3 -> 14.8, 8k 96.4 -> 41.9,
-    //   20k 253.7 -> 109.5. The outline is 55-64% of the frame throughout,
-    //   so this is a 2.2-2.8x speedup and nothing else comes close.
-    //
-    // This was deliberately REMOVED once before, because switching quality
-    // mid-drag changes the drawing and snaps back when you stop, which
-    // reads as the render breaking rather than adapting. That objection is
-    // real and the threshold is the answer to it: below it nothing changes,
-    // and it is set where the frame is already past ~2x the 60fps budget -
-    // at which point the drag is visibly stuttering anyway, and a stable
-    // drawing nobody can turn smoothly is the worse trade.
-    //
-    // THE TRIGGER IS THE MEASURED COST, not the size of the structure. A
-    // segment count is a bad proxy for it: 5H0R draws 1736 segments in
-    // 40 ms while 4HHB draws 738 in 15 ms, so any count that catches the
-    // first also catches structures that never needed help. Cost also
-    // accounts for canvas size, detail and the machine, none of which a
-    // count knows about.
-    //
-    // renderer.cartoonGestureInk = false turns the degrade off; a NUMBER
-    // sets the budget in milliseconds.
+    // INVARIANT: ... which also means the ink pass has to RUN when the outline is off but something is selected.
+    // Full note: docs/INCIDENT_HISTORIES.md#geom-l1364-which-also-means-the-ink
     const inkWanted = (outlineW || !!selInk || !!anim) && !dropInk;
     renderer._inkRan = inkWanted;
     // Edge candidates for the ink pass (hull silhouette + crease edges)
     const inkCurves = [];
-// THE SILHOUETTE OF A SLAB STRIP, as ink prims. Lifted out of the ribbon
-// interval so the nucleic RUNGS can use it too: a rung is the same shape - a
-// slab swept along a path - and hand-rolling a second outline for it is what
-// left the base edges dashed, every subdivision cut being a place for the
-// line to break. It needs only the four corner curves and the facing terms,
-// so anything that can build those gets the ribbon's own outline.
-// `outerOnly` picks the extreme-corner rule (corners extreme across the
-// chain) over the hull rule. A rung passes TRUE - see its call site: a base plate
-// carries no inner line either.
-//
-// IT IS NOT ONLY LOOPS ANY MORE. The rule was written for them - a square
-// loop's crease runs a hair inside the silhouette and reads as a doubled
-// line rather than as structure - but the same is true of every ribbon
-// outside richardson. Richardson is the style whose slabs are meant to read
-// as solids, and it is the only one the WebGL2 port inks creases for
-// (fullOutline = rich && ss === 'E'); the other presets keep their
-// interiors clean. Passing `squareLoop || !rich` here is what makes the two
-// renderers agree about that.
+// INVARIANT: THE SILHOUETTE OF A SLAB STRIP, as ink prims.
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l1396-the-silhouette-of-a-slab-str
 const emitSlabInk = (Lp, Lm, Rp, Rm, oN, oB, oK, col, selFlag, gs0In, outerOnly, isBackbone) =>
     _rdEmitSlabInk(inkCurves, pxScale, Lp, Lm, Rp, Rm, oN, oB, oK, col, selFlag, gs0In, outerOnly, isBackbone);
 
@@ -1501,21 +1057,8 @@ const emitSlabInk = (Lp, Lm, Rp, Rm, oN, oB, oK, col, selFlag, gs0In, outerOnly,
         ? Math.min(DETAIL_MAX_N, Math.max(DETAIL_MIN_N, Math.round(dUse)))
         : DETAIL_DEFAULT_N;
     detailCur = dN / 8;
-    // LOOP STYLE. 'tube' (default) is the original stroked round tube.
-    // 'square' routes loops through the SAME slab pipeline as helices and
-    // strands, with width == thickness so the cross-section is square.
-    // The slab path has no joint artifacts by construction: neighbouring
-    // intervals share their boundary stations exactly, edges stroke as
-    // continuous polylines, and the silhouette comes from the ink pass
-    // rather than from overlapping round caps. The tube code below is
-    // left intact and is still what runs in 'tube' mode.
-    // Escape hatch only - NOT a supported option and not in the UI or
-    // the Python API. renderer._loopStyle = 'tube' | 'square' restores
-    // the two earlier loop treatments for comparison; anything else (the
-    // default) uses the continuous profiled strip.
-    // Richardson preset: per-SS width AND thickness, plus strand
-    // arrowheads. Everything else on this path is shared with the default
-    // cartoon, so the preset is a profile change, not a second renderer.
+    // INVARIANT: LOOP STYLE. 'tube' (default) is the original stroked round tube.
+    // Full note: docs/INCIDENT_HISTORIES.md#geom-l1504-loop-style-tube-default
     const rich = renderer.cartoonRichardson === true;
     // Strand arrowheads are the standard convention, so they are on for
     // every cartoon, not just the Richardson preset. Head length is a fixed
@@ -1542,39 +1085,8 @@ const emitSlabInk = (Lp, Lm, Rp, Rm, oN, oB, oK, col, selFlag, gs0In, outerOnly,
         }
         return false;
     })();
-    // 🔴 AFTER hasColorOverrides, NOT BEFORE IT. This block reads it, and a
-    // const read above its declaration is a TDZ throw rather than an
-    // undefined - the same trap paintgl.js records twice.
-    // 🔴 WHAT THIS PASS RESOLVES, PUBLISHED, so the GPU can repaint from it.
-    //
-    // In ordinary modes a segment's colour IS colors[segIdx], so the palette
-    // texture already holds the right thing and a colour change is an upload.
-    // In ss mode, and where the object carries per-residue overrides, the
-    // colour drawn is NOT colors[segIdx] - it is ssPal[ssCls] or the override -
-    // so the face had to bake it, `ciPalette` said so, and every colour change
-    // from then on rebuilt the whole mesh. Selecting a different SS palette,
-    // which is one dropdown item to the next, cost a full rebuild.
-    //
-    // The resolution happens once, below, where both ends of an interval are
-    // known. Writing it into an array indexed the way the palette is means the
-    // texture can carry it and the face can stay a lookup - and the two cannot
-    // disagree, because the same lines produce both.
-    //
-    // ONLY WHEN IT DIFFERS FROM colors. Nothing is allocated on the ordinary
-    // path, which is every mode but this one.
-    // 🔴 RESOLVED BEFORE ANY GEOMETRY, by the function the repaint path calls.
-    // ss colouring needs the assignment, the palette and each segment's two
-    // residues - none of them geometry - so it is answered up here and read
-    // below. That is what lets a switch into ss mode be a texture upload: the
-    // colours no longer wait on a mesh being built to exist.
-    // 🔴 EVERY MODE NEEDS ONE NOW. It used to be ss and overrides alone,
-    // because those were the only two that could give an interval's two ends
-    // different colours - and that was the bug: the OTHER modes could too,
-    // and simply were not asked. The GPU reads a rib face's colour from slot
-    // 1 or 2 of its segment's three texels, so if nothing fills the halves
-    // both fall back to the segment's own colour and the far half of every
-    // interval draws the near residue's again. One array copy per build,
-    // against the ~9.5 KB a FACE a build already allocates.
+    // INVARIANT: AFTER hasColorOverrides, NOT BEFORE IT.
+    // Full note: docs/INCIDENT_HISTORIES.md#geom-l1545-after-hascoloroverrides-not
     const resolvedNeeded = true;
     const preResolved = (ssColor && !hasColorOverrides && window.py2dmolCartoon
         && window.py2dmolCartoon.resolveSegmentColors)
@@ -1608,27 +1120,8 @@ const emitSlabInk = (Lp, Lm, Rp, Rm, oN, oB, oK, col, selFlag, gs0In, outerOnly,
     // explicitly, for anyone who wants the frame rate on a huge complex.
     const perfectInk = renderer._quality !== 'fast';
 
-    // 🔴 AN INK CURVE IS THE PAINTER'S, AND THE HARVEST THROWS EVERY ONE AWAY.
-    // `captureFrom` sets `_probeOnly` and returns at the geometry seam with
-    // the prims; `inkCurves` is read PAST that seam, by paintPrims - so the
-    // whole silhouette pass was being built for a frame nobody paints. It is
-    // not a small pass: every stick takes the convex hull of its eight
-    // projected corners and tests both ends of every candidate edge against
-    // it, and the ribbon and the base plates each emit a slab outline.
-    // Measured on 1AOI with every side chain out, 87,920 faces: a rebuild
-    // goes 190.1 ms -> 172.1, which is 19% off the CAPTURE half (86.9 -> 70.5)
-    // and nothing at all off the mesh, whose digest is unchanged under three
-    // cameras on four structures.
-    //
-    // THREE THINGS STILL READ THE CURVES BEFORE THE SEAM, and each keeps
-    // them: the FAST ink path, which turns them into `ribStroke` prims
-    // (reachable through renderer._quality = 'fast', which is what
-    // `perfectInk` is false for); `_dumpCand`; and `_stickProbe`, which
-    // tests/smoke.js fills from the ink block itself.
-    //
-    // `inkWanted` stays what it always was - what the READER asked for, which
-    // is what `_inkRan` reports and what paintPrims is handed. This is the
-    // narrower question of whether anything will ever look at the answer.
+    // INVARIANT: AN INK CURVE IS THE PAINTER'S, AND THE HARVEST THROWS EVERY ONE AWAY.
+    // Full note: docs/INCIDENT_HISTORIES.md#geom-l1611-an-ink-curve-is-the-painter
     const inkKept = inkWanted && !(renderer._probeOnly && perfectInk
         && !renderer._stickProbe && !renderer._dumpCand);
 
@@ -1848,27 +1341,8 @@ const emitSlabInk = (Lp, Lm, Rp, Rm, oN, oB, oK, col, selFlag, gs0In, outerOnly,
             ? renderer.cartoonSheetProject : SHEET_PROJECT));
     const basePos = _rdProjectSheets(sheet, sheetProject, naPos, rotated, n, ringWrap);
     const posArr = _rdFlattenSheets(sheetFlat, sec, basePos, rotated, n, positionTypes, runs, runClose);
-    // set renderer._posProbe = null before a render to receive the drawn
-    // positions; used by the smoothing checks to measure per-class curvature
-    // SIDE CHAINS KEEP THE ORIGINAL CA, and are deliberately NOT moved with
-    // the flattened backbone.
-    //
-    // Flattening is a drawing device: it takes the pleat out of a strand so
-    // the ribbon reads cleanly. The pleat, though, is real chemistry - it is
-    // what decides which face of the sheet each side chain points at, and
-    // consecutive residues alternate. Rebuilding a side chain in the
-    // FLATTENED frame rotates it by however much the pleat was removed, so
-    // the drawing would show side chains pointing somewhere the molecule
-    // does not put them. The ribbon is already an abstraction and can be
-    // idealised; the atoms are the measurement and cannot.
-    //
-    // So nothing happens here: _materialiseSidechains placed these atoms
-    // against the file's own trace, and that is where they stay. The cost
-    // is a visible offset between a flattened strand and the side chains
-    // growing off it - the flattening distance itself, up to ~2 A - which
-    // is a truthful depiction of the ribbon having been smoothed and the
-    // atoms not. Nothing outside a strand moves at all, so loops, helices
-    // and coil are unaffected either way.
+    // INVARIANT: set renderer._posProbe = null before a render to receive the drawn positions; used by the smoothing checks to measure...
+    // Full note: docs/INCIDENT_HISTORIES.md#geom-l1851-set-renderer-posprobe-nul
     if (renderer._posProbe === null) renderer._posProbe = posArr;
     // WHERE THE RIBBON ACTUALLY RUNS, station by station, for a consumer that
     // has to follow the drawn curve rather than the residues it was drawn
@@ -2143,24 +1617,8 @@ const emitSlabInk = (Lp, Lm, Rp, Rm, oN, oB, oK, col, selFlag, gs0In, outerOnly,
         }
     }
 
-    // ---- PAINT BACKEND SEAM --------------------------------------------
-    // Every filled quad in the cartoon goes through painter.quad(). The
-    // default backend below issues the canvas path calls this code always
-    // made, so nothing changes; the point is that the geometry is now handed
-    // over as DATA at a single choke point.
-    //
-    // Why here: profiling puts ~73% of a large frame in paint, and that cost
-    // is draw-call COUNT - 262k calls at 10000 residues, ~1.9 us each, 4.2
-    // fills per primitive with a different tone on every one. Batching at the
-    // canvas level is therefore impossible (measured: no runs to merge, and
-    // dropping the seam stroke bought only ~7%). A GPU backend wins by
-    // consuming these same quads as vertex data - 260k triangles is one draw
-    // call - and gets hardware depth testing, which also retires the
-    // painter's-algorithm sorting this file works so hard around.
-    //
-    // A backend implements: quad(x0,y0,x1,y1,x2,y2,x3,y3, fillStyle,
-    // strokeStyle, lineWidth) and is set as renderer.cartoonPainter.
-    // SVG export keeps working through the canvas backend unchanged.
+    // INVARIANT: Every filled quad in the cartoon goes through painter.quad().
+    // Full note: docs/INCIDENT_HISTORIES.md#geom-l2146-every-filled-quad-in-the-car
     const painter = renderer.cartoonPainter || {
         quad: (x0, y0, x1, y1, x2, y2, x3, y3, fill, strokeStyle, lw) => {
             ctx.fillStyle = fill;
@@ -2230,60 +1688,13 @@ const emitSlabInk = (Lp, Lm, Rp, Rm, oN, oB, oK, col, selFlag, gs0In, outerOnly,
         }
         prims.length = k;
     }
-    // 🔴 THE DEPTH SORT IS THE PAINTER'S, AND THE GPU IS NOT A PAINTER.
-    //
-    // Sorting back-to-front is what makes a 2D canvas draw a solid: it has no
-    // depth buffer, so the order IS the occlusion. The GPU has one, and the
-    // order it draws in is not this one anyway - `installParts` concatenates
-    // the mesh as ribbon, then other sticks, then side chains, which throws
-    // this ordering away before anything reaches the card.
-    //
-    // It is the most expensive line in a build. Measured on 1AOI with every
-    // side chain out: the sort's own line is 32 ms, and REMOVING it saves 99.5
-    // of 388 - 26%. The difference is locality. `sort` permutes an array of
-    // pointers to objects that were allocated in emission order, so every pass
-    // after it (facesOf, and the weld inside buildMeshPart) walks the heap at
-    // random instead of forwards; two thirds of the cost is paid by the code
-    // downstream, which is why the line profile understates it by 3x.
-    //
-    // WHAT IT COSTS IS 0.48% OF PIXELS, AND THEY ARE TIE-BREAKS. The face and
-    // edge counts are IDENTICAL either way (87,920 and 95,936) - the geometry
-    // is the same, and what moves is which of two coincident surfaces claimed
-    // a welded edge first. 2,401 of 498,436 pixels, max channel delta 57, a
-    // diffuse speckle rather than anything structural, and the two pictures
-    // are indistinguishable side by side. That is the same trade, and the same
-    // magnitude, as the three-part mesh split already documented in CLAUDE.md
-    // (260 of 357,604, max delta 57) - and the tie-winner was arbitrary there
-    // too.
-    //
-    // GATED ON `_probeOnly`, which is what `captureFrom` sets to harvest
-    // geometry rather than paint a frame. The 2D painter still sorts, so
-    // paint2d, the SVG export (which `_gpuWillTake` refuses, sending it down
-    // the 2D path) and every digest in tests/paint_trace.json are untouched.
+    // INVARIANT: THE DEPTH SORT IS THE PAINTER'S, AND THE GPU IS NOT A PAINTER.
+    // Full note: docs/INCIDENT_HISTORIES.md#geom-l2233-the-depth-sort-is-the-painte
     if (!renderer._probeOnly) prims.sort((a, b) => a.z - b.z);
     if (renderer._phase) { renderer._phase.prims = prims.length;
         renderer._phase.sorted = (typeof performance !== 'undefined' ? performance.now() : 0); }
-    // GEOMETRY ONLY. A consumer that wants the primitives and not the
-    // picture - the GPU prototype harvesting a mesh - has everything it
-    // came for by this line: the prims are built, and _primProbe already
-    // holds them. Everything past here paints a frame nobody will look at,
-    // and the ink pass alone is the larger half of it. Measured on 1UBQ,
-    // 13 ms of a 44 ms capture.
-    //
-    // The sort above is deliberately kept: it costs nothing next to the
-    // paint and it leaves the list in the order the painter would use,
-    // which a consumer comparing against a painted reference wants.
-    // GEOMETRY DONE. Everything above builds `prims`; everything below
-    // paints them. The seam was already here as a probe hook - the GPU
-    // path sets _probeOnly and takes the primitive list without paying for
-    // a frame nobody looks at - and this makes it a real boundary with a
-    // written-down interface instead of one shared closure.
-    //
-    // THE HANDOFF IS THE INTERFACE: every render() local the painting half
-    // reads. tools/free_vars.js proposed most of it; the rest came from
-    // running tests/paint_trace.js and adding what it said was missing,
-    // because the heuristic cannot see a name a nested scope redeclares -
-    // and missed `n`, which is simply `renderer.coords.length`.
+    // INVARIANT: GEOMETRY ONLY. A consumer that wants the primitives and not the picture - the GPU prototype harvesting a mesh - has everything...
+    // Full note: docs/INCIDENT_HISTORIES.md#geom-l2266-geometry-only-a-consumer-th
     if (renderer._probeOnly) return;
     return paintPrims({
         renderer, ctx, displayWidth, displayHeight, colors, SELECTION_INK_WIDTH,
@@ -2296,31 +1707,8 @@ const emitSlabInk = (Lp, Lm, Rp, Rm, oN, oB, oK, col, selFlag, gs0In, outerOnly,
     });
 }
 
-// ONE RUN OF THE CHAIN - a stretch of consecutive polymer positions - turned
-// into ribbon, sheet, arrow, tube or nucleic rail. This was the body of the
-// `for (runIdx)` loop in render(), and 1,888 of its lines.
-//
-// free_vars named 68 free variables here and THREE of those readings are
-// wrong, each in a way worth writing down.
-//
-// `e` is not mentioned in the range at all. The heuristic invents it, as
-// CLAUDE.md records it doing once before, and passing it dutifully is what
-// threw at the call site that time.
-//
-// 24 of them are module scope and need no passing - but THIS FILE IS AN IIFE,
-// so module scope is brace depth ONE, not zero, and those declarations sit at
-// column zero because the wrapper is a boundary rather than an indent level.
-// Classifying them by indentation says they are all module scope, and one is
-// not: emitSlabInk is written flush left at depth TWO, inside render(). It is
-// the only name in the 25 that has to be passed, the extraction shipped
-// without it, and `emitSlabInk is not defined` is what paint_trace said.
-//
-// TWO THINGS ARE NOT PLAIN ARGUMENTS. `continue` at the body's own level -
-// there is exactly one, the empty-run guard - becomes `return`. And
-// naSlabHalfT is LOOP-CARRIED: a nucleic run records what its slab came out
-// as, the rest of that run reads it back, and so does the code after the
-// loop. It lives on the context for that reason and is deliberately not
-// destructured, because a local copy would be written and thrown away.
+// INVARIANT: ONE RUN OF THE CHAIN - a stretch of consecutive polymer positions - turned into ribbon, sheet, arrow, tube or nucleic rail.
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l2299-one-run-of-the-chain-a-str
 let _grStCap = 64;
 let _grStRot = new Float64Array(64 * 12);
 let _grStFr = new Float64Array(64 * 9);
@@ -3172,23 +2560,8 @@ function drawRun(runIdx, ctx) {
             const segIdx = (i === hi) ? closeSeg : bbSeg[i];
             if (segIdx < 0) { if (tubeRun) tubeRun = _drFlushTubeRun(tubeRun, registerJoint, prims); continue; }
             if (!vis(i) || !vis(iN)) { if (tubeRun) tubeRun = _drFlushTubeRun(tubeRun, registerJoint, prims); continue; }
-            // SS COLOURING IS PER-INTERVAL, NOT PER-RESIDUE.
-            // core/mol.js gives every segment the colour of ONE residue -
-            // segInfo.origIndex, its first - which is fine for schemes that
-            // vary smoothly along the chain but wrong for a scheme with
-            // hard class boundaries. The interval spanning a strand's last
-            // residue and the following loop residue inherited the strand's
-            // green, so the loop leaving an arrow tip was always painted as
-            // sheet. An interval belongs to an element only if BOTH of its
-            // ends do; a transition interval is coil.
-            // ... EXCEPT that a HELIX wins its transition intervals. A
-            // strand stops dead at its arrow tip, so the interval leaving
-            // the tip really is loop - that is the case this rule was
-            // written for. A helix does not stop: the ribbon is still
-            // spiralling across the interval that leaves it, and calling
-            // that interval coil cut the spiral a residue early and left a
-            // stub of loop colour on the end of every helix. So: both ends
-            // agree -> that class; otherwise H if either end is H; else coil.
+            // INVARIANT: SS COLOURING IS PER-INTERVAL, NOT PER-RESIDUE.
+            // Full note: docs/INCIDENT_HISTORIES.md#geom-l3175-ss-colouring-is-per-interval
             const ssCls = isProt
                 ? ((sec[i] === sec[iN]) ? sec[i]
                     : ((sec[i] === 'H' || sec[iN] === 'H') ? 'H' : 'C'))
@@ -3201,22 +2574,8 @@ function drawRun(runIdx, ctx) {
                 ? renderer.getColorOverride(i) : null;
             const ovN = hasColorOverrides && renderer.getColorOverride
                 ? renderer.getColorOverride(iN) : null;
-            // A COLOUR BELONGS TO A RESIDUE, BUT AN INTERVAL SPANS TWO.
-            //
-            // colors[segIdx] is getAtomColor(idx1) - a segment takes its
-            // FIRST residue's colour - so colouring residue 5 painted the
-            // ribbon from 5 to 6 and left 4 to 5 alone: a band the right
-            // width but half a residue late, sitting between residues
-            // rather than around the one that was picked. The ss-palette
-            // path had the opposite fault, taking an override from EITHER
-            // end, which painted both neighbouring intervals and made one
-            // residue read as two.
-            //
-            // Both ends are resolved instead, and where they differ the
-            // interval is cut at its midpoint (below) so each half takes
-            // its own end's colour. A single coloured residue then runs
-            // from the midpoint before it to the midpoint after it - one
-            // residue's width, centred on the residue.
+            // INVARIANT: A COLOUR BELONGS TO A RESIDUE, BUT AN INTERVAL SPANS TWO.
+            // Full note: docs/INCIDENT_HISTORIES.md#geom-l3204-a-colour-belongs-to-a-residu
             let col = colors[segIdx];
             // 🔴 THE FAR HALF IS THE NEXT RESIDUE'S COLOUR, IN EVERY MODE.
             // `colors[segIdx]` is getAtomColor of the interval's FIRST
@@ -3250,24 +2609,8 @@ function drawRun(runIdx, ctx) {
                 col = ovI || pal || col;
                 colFar = ovN || pal || colFar;
             } else if (hasColorOverrides) {
-                // 🔴 THE OVERRIDE ON TOP, NOT THE WHOLE FAR COLOUR. This read
-                // `colFar = renderer.getAtomColor(iN)`, which is the same
-                // answer only where a segment's colour IS its first
-                // residue's - and not in plddt/deepmind, where
-                // `_calculatePlddtColors` gives a backbone segment the
-                // AVERAGE of its two ends. So one manual colour anywhere
-                // switched every OTHER interval from the averaged ramp to the
-                // un-averaged one: 8,763 pixels against 834 on AF-Q5VSL9.
-                //
-                // 🔴 AND IT IS ASKED LIVE, which is why the branch is here at
-                // all rather than deleted. `colors[]` carries an override
-                // only once it has been RECOMPUTED, and a caller may set
-                // `obj.color` and invalidate the segment cache without
-                // touching `colorsNeedUpdate`. Same lookup
-                // `resolveSegmentColors` applies on the repaint path, which
-                // is what the two have to agree about.
-                // tests/plddt_override.py and tests/gpu_recolour.py, one
-                // mutation each.
+                // INVARIANT: THE OVERRIDE ON TOP, NOT THE WHOLE FAR COLOUR.
+                // Full note: docs/INCIDENT_HISTORIES.md#geom-l3253-the-override-on-top-not-the
                 col = ovI || col;
                 colFar = ovN || colFar;
             }
@@ -3304,26 +2647,8 @@ function drawRun(runIdx, ctx) {
 
             if (ribbon) {
                 if (tubeRun) tubeRun = _drFlushTubeRun(tubeRun, registerJoint, prims);
-                // The whole interval is ONE strip primitive holding all its
-                // subdivision stations. Edges stroke as continuous
-                // polylines with round joins and the outline band is a
-                // single polygon, where per-quad primitives left a seam
-                // and a paint-order notch at every subdivision.
-                // A junction interval has t0 = 'H' or 'E' but is being
-                // drawn as a loop, so the width must come from the LOOP
-                // entry, not from t0 - otherwise the stub leaving a helix
-                // is drawn at full helix width.
-                // A NUCLEIC RAIL IS A SQUARE SECTION, so its thickness and
-                // its width are the same number - which is why the Thickness
-                // control never appeared to reach it. For nucleic that one
-                // number is naHalfT, so the rail has the body a duplex
-                // backbone needs instead of the 0.42 coil half-width it
-                // inherited from protein loops.
-                // ...floored at the coil half-width it used to have, so a
-                // rail keeps its WIDTH when the thickness goes to zero.
-                // Without the floor a flat preset took the whole section to
-                // nothing and the nucleic backbone disappeared: thickness 0
-                // means flat, not absent.
+                // INVARIANT: The whole interval is ONE strip primitive holding all its subdivision stations.
+                // Full note: docs/INCIDENT_HISTORIES.md#geom-l3307-the-whole-interval-is-one-st
                 const hw = (!isProt ? Math.max(SS_HALF_A.C, naHalfT)
                     : (squareLoop ? SS_HALF_A.C : SS_HALF_A[t0]))
                     * widthScale;
@@ -3390,48 +2715,8 @@ function drawRun(runIdx, ctx) {
                 }
                 const pa = at(i);
                 const pb = at(iN);
-                // Ribbons have THICKNESS. An infinitely thin strip
-                // projects to a degenerate sliver at tangency, and
-                // everything downstream of that (fold detection, cusp
-                // interpolation, cut curves, sliver modes, lobe ordering)
-                // existed to patch around the degeneracy. A slab never
-                // degenerates: at grazing you see its SIDE face, and the
-                // silhouette is the pointwise outermost of four
-                // well-defined corner curves - nothing to detect.
-                //
-                // Sampling comes from the Detail control alone (see
-                // subFloor): the same subdivisions per residue at every
-                // canvas size, zoom and rotation.
-                // 🔴 ONE PATH FOR EVERY LETTER. This branched on `t0 === 'H'`
-                // twice - here for the sampling and below for the tangent
-                // stencil - and those two branches were the whole difference
-                // between a helix and everything else. Everything downstream
-                // is shared: the same corner curves, the same frames, the same
-                // faces. A letter chose a CONSTRUCTION and then a profile;
-                // now it chooses only a profile.
-                //
-                // 🔴 AND THAT IS WHAT MAKES THE LETTER MOVABLE. Two branches
-                // meant two obstacles, both measured (tests/ss_axis.py and the
-                // centre-line assertion in tests/cartoon_station.js):
-                //
-                //   * a helix carried more STATIONS per residue than a loop, so
-                //     changing a letter changed the station, piece and face
-                //     counts - 3, 2 and 4 for a single residue - and every one
-                //     of those is a full rebuild;
-                //   * and the two stencils put the centre line in different
-                //     places, 0.3367 A apart over the same residues, so the
-                //     ribbon JUMPED when a letter changed.
-                //
-                // With one path both read zero. An H <-> C flip moves +0
-                // stations, +0 pieces, +0 faces, and pinning the assignment
-                // moves the centre line by 0.0000 A - and that zero is now a
-                // real one: the old test could only compare the ENDPOINTS
-                // while the sample counts differed, and endpoints always match.
-                //
-                // It costs sampling: everything is at HELIX_SUB now, 823 ->
-                // 1,021 stations on 3CHY and 449 -> 605 on 1UBQ. What it buys
-                // besides the axis is that the loops stop faceting - they were
-                // the ones sampled coarsely - which is visible.
+                // INVARIANT: Ribbons have THICKNESS. An infinitely thin strip projects to a degenerate sliver at tangency, and everything downstream of...
+                // Full note: docs/INCIDENT_HISTORIES.md#geom-l3393-ribbons-have-thickness-an-i
                 let dupSeam = arrowHead && nsub0 >= 3;
                 let dupRim = (startStep && nsub0 >= (dupSeam ? 4 : 2)) || tipStep;
                 // 🔴 AND WHERE IT CANNOT HAVE BOTH, THE BLUNT START WINS. A
@@ -3508,43 +2793,8 @@ function drawRun(runIdx, ctx) {
                         kvz = (kvz / km) * kw;
                     }
                 }
-                // Slab corners at chain parameter u in [0, 1]: width
-                // direction n (C1 Hermite - tangents shared across residue
-                // boundaries, so the edges have no boundary kinks), face
-                // normal b = tangent x n; corners = centre +-n*hw +-b*ht.
-                // Thickness option: config.rendering.thickness (A,
-                // total) via renderer.cartoonThickness; 0 = flat
-                // single-sheet ribbons (the original look).
-                // ABSOLUTE, not scaled by the Width slider: thickness
-                // is its own option now, and coupling it to width made
-                // the Width control appear to change thickness too.
-                // Square section for loops: half-thickness == half-width,
-                // so the slab is a square-section tube and reads as a
-                // loop rather than a flattened ribbon. Helices and
-                // strands keep the user's thickness setting.
-                // A NUCLEIC RAIL IS NOT LOCKED SQUARE. Protein loops are -
-                // ht = hw is what makes a coil read as a tube - but tying
-                // the two together for nucleic means thickness 0 can only
-                // be reached by taking the width to 0 as well, and the
-                // backbone vanishes instead of going flat. Width and
-                // thickness are separate here, so ribbon mode gives a flat
-                // rail of full width and the extra faces have no area at
-                // all (see the zero-thickness guard in the painter).
-                // THE PER-SS RATIO DELIBERATELY DOES NOT REACH HERE.
-                //
-                // Routing this through halfT() was tried, on the reasoning
-                // that the richardson ratios should apply on every path and
-                // not only through htA/htB on the `profiled` one. It is a
-                // defensible reading, but it is a GEOMETRY change to both
-                // renderers, not a fix: on a non-profiled interval a helix
-                // went from the Thick slider's value to exactly zero, which
-                // moves silhouettes across the whole structure and so moves
-                // every outline that follows them. Reverted rather than
-                // carried while the outline rules were being changed
-                // underneath it - two moving parts, one picture.
-                //
-                // If it is wanted, the change is `halfT(i)` here, and it
-                // needs looking at on its own with the ink rules stable.
+                // INVARIANT: Slab corners at chain parameter u in [0, 1]: width direction n (C1 Hermite - tangents shared across residue boundaries, so the...
+                // Full note: docs/INCIDENT_HISTORIES.md#geom-l3511-slab-corners-at-chain-parame
                 const htFlat = !isProt ? (ctx.naSlabHalfT !== null ? ctx.naSlabHalfT : naHalfT)
                     : (squareLoop ? hw
                         : (renderer.cartoonThickness !== undefined
@@ -3600,52 +2850,11 @@ function drawRun(runIdx, ctx) {
                     zShade = zSum / (nsub + 1);
                 }
                 if (traceProbe && centres.length) traceProbe[i] = centres;
-                // In continuous mode the chain is one uninterrupted
-                // strip, so the only cross-section rims are the run's own
-                // termini - capping at element boundaries would draw a
-                // rim straight across the middle of a continuous surface.
-                // NO cap at the arrow shoulder. A cap is a cross-edge
-                // spanning the FULL width, so at a shoulder it draws a line
-                // straight across the shaft - which is not how the arrow is
-                // drawn: the shaft runs on into the head uninterrupted, and
-                // only the two barbs standing proud of it are outlined.
-                // Those come from the head's own side edges, so removing
-                // the cap loses nothing but the spurious line.
-                // A strand now BEGINS at full width rather than ramping up
-                // to it, so its first cross-section is a real rim and needs
-                // the flat end face - without it you see straight into the
-                // hollow back of the sheet at its N-terminus.
-                // Tied to the ARROWS option, not to the style: a strand
-                // drawn as an arrow is a plate with a point at one end and a
-                // blunt end at the other, so the flat internal end belongs
-                // to the same convention. Turning arrows off puts strands
-                // back to flowing continuously out of their loops at both
-                // ends.
-                // A ring has no first or last residue, so `i === lo` is not
-                // an element start and `iN === hi` is not an element end -
-                // taking them as such put a flat cap on both sides of the
-                // seam, cutting a helix that runs straight through it. Fall
-                // back to the neighbour's class, which is what decides every
-                // other element boundary anyway.
+                // INVARIANT: In continuous mode the chain is one uninterrupted strip, so the only cross-section rims are the run's own termini - capping at...
+                // Full note: docs/INCIDENT_HISTORIES.md#geom-l3603-in-continuous-mode-the-chain
                 const iP = iPrev;
-                // A ring has no first or last residue, so lo and hi are
-                // not element ends and get no cap. Note this SUPPRESSES the
-                // profiled cap on a ring rather than switching to the
-                // sameElem test: `profiled` covers every interval in the
-                // run, so consulting sameElem here put a cross-edge stroke
-                // at EVERY residue of a cyclic peptide - visible as lines
-                // ruled across the ribbon (5KX0).
-                // 🔴 AND NO CAP AT THE STRAND'S START ANY MORE. It was
-                // `strandStart || ...`, and it was the one face a change of
-                // letter could still create: measured on _traj_1tim.pdb as 8
-                // rebuilds in 29 steps with everything else already free, and 0
-                // with it gone. The rim it covered is still there and still
-                // square - it is made of the zero-length band between the
-                // duplicated station at u = 0 and its neighbour, whose four
-                // trapezoids ARE the end wall, so there is nothing hollow to
-                // see into and nothing for a cap to close. See `startStep`.
-                // The non-profiled path caps at every element boundary through
-                // sameElem and always did.
+                // INVARIANT: A ring has no first or last residue, so lo and hi are not element ends and get no cap.
+                // Full note: docs/INCIDENT_HISTORIES.md#geom-l3631-a-ring-has-no-first-or-last
                 const capStartV = profiled
                     ? (i === lo && !cyclic)
                     : !_drSameElem(iP, t0, cyclic, lo, hi, closeSeg, bbSeg, colors, vis, isProt, sec);
@@ -3676,47 +2885,8 @@ function drawRun(runIdx, ctx) {
         if (tubeRun) _drFlushTubeRun(tubeRun, registerJoint, prims);
 }
 
-// SIDE CHAINS, LIGANDS AND CONTACTS: everything drawn as a STICK rather than
-// as a ribbon, and the ribbon-surface geometry the sticks meet the backbone
-// on. Cut out of render(), which was 5,238 lines in one function.
-//
-// A CONTEXT OBJECT, because the block reads 27 things and reassigns none of
-// them: seven of the projection (project, persp, scale, at, fl, vs, rotated),
-// five of the style (baseLineWidthPixels, outlineW, protHalfW, protHalfT,
-// protSide), four it writes into (prims, inkCurves, genericSegs,
-// registerJoint), five flags (inkKept, baseInk, selInk, noViewCull,
-// frameProbe), and render()'s own parameters. The arrays are mutated in
-// place, which is why passing them by value is safe; nothing here rebinds a
-// name, which was checked before the cut rather than assumed.
-//
-// The thirteen module-scope names it also uses - LIGAND_*, CONTACT_*, LIGHT,
-// SS, SC_FLUSH_EPS, loneAtomRadiusA, mergeBondRuns, ringTables - need no
-// passing, because this function sits beside them.
-// THE STICK SECTION - its half-width, its half-thickness, and whether it is
-// drawn flat, the last two being functions of the renderer alone.
-//
-// LEVEL OF DETAIL, AND THE THRESHOLD IS IN PIXELS BECAUSE THAT IS WHERE THE
-// DIFFERENCE LIVES. A box thinner than about two pixels has no interior to
-// show: its four side facets are sub-pixel bands and what reaches the screen
-// is the one quad facing the eye. Drawing it as a solid spends six faces on
-// that quad, and the mesh build, the edge pass and the face hash all pay for
-// the five nobody sees - on a nucleosome with every side chain out, 70,362
-// of the 87,920 faces, and half the rebuild.
-//
-// Measured by rendering both and looking, which is the only instrument for
-// this: at 3.9 px/A (4HHB, a 2.0px stick) the two pictures are
-// indistinguishable; at 6.1 the flat one is visibly lighter, and at 9.8 they
-// are plainly different - solid rounded side chains against flat blades. So
-// the rule cannot be a thickness in Angstrom.
-//
-// 🔴 AND THE DECISION IS BAKED INTO A RESIDENT MESH, WHICH THE ZOOM THAT
-// MOVES IT DOES NOT OTHERWISE REBUILD. That is exactly the trap the sampling
-// rule refuses ("a ribosome built while small stayed faceted when you zoomed
-// in"), and the answer is not to drop the rule but to put its ANSWER - one
-// boolean, not the zoom - into cartoon/paintgl.js's rebuild signature. A
-// crossing then costs one rebuild and zooming inside a regime costs nothing.
-// This function is exported for that second caller: two files must agree
-// about it, so there is one of it.
+// INVARIANT: SIDE CHAINS, LIGANDS AND CONTACTS: everything drawn as a STICK rather than as a ribbon, and the ribbon-surface geometry the...
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l3679-side-chains-ligands-and-con
 const STICK_FLAT_PX = 2.0;
 // The half-width is a module constant and stays one - it multiplies every
 // section corner of every bond, so there is no reason to hand it back through
@@ -3726,25 +2896,8 @@ const STICK_FLAT_PX = 2.0;
 // matter of taste and the measurement said nothing - recorded because three
 // rounds at this size will say it again.)
 const STICK_HW = LIGAND_STICK_H * (LIGAND_WIDTH / 3);
-// HALF-THICKNESS FOLLOWS THE THICKNESS CONTROL, and the control is a
-// thickness in ANGSTROM - the value is the total, so the half is half of it,
-// the same expression the ribbon uses. One number means one distance
-// everywhere.
-//
-// A LIGAND KEEPS ITS OWN SECTION, the way it keeps its own width: a preset
-// does not get to reshape it just because it reshaped the ribbon. So
-// richardson's 0.7 and 3d's 0.5 both leave the stick at its own
-// LIGAND_TH_DEFAULT, and a ligand looks the same under either.
-//
-// THE ONE EXCEPTION IS A PRESET THAT ASKS FOR FLAT. Ribbon (plain cartoon)
-// sets thickness 0 because flatness IS the look it means, not as a side
-// effect, and a solid stick sitting in flat ribbons reads wrong. So a preset
-// 0 does reach the ligand; every other preset value does not.
-//
-// And the reader outranks all of it: once the Thickness control has been
-// touched it owns the section, 0 included, which is the flat single-face
-// path - the same path the level of detail above takes for a different
-// reason.
+// INVARIANT: HALF-THICKNESS FOLLOWS THE THICKNESS CONTROL, and the control is a thickness in ANGSTROM - the value is the total, so the half...
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l3729-half-thickness-follows-the-t
 const stickHalfThickness = (renderer) => {
     // THE PRESET'S NUMBER OR THE READER'S. See thicknessAsked: the GPU floors
     // cartoonThickness before geom.js reads it, and this rule asks whether the
@@ -3943,45 +3096,15 @@ const LOOK_DEFAULTS = {
         smooth: true,
     },
 };
-// TUBE STARTS FROM THE RIBBON VALUES, but it is a STYLE in its own right -
-// tube and cartoon are the two the Style control offers - so it needs its
-// own table, not a reference to someone else's.
-//
-// This used to be `STYLE_DEFAULTS.tube = STYLE_DEFAULTS.cartoon`, which
-// shares the OBJECT rather than the values: the two could never hold
-// different settings, and an edit meant for one silently moved the other.
-// Giving Ribbon a 2.0 outline moved tube's with it, twice.
-//
-// A COPY OF EVERYTHING, not a lean table of the few keys tube actually
-// draws with (width and outline; the cartoon* keys belong to the plugin,
-// which only draws the cartoon style). That is the rule at the top of
-// LOOK_DEFAULTS and it is load-bearing: _applyLookDefaults guards the
-// optional keys with `!== undefined`, so a key left out here is not
-// defaulted, it is SKIPPED - and the previous style's value survives into
-// this one. Spelling out only what differs keeps the two in step as the
-// table grows.
+// INVARIANT: TUBE STARTS FROM THE RIBBON VALUES, but it is a STYLE in its own right - tube and cartoon are the two the Style control offers...
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l3946-tube-starts-from-the-ribbon
 LOOK_DEFAULTS.tube = Object.assign({}, LOOK_DEFAULTS.ribbon, {
     // the heavier outline tube has always had; Ribbon is 2.0, Richardson 1.0
     outlineWidth: 3.0,
 });
 
-// ---- 'ss' COLOR MODE ---------------------------------------------------
-// Colour by secondary structure. Registered as a normal custom colour mode,
-// so it works with any style - it is only grouped here because this file
-// owns the SS assignment.
-//
-// Reuses renderer._cartoonSec when the cartoon path has already built it.
-// Colours are resolved BEFORE the draw stage, so on the very first paint of
-// a viewer that cache does not exist yet; rather than return grey and
-// depend on a second render to self-correct, it computes the assignment
-// itself using the same run-splitting rule (consecutive backbone protein
-// positions, minimum 5 residues) and caches it the same way.
-// Named palettes for the 'ss' mode, selected by renderer.ssPalette (the
-// SSE dropdown in the Style panel, or ss_palette from Python). H/E/C are
-// the protein classes; N is the nucleic backbone (base plates inherit the
-// backbone colour, so they follow it); L is everything else (ligands).
-// All values are pre-lightened for this renderer's white paper - shade()
-// dims by depth on top of them, so dark saturated colours go muddy.
+// INVARIANT: Colour by secondary structure.
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l3968-colour-by-secondary-structur
 const SS_PALETTES = {
     // the canonical PyMOL idiom (color red, ss h / yellow, ss s / green
     // loops); orange nucleic, and a magenta ligand that pops the binding
@@ -4152,34 +3275,8 @@ if (typeof window !== 'undefined' && window.py2dmolCartoon) {
  * itself - and its shorter key could describe two different merges of the
  * same total length.
  */
-// THE SAME STATEMENT THE MESH KEYS ASK FOR (core/mol.js:_coordsKey):
-// which objects, which frames, how many positions, and three samples of
-// the coordinates themselves - which this key used to be unable to see
-// move, so a live-mode replace() left the assignment in place and
-// _invalidateSegmentCache had to clear it by hand. Plus the forced SSE,
-// which is this cache's own business.
-//
-// 🔴 AND IT NAMES THE FRAME, WHICH IS WHY A TRAJECTORY RECOMPUTES ALL THREE.
-// The caches on this key - the assignment, the base pairing, the sheet frames -
-// answer questions about which residues these are and how they are connected,
-// not about where they currently sit, so on a trajectory whose topology is
-// fixed they give the same answer every frame and are rebuilt for every one.
-//
-// 🔴 KEEP SSE USED TO SWAP IN A KEY THAT DID NOT NAME THE FRAME
-// (parts/multi.js:_topologyKey) and it has been REMOVED. What it bought was
-// real - measured at 2 mesh rebuilds against 0 over twelve frames of
-// _traj_1tim.pdb with side chains showing - and what it cost was a mode whose
-// promise the caller had to make and could not check: a folding trajectory is
-// the same objects, the same length and a different fold every frame, and kept
-// across those the assignment draws the last frame's helices on the first
-// frame's coordinates.
-//
-// 🔴 AND PINNING THE ASSIGNMENT WAS NOT WHAT PAID. Measured: writing the
-// current frame's letters into `obj.sse` for all 494 protein positions - a
-// provably stable assignment, 0 letters differing across a frame step - still
-// rebuilt twice. Neither half of the flag paid alone either. Whatever is worth
-// having here is in the CACHE KEY and not in the secondary structure. See
-// docs/FRAME_STABILITY.md, which is the clean slate this was cleared for.
+// INVARIANT: THE SAME STATEMENT THE MESH KEYS ASK FOR (core/mol.js:_coordsKey): which objects, which frames, how many positions, and three...
+// Full note: docs/INCIDENT_HISTORIES.md#geom-l4155-the-same-statement-the-mesh
 const secCacheKey = (renderer, n) => (
     ((renderer._coordsKey ? renderer._coordsKey()
             : `${renderer.currentObjectName}|${renderer.currentFrame}|${n}`
@@ -4378,24 +3475,8 @@ if (typeof window !== 'undefined' && window.py2dmolCartoon) {
                 ? (ssPal[(sec[i] === sec[iN]) ? sec[i]
                     : ((sec[i] === 'H' || sec[iN] === 'H') ? 'H' : 'C')] || ssPal.C)
                 : null;
-            // 🔴 THE POSITION THE RENDERER RESOLVES A SEGMENT FROM, NOT
-            // idx1. A bond with one end on a side chain takes that end's
-            // colour - `_colorSegmentPosition`, written for exactly this -
-            // and the CA-CB bond is the case: its idx1 is the BACKBONE alpha
-            // carbon. Asking the override at idx1 gave that bond the main
-            // chain's colour and left every other bond of the same side
-            // chain with the side chain's, so colouring the backbone turned
-            // the first stick of every side chain with it. Reported as
-            // "I color sidechains yellow, then color backbone red, and the
-            // ca-cb bond is red".
-            //
-            // 🔴 AND ONLY THE GPU SHOWED IT. `colors` already has the right
-            // answer here - `_calculateSegmentColors` goes through the same
-            // translation - and the 2D painter draws from that array every
-            // frame. This function exists for the repaint path, so its
-            // answer is what the palette texture holds: the two painters
-            // disagreed about one bond per side chain, which is the second
-            // copy of a rule doing what second copies do.
+            // INVARIANT: THE POSITION THE RENDERER RESOLVES A SEGMENT FROM, NOT idx1.
+            // Full note: docs/INCIDENT_HISTORIES.md#geom-l4381-the-position-the-renderer-re
             const ovAt = (typeof renderer._colorSegmentPosition === 'function')
                 ? renderer._colorSegmentPosition(seg) : i;
             const ovI = ovFor(ovAt);

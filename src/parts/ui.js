@@ -210,44 +210,15 @@ viewport.attach(renderer);
 // script arrives), and the slots notice each the frame it exists.
 if (slotLayout) window.py2dmolSlots.bind(renderer, slotLayout);
 
-// THE STYLE PANEL IS BUILT, NOT WRITTEN OUT - and built HERE, before anything
-// below reaches for a control inside it. Both pages used to carry the same two
-// hundred lines of markup under a note saying to edit both, and had already
-// drifted apart; parts/panel.js is the one copy now.
-//
-// The order matters and cost an hour: inserting it further down, next to the
-// Style button that opens it, left `colorSelect` null two hundred lines earlier
-// and wireViewerUI died on an unguarded addEventListener - reported as
-// "Failed to initialize viewer" with no viewer and no clue.
-//
-// A page that still ships its own panel keeps it, so a hand-made shell is safe.
-// WHERE IT GOES IS THE PAGE'S BUSINESS, and it says so with an empty
-// #stylePanelMount. Deriving the spot from the Style button does not work: the
-// two pages put that button in different containers - a .btn-row grid in one, a
-// .toolbar-row flex in the other - so the panel landed inside a toolbar and
-// rendered 111px wide with zero-width sliders.
+// INVARIANT: THE STYLE PANEL IS BUILT, NOT WRITTEN OUT - and built HERE, before anything below reaches for a control inside it.
+// Full note: docs/INCIDENT_HISTORIES.md#ui-l213-the-style-panel-is-built-no
 if (!containerElement.querySelector('#stylePanel') && window.py2dmolPanel) {
     const mount = containerElement.querySelector('#stylePanelMount');
     if (mount) mount.appendChild(window.py2dmolPanel.buildStylePanel());
 }
 
-// ...AND THE SELECTION PANEL, the same way and for the same reason. It was two
-// hundred lines of markup in index.html, so the verbs in parts/selectpanel.js -
-// colour, side chains, elements, bases, SSE, contacts, visibility, Find - were
-// in every download and reachable from one page.
-//
-// AFTER the style panel, not before: the colour picker's list of schemes is
-// read off #colorSelect, which the style panel builds, and wireSelectionPanel
-// runs it at wire time. Built first, the picker comes up with no schemes at all
-// and nothing says so.
-//
-// 🔴 AND IT IS ASKED FOR, WHERE THE STYLE PANEL IS NOT. Mounting it always
-// would put it in every existing notebook, where a click picks nothing - so
-// the panel would sit there, never opening, which is the "control the shared
-// panel shows and no shell wires" fault wearing a new coat. `selection.enabled`
-// is the one key: the renderer reads it for the CLICK and this reads it for the
-// PANEL, so the gesture and the thing that shows its result arrive together or
-// not at all.
+// INVARIANT: ...AND THE SELECTION PANEL, the same way and for the same reason.
+// Full note: docs/INCIDENT_HISTORIES.md#ui-l234-and-the-selection-panel
 if (renderer.selectionEnabled
     && !containerElement.querySelector('#selectionPanel') && window.py2dmolPanel
     && window.py2dmolPanel.buildSelectionPanel) {
@@ -722,29 +693,8 @@ if (styleSelect) {
 const styleToggle = containerElement.querySelector('#styleToggle');
 const stylePanel = containerElement.querySelector('#stylePanel');
 
-// HOW WIDE THE WIDTH CONTROL GOES, PER STYLE.
-//
-// A tube is a solid stroke and keeps reading as one when it fattens, so it
-// goes to 5.0; the cartoon keeps the 4.7 the control has always had.
-//
-// The ceiling is deliberately modest, because the two renderers agree less
-// well the wider the stroke gets. Measured on 1TIM, GPU against the 2D
-// pass, mean absolute difference per pixel: 3.40 at width 2, 3.41 at 3,
-// 3.85 at 4, 4.14 at 5. The visible part is the outlines: as capsules
-// overlap more, the GPU keeps fewer of them than the 2D pass does (thin
-// dark pixels at width 5: 7,233 against 9,913), so a wide tube reads as a
-// smoother mass there and as a drawn one here. None of that is new - the
-// same gap is in the pre-GPU-optimisation build at the default width - it
-// just grows with the control, which is reason enough not to open the
-// control very far.
-//
-// The VALUE comes down with the ceiling when the style changes. A slider
-// pinned at its maximum while the renderer holds a larger number is a
-// control that lies about the drawing, which is the same failure the
-// LOOK_DEFAULTS table exists to prevent. Width is remembered per style
-// now (_widthByStyle), so a tube at 5 no longer walks into a cartoon whose
-// slider stops at 4.7 - this stays as the guard for a width arriving from
-// anywhere else, a restored session among them.
+// INVARIANT: HOW WIDE THE WIDTH CONTROL GOES, PER STYLE.
+// Full note: docs/INCIDENT_HISTORIES.md#ui-l725-how-wide-the-width-control-g
 const WIDTH_MAX = { tube: 5.0, cartoon: 4.7 };
 
 function syncStylePanel() {
@@ -1118,26 +1068,8 @@ const pencilSlider = containerElement.querySelector('#pencilSlider');
 
 // Set defaults for width, rotation, and shadow
 if (lineWidthSlider) lineWidthSlider.value = renderer.lineWidth;
-// 🔴 A STATION TABLE, EARNED BY THE GESTURE RATHER THAN TAXED ON EVERYONE.
-//
-// Thickness and flatness move coordinates and the two per-station scalars
-// and nothing else - 201 ribbon prims, 454 stations and 1019 mesh faces at
-// every value of either - so the station table can update them instead of
-// rebuilding. But the table is only BUILT when stationDraw is on, and that
-// costs 3-5% on every mesh build (15.2 ms against 16.0 at 494 residues,
-// 79.1 against 81.4 at 2,500), which is why it is gated in the first place.
-//
-// So it is switched on by touching one of these sliders. The first change
-// rebuilds and builds the table with it; every one after is a station
-// update. Someone who never touches them never pays, and someone who does
-// pays once.
-//
-// 🔴 THE TABLE IS THE MACHINERY AND A SLIDER MAY ASK FOR IT. It used to be
-// paired with a pin - the promise that the secondary structure holds
-// still across frames - and the two were deliberately kept apart here, because
-// turning the pin on would have frozen the assignment of a structure nobody
-// asked to freeze. The pin is gone; the table is not, and a flatness change
-// still takes the fast path and draws what a rebuild draws.
+// INVARIANT: A STATION TABLE, EARNED BY THE GESTURE RATHER THAN TAXED ON EVERYONE.
+// Full note: docs/INCIDENT_HISTORIES.md#ui-l1121-a-station-table-earned-by-t
 const wantStationTable = () => {
     const G = window.py2dmolCartoonGPU;
     if (G && G.setStationDraw) G.setStationDraw(true);
@@ -1654,23 +1586,8 @@ if ((window.py2dmol_staticData && window.py2dmol_staticData[viewerId]) && (windo
                 }
             }
         }
-        // Set view to the first frame of the FIRST object, and deliberately.
-        //
-        // 🔴 CHOOSING BY FRAME COUNT WAS TRIED AND DECLINED. A static backdrop
-        // added beside an animated object opens on the backdrop, which has no
-        // play controls - reported as "the player doesn't have the protein
-        // visible" - and the obvious repair is to open on whichever object has
-        // the most frames. It was built, measured and turned down: a viewer
-        // that reorders your objects behind your back is a surprise of its own,
-        // and the order they were added in is the one thing the author of the
-        // page actually chose. The remedy for that report is to add the
-        // animated object first, or to use the Object menu.
-        //
-        // What the attempt cost, kept because it is worth knowing: moving this
-        // line moves what EVERY load-time request resolves against, and one of
-        // those - show_sidechains(name=...) - silently stopped arriving. See
-        // _writeTargets in parts/sidechains.js, which is the real bug it found
-        // and which stays fixed.
+        // INVARIANT: Set view to the first frame of the FIRST object, and deliberately.
+        // Full note: docs/INCIDENT_HISTORIES.md#ui-l1657-set-view-to-the-first-frame
         if ((window.py2dmol_staticData && window.py2dmol_staticData[viewerId]) && window.py2dmol_staticData[viewerId].length > 0) {
             const openOn = window.py2dmol_staticData[viewerId][0].name;
             renderer.currentObjectName = openOn;
@@ -1699,21 +1616,8 @@ if ((window.py2dmol_staticData && window.py2dmol_staticData[viewerId]) && (windo
             } else {
                 renderer.setFrame(0);
             }
-            // ...AND TURN IT TO FACE THE READER, which Python used to do.
-            //
-            // best_view() ran in viewer.py with numpy and shipped a matrix in
-            // the payload, because the JS side had no SVD without numeric.js -
-            // a CDN script on every page. svd3 in src/io/math.js replaced that, so
-            // the search runs here now and there is one implementation of it
-            // rather than two that could disagree.
-            //
-            // Not animated: the viewer has only just appeared, and a cell that
-            // opens mid-flight looks like a bug rather than a flourish.
-            //
-            // ...OF WHAT IS ON SCREEN, so which objects those are is settled
-            // first. Several structures reframe the camera between them, and
-            // orienting before that framed one of them and then widened away
-            // from the answer.
+            // INVARIANT: ...AND TURN IT TO FACE THE READER, which Python used to do.
+            // Full note: docs/INCIDENT_HISTORIES.md#ui-l1702-and-turn-it-to-face-the-r
             if (config.shown_objects) applyShownObjects(config.shown_objects);
             const restoredCam = !!(config.cameraStorageKey
                 && typeof renderer.restoreStoredCamera === 'function'

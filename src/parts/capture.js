@@ -261,24 +261,8 @@ function _maxRasterDimOf(self) {
             // the recording, whichever way it ends.
             const GPU = window.py2dmolCartoonGPU;
             const unhold = (!offscreen && GPU && typeof GPU.holdDirect === 'function') ? GPU.holdDirect() : () => {};
-            // Re-render at the target size, exactly as the PNG export does:
-            // _exportPxScale keeps the quantities that are PIXELS by definition
-            // - outline width, selection ink - the size they are on screen,
-            // while everything measured in Angstrom follows the resolution.
-            // ONE RENDER PER FRAME, NOT TWO.
-            //
-            // The recorders used to render to the screen and then, for a scaled
-            // recording, render AGAIN into the offscreen canvas - so every
-            // frame was drawn twice at two different sizes. On the 2D path that
-            // is simply double the work (4HHB: 33 ms + 40 ms a frame). On the
-            // GPU path it is worse than double: the mesh cache is keyed on the
-            // output size, so alternating 598 px and 1196 px REBUILT THE MESH
-            // TWICE A FRAME - 91 ms a frame against about 2 for the same
-            // recording at screen size.
-            //
-            // So the offscreen render is the only one, and the screen is shown
-            // a scaled-down copy of it. That is a blit, and it costs nothing
-            // next to a render.
+            // INVARIANT: Re-render at the target size, exactly as the PNG export does: _exportPxScale keeps the quantities that are PIXELS by...
+            // Full note: docs/INCIDENT_HISTORIES.md#capture-l264-re-render-at-the-target-size
             const blit = () => {
                 if (!octx || !this.ctx || !this.canvas) return;
                 const c = this.ctx;
@@ -837,29 +821,8 @@ function _maxRasterDimOf(self) {
          * cannot accumulate and leave the turn a fraction of a degree short of
          * closing - which would show up as a jump exactly once per loop.
          */
-        // --- HAND-DRAWN BUILD-UP ------------------------------------------
-        // Reveals the picture the way an illustrator builds one: graphite
-        // under-drawing first, colour wash over it, ink line last, with the
-        // pencil erased at the end. Each layer sweeps N->C along the chain, so
-        // the hand follows the molecule rather than wiping across the canvas.
-        //
-        // The layers OVERLAP in time on purpose. Nobody finishes sketching the
-        // whole page before opening the paints - the wash follows a little way
-        // behind the pencil, and the pen follows the wash - and that overlap is
-        // most of what makes it look like someone working rather than three
-        // separate animations played in sequence.
-        //
-        // All of it is a gate on the normal render (see _drawAnim in
-        // cartoon/geom.js): every frame is an ordinary depth-sorted drawing
-        // of the part that exists so far, so occlusion stays correct and the
-        // final frame is EXACTLY the normal picture, not an approximation of
-        // it that happens to look close.
-        // WHERE EVERY LAYER IS AT TIME t (0..1 over the run). Pulled out of the
-        // animation loop because two things drive it: the live animation, off
-        // requestAnimationFrame, and the video recorder, which steps t itself
-        // at a fixed frame rate. Both have to produce identical pictures.
-        //
-        // Phase windows are [start, end] fractions of the run.
+        // INVARIANT: Reveals the picture the way an illustrator builds one: graphite under-drawing first, colour wash over it, ink line last, with...
+        // Full note: docs/INCIDENT_HISTORIES.md#capture-l840-reveals-the-picture-the-way
         _drawAnimAt(t) {
             // THE PENCIL GETS HALF THE RUN, in one continuous sweep - it is
             // where the drawing is made, and the colour only follows it. The

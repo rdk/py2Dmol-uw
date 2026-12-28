@@ -95,27 +95,8 @@ void main() {
   vFade = 1.0;
 }`;
 
-// RESIDENT GEOMETRY. The mesh is uploaded ONCE in model space and the camera is
-// a uniform, which is the whole structural argument for a 3D port: the ribbon
-// is a function of coordinates and secondary structure, not of the view, so
-// turning it should not rebuild it. Recovering the model mesh from the
-// captured primitives is possible because the projection is ORTHOGRAPHIC and
-// therefore invertible - see unproject().
-//
-// The tone is computed here rather than on the CPU, from the rotated face
-// normal, because a resident mesh has no CPU pass left to compute it in. This
-// is the first piece of shade() actually living in a shader.
-// THE RENDERER'S OWN SHADING, ported. Every input faceLum() and faceTone()
-// take is a dot product of the ribbon's LOCAL FRAME with either the view
-// direction or the fixed light:
-//
-//   oB  = ub·v     the ±b face's facing        oLb = ub·L   face normal · light
-//   oT  = t·v      the tangent's dive          oK  = ub·k   inner-ness, view-FREE
-//
-// so the frame is all that has to travel. It is recoverable from the face
-// itself - ub is the face normal, t runs along the strip - which is why this
-// can be done from captured geometry at all. Rotating those two vectors by the
-// camera reproduces the dots exactly, and the rest is shade() transcribed.
+// INVARIANT: RESIDENT GEOMETRY. The mesh is uploaded ONCE in model space and the camera is a uniform, which is the whole structural...
+// Full note: docs/INCIDENT_HISTORIES.md#paintgl-shaders-l98-resident-geometry-the-mesh
 const VS3D = `#version 300 es
 // ONE INSTANCE PER FACE: the quad's four corners and the frames at its two
 // ends, with the corner chosen off gl_VertexID. Per-face values are then
@@ -862,24 +843,8 @@ void buildFromStations() {
     const kLine = 'float aK = aFlags0.x,';
     if (out.indexOf(kLine) < 0) throw new Error('VS3D no longer reads aK from aFlags0.x');
     out = out.replace(kLine, 'float aK = aKFresh,');
-    // ...and the two-tone CANDIDACY the same way, for the same reason. The row
-    // bakes `colMode` 3 for a Richardson helix's broad faces, and which pieces
-    // are helices is the ASSIGNMENT - so on a frame whose letters have drifted
-    // since the build, the row names the wrong pieces. The piece texture is
-    // rewritten every frame and carries the answer in its spare slot.
-    //
-    // A SIDE face is never a candidate whatever its piece is (`!isSide` in
-    // facesOf), and a piece that has STOPPED being one falls back to 0 - the
-    // value the else branch there would have produced, since 1 and 2 both
-    // require a palette slot the candidate branch does not take.
-    // 🔴 THE ANCHOR IS THE WHOLE DECLARATION, because the substitution is a
-    // STATEMENT plus a declaration and the old anchor sat INSIDE one:
-    // `float aPal = aFlags2.x, aColMode = aFlags2.y;`. Replacing the second
-    // half with anything that declares its own variable produced
-    // `float aPal = aFlags2.x, float aCandBits = ...` and the program stopped
-    // linking - "0:221: 'float' : syntax error" - which tests/station_shader.py
-    // says out loud and every pixel probe downstream reports as a picture that
-    // moved by 15%.
+    // INVARIANT: ...and the two-tone CANDIDACY the same way, for the same reason.
+    // Full note: docs/INCIDENT_HISTORIES.md#paintgl-shaders-l865-and-the-two-tone-candidac
     const cLine = 'float aPal = aFlags2.x, aColMode = aFlags2.y;';
     if (out.indexOf(cLine) < 0) {
         throw new Error('VS3D no longer declares aPal and aColMode together');
@@ -962,23 +927,8 @@ vec3 decOct(vec2 e) {
     return out.replace(mainAt, hdr + unpack);
 })();
 
-// GPU HIDDEN-LINE OUTLINE.
-//
-// The point of difference from the renderer's `zbuf` ink backend, which was
-// measured and rejected: that one keeps the analytic pass's shape - ONE binary
-// visible/hidden decision per ink segment - and only swaps where the answer
-// comes from. Every artefact in docs/archive/PERF_NOTES.md follows from that collapse, which is
-// why supersampling the depth buffer made churn WORSE (4.74 -> 5.49) instead of
-// better. You cannot supersample away a decision that was already reduced to
-// one bit per segment.
-//
-// Here there is no query and no segment-level decision. The edge is real
-// geometry and the depth test runs per FRAGMENT, so a line slides out from
-// behind an occluder pixel by pixel. The failure mode changes from a segment
-// blinking to a line stippling where it grazes its own surface, and stippling
-// is what the depth bias (and later an ID buffer) is for.
-//
-// One instanced quad per edge; 6 vertices from gl_VertexID, no quad buffer.
+// INVARIANT: GPU HIDDEN-LINE OUTLINE. The point of difference from the renderer's `zbuf` ink backend, which was measured and rejected: that...
+// Full note: docs/INCIDENT_HISTORIES.md#paintgl-shaders-l965-gpu-hidden-line-outline-the
 const VSINK = `#version 300 es
 precision highp float;
 in vec3 aP0; in vec3 aP1; in vec3 aN0; in vec3 aN1; in float aAlways;
@@ -1430,42 +1380,8 @@ void main() {
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
-// SCREEN-SPACE OCCLUSION, and the reason it exists rather than the CPU pass.
-//
-// The 2D renderer shades a segment by testing it against every other segment
-// in front of it: two nested loops over the visible list, a grid above a size
-// threshold. It is the single most expensive thing in the style - on 9FOG it
-// is ~90% of the frame - and it grows with the structure, which is the wrong
-// direction when the whole point of the GPU path is 3J3Q.
-//
-// The kernels below are the CPU's, unchanged: a rational stand-in for a
-// sigmoid, c^2 / (c^2 + d^2 * 2), summed for shadow and maxed for tint, with
-// the same cutoffs derived from the same reference bond lengths. What changes
-// is WHAT IS SUMMED OVER. The CPU sums over segments; this sums over samples
-// of the depth field the capsules just wrote, so the cost is a function of the
-// number of PIXELS and not of the number of segments. Ten thousand segments
-// cost exactly what five hundred do.
-//
-// Two consequences worth naming, because they are visible:
-//
-//  - It is better at crossings. The CPU compares segment CENTRES, so where one
-//    strand passes over another the shadow is attributed to the whole segment
-//    and the crossing softens into a general darkening. Sampling the depth
-//    field puts the darkening where the strands actually cross, and the two
-//    read as two, which is the thing a tube drawing has to get right.
-//  - It only sees the front-most surface along each ray, where the CPU counts
-//    every segment behind it too. That undercounts burial by a roughly
-//    constant factor, which is what uDensity absorbs.
-// THE MATCHING RESOLVE. A 4x4 box, which is exactly the period of the
-// interleaved rotation above, so every output pixel averages one full set of
-// sixteen sample orientations.
-//
-// It is depth-weighted, and that is not a refinement. A plain box would drag
-// the dark band from behind a crossing out across the strand in front of it,
-// and that halo is what makes screen-space occlusion look dirty. Weighting each
-// tap by how near its depth is to the centre's keeps the average inside one
-// surface: smooth along a tube, hard where one passes over another - which is
-// the one place the drawing needs an edge.
+// INVARIANT: SCREEN-SPACE OCCLUSION, and the reason it exists rather than the CPU pass.
+// Full note: docs/INCIDENT_HISTORIES.md#paintgl-shaders-l1433-screen-space-occlusion-and
 const FBLUR = `#version 300 es
 precision highp float;
 uniform sampler2D uAOTex;

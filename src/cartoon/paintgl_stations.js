@@ -9,6 +9,9 @@
 
 window.py2dmolPaintGLStations = function (_h) {
 const {
+    FILL_BYTES, FILL_I16S, FILL_WORDS,
+    EDGE_BYTES, EDGE_I16S, EDGE_WORDS, _q15,
+    facesOf, buildMeshPart,
     CORNER_DK,
     CORNER_SG,
     CORNER_SURFS,
@@ -97,28 +100,8 @@ function stationMeshOf(prims, trace, rot, centre, rich, liveCentre) {
             scratch.pieces = grown;
         }
     };
-    // 🔴 THE CAPTURE IS IN ROTATED SPACE AND THE MESH IS NOT. geom.js says so
-    // where it builds the frame probe - "ROTATED space, like everything else
-    // here; the consumer un-rotates" - and buildMeshPart duly un-rotates every
-    // frame it reads. A station table that skipped that would bake the view the
-    // capture happened at into the geometry: right until the model turns, and
-    // then wrong in a way that reads as the lighting coming unstuck rather than
-    // as a bad table. The rotation is orthonormal, so its inverse is its
-    // transpose.
-    // 🔴 THE TRANSPOSE, AND IT IS READ COLUMN-WISE. mol.js's _storeRibbonTrace
-    // un-rotates the centre line with m[0][0]*p[0] + m[1][0]*p[1] + ... - the
-    // COLUMNS - and the frames have to travel the same way or the table holds a
-    // centre line in one space and a frame in another. Written row-wise first,
-    // which is the rotation applied FORWARD: every face came out 0.9-3.3 A
-    // adrift, evenly across all four surfaces and unfixable by any per-axis
-    // scale, which is what a residual rotation looks like and what told us it
-    // was one.
-    // 🔴 AND THE VIEW CENTRE COMES BACK OFF. _storeRibbonTrace ADDS it when it
-    // un-rotates - the trace is for the selection halo, which wants world
-    // coordinates - while the mesh buildMeshPart uploads does not carry it. A
-    // table built without this is the right geometry about the wrong origin,
-    // 30 A out on this structure, and it is a CONSTANT, so it survives every
-    // check that looks at shape and none that looks at position.
+    // INVARIANT: THE CAPTURE IS IN ROTATED SPACE AND THE MESH IS NOT.
+    // Full note: docs/INCIDENT_HISTORIES.md#paintgl-stations-l103-the-capture-is-in-rotated-
     const C = centre || { x: 0, y: 0, z: 0 };
     const Cx = C.x !== undefined ? C.x : (C[0] !== undefined ? C[0] : 0);
     const Cy = C.y !== undefined ? C.y : (C[1] !== undefined ? C[1] : 0);
@@ -337,22 +320,8 @@ function stationMeshOf(prims, trace, rot, centre, rich, liveCentre) {
         // was captured.
         const yields = (ns > 1) || p.capStart || p.capEnd;
         if (!yields) { so = base * 16; continue; }
-        // 🔴 THE PIECE MEANS, WHICH ARE NOT PER STATION AND NOT STATIC. The
-        // shader's flat normal is the piece mean of the station normals - the
-        // reference quantises one value per piece per side, and feeding it a
-        // per-quad value snaps the two into different bands at every station
-        // boundary. So they move with the geometry and travel in their own
-        // small table, one entry a piece.
-        //
-        // A PLAIN NORMALISED MEAN, deliberately. buildMeshPart sign-aligns the
-        // frames before averaging, but only when the frame probe did NOT supply
-        // them - "nothing to decide when the frame came from the renderer: its
-        // sign is the one every captured dot product was taken against". This
-        // path always has the probe, so that branch never runs.
-        //
-        // ...and w is MINUS wa: buildMeshPart stores the frame's w negated,
-        // because R - L runs along -wa and the L side's outward direction is
-        // minus that.
+        // INVARIANT: THE PIECE MEANS, WHICH ARE NOT PER STATION AND NOT STATIC.
+        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-stations-l343-the-piece-means-which-are-
         const pid = po / 8;
         let nmx = 0; let nmy = 0; let nmz = 0;
         let wmx = 0; let wmy = 0; let wmz = 0;
@@ -378,37 +347,8 @@ function stationMeshOf(prims, trace, rot, centre, rich, liveCentre) {
         // in docs/archive/PERF_NOTES.md for where the flicker actually lives.
         PP[po + 3] = kSum / ns;
         PP[po + 4] = wmx / wl; PP[po + 5] = wmy / wl; PP[po + 6] = wmz / wl;
-        // 🔴 AND THE SPARE SLOT CARRIES THE TWO-TONE CANDIDACY, FRESH. The
-        // instance row bakes it as `colMode` 3 - facesOf writes
-        // `twoCand = !isSide && rich && p.ss === 'H' && !p.co` - and that is a
-        // SECONDARY STRUCTURE test, so a frame whose assignment has drifted
-        // since the mesh was built draws the last assignment's helices.
-        //
-        // Invisible today because a change of letter also changes the station
-        // count and forces a rebuild. The moment the sampling is made uniform
-        // it stops doing that (tests/ss_axis.py) and this is what is left: the
-        // measured 0.1376% of _traj_1tim.pdb's frame 2, thirty-two rows of
-        // lane 15, which tests/station_unpinned.py catches.
-        //
-        // It goes here because the piece table is rewritten from the prims on
-        // every frame, which is the same reason `aK` is read from slot 3
-        // rather than from the row beside it.
-        // 🔴 AND THE STRAND'S PALE SIDE FACES RIDE THE SAME SLOT, as bit 2.
-        // `edgeWhite = isSide && rich && (p.ss === 'E' || p.naRung)` in facesOf
-        // paints a Richardson strand's two side faces 244,246,240 and bakes
-        // colMode 2 to say so - and that is a letter, exactly like the helix
-        // test above. Once an arrowhead stopped forcing a rebuild, a residue
-        // becoming a strand without one left those sides the loop's colour:
-        // 0.7565% of _traj_unfold.pdb's frame at a worst channel of 172,
-        // measured by tests/station_unpinned.py, against 0.0287% before.
-        //
-        // One float rather than two because a piece row is eight and both
-        // texels are full: bit 1 is the two-tone candidate, bit 2 the pale
-        // side, and the shader takes them apart.
-        // ...and bit 4 is `fullOutline`: exactly `rich && ss === 'E'`, which is
-        // NOT the same test as bit 2 - that one takes a nucleic rung too, and a
-        // rung draws no creases. refreshEdgesFromStations reads this one to
-        // decide whether a strip's cross edge is drawn this frame.
+        // INVARIANT: AND THE SPARE SLOT CARRIES THE TWO-TONE CANDIDACY, FRESH.
+        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-stations-l384-and-the-spare-slot-carries
         PP[po + 7] = ((rich && p.ss === 'H' && !p.co) ? 1 : 0)
             + ((rich && (p.ss === 'E' || p.naRung)) ? 2 : 0)
             + ((rich && p.ss === 'E') ? 4 : 0);
@@ -488,36 +428,8 @@ function stationTexture(padded, w, h) {
     return t;
 }
 
-// ====================================================================
-// A CACHED MESH HOLDS ITS STATION TABLE AS DATA, NEVER AS GL OBJECTS
-//
-// A station table is CPU arrays - the mapping, the static rows, the padded
-// geometry - plus three GL handles: the row buffer and the station and piece
-// textures. The card owns ONE live set of those, and clearResidentStations
-// deletes it whenever a new table is installed.
-//
-// 🔴 captureMesh kept the table with `Object.assign({}, residentStations)`,
-// which copied the HANDLES along with the arrays. The very next build deleted
-// the objects they named, so every mesh in the cache was holding a table whose
-// buffer and textures no longer existed - and a restore handed that table back.
-// Every check on the fast path reads the arrays, which were intact, so all of
-// them agreed: mapping equal, counts equal, `stale` false. updateStations wrote
-// into a deleted texture, which WebGL no-ops without a word, and the draw bound
-// objects that were gone. Measured on 1YNE, Hide / Plate / Hide and
-// Hide / Show / Hide: the third press takes the station path with
-// `live: false`, and the hairpin comes back as two translucent spheres and a
-// handful of stray lines. The 2D painter drew every one of those states
-// correctly, and a forced invalidate() - which throws both halves away - always
-// fixed it, which is how it read as a cache fault for three rounds before the
-// handles were checked.
-//
-// So the cache holds a SNAPSHOT: every field but the handles. A restore makes
-// the live set from it, the same way activateMesh already re-uploads the fill
-// and the edges from the CPU arrays a mesh keeps - so the card's objects always
-// belong to exactly one table, the live one, and there is nothing in the cache
-// for a delete to leave dangling. The cost is paid on a mesh EXCHANGE - one
-// buffer and two texture uploads of data already in hand - and not on a frame
-// step, which never exchanges a mesh.
+// INVARIANT: A CACHED MESH HOLDS ITS STATION TABLE AS DATA, NEVER AS GL OBJECTS A station table is CPU arrays - the mapping, the static...
+// Full note: docs/INCIDENT_HISTORIES.md#paintgl-stations-l494-a-cached-mesh-holds-its-st
 function stationsSnapshot(t) {
     if (!t) return null;
     const snap = Object.assign({}, t);
@@ -769,31 +681,8 @@ function stationMeshFrom(renderer, cap, optCentre) {
 function installStations(mesh, fill) {
     clearResidentStations();
     _h.stationRefusal = null;
-    // 🔴 THE TABLE HAS TO COVER EVERY FACE THE MESH HOLDS, and on a nucleosome
-    // it does not. stationMeshOf walks `rib` prims; base plates, ligands and
-    // contacts are the OTHER group and arrive as faces with no station behind
-    // them. Drawing 15,216 instances where the mesh holds 17,558 loses the
-    // plates - measured on 1AOI as 14.5% of the frame inked against 13.6% - and
-    // a path that quietly drops a whole class of geometry is worse than one
-    // that declines.
-    //
-    // Declining is right for now and not forever: makeResident already keeps
-    // the three groups apart, so the ribbon can be drawn from stations and the
-    // rest from its rows in a second pass. Until that exists, this says no and
-    // says why.
-    // 🔴 THE TABLE COVERS A PREFIX, NOT NECESSARILY THE WHOLE MESH, and that is
-    // the difference between working on real structures and not. stationMeshOf
-    // walks `rib` prims; base plates, ligands, contacts and lone atoms are the
-    // OTHER groups, and makeResident concatenates them AFTER the ribbon. So the
-    // ribbon is instances [0, count) and the rest is [count, resident.count),
-    // and drawResident issues one draw for each.
-    //
-    // Refusing on any mismatch was the first cut, and on a 10,000-residue chain
-    // it cost the whole path for ONE face: 139,622 described against 139,623
-    // held. A stray lone atom should not decide whether a trajectory animates.
-    // ...counted from whichever source the rows will come from. An empty fill
-    // means the ribbon's rows were never built (see makeResident), and the face
-    // list is then what has to cover the table.
+    // INVARIANT: THE TABLE HAS TO COVER EVERY FACE THE MESH HOLDS, and on a nucleosome it does not.
+    // Full note: docs/INCIDENT_HISTORIES.md#paintgl-stations-l775-the-table-has-to-cover-eve
     const rows = (fill && fill.length) ? Math.floor(fill.length / FILL_STRIDE)
         : (_h.stationFillFaces ? _h.stationFillFaces.length : 0);
     if (!mesh || !mesh.faceCount || mesh.faceCount > rows) {
@@ -1560,25 +1449,8 @@ function updateStations(mesh) {
             _h.gl.bufferData(_h.gl.ARRAY_BUFFER, rw, _h.gl.DYNAMIC_DRAW);
         }
     }
-    // 🔴 AND THE MESH'S BOUNDS MOVE WITH IT. `resident` still holds frame 0's
-    // centroids and depth range, and both are read every draw: shadeRange maps
-    // depth to shading from the centroids, uZRange from zMin/zMax. Left behind,
-    // the whole structure shades as though it were still where it started -
-    // 5.4% of the pixels, at a worst channel of 224, from geometry that is
-    // otherwise exactly right.
-    //
-    // The centroids are the four corners averaged, which is the same arithmetic
-    // the shader does, on the CPU once a face. srKey is cleared because
-    // shadeRange caches on the rotation and the face count, neither of which
-    // changes when a trajectory steps.
-    // 🔴 >=, NOT ===. This was an equality, so the whole centroid and radius
-    // pass was skipped the moment the mesh held anything the table does not
-    // describe - which is every structure with a side chain or a ligand
-    // showing. The shade range and the depth range then stayed at the build
-    // frame, which is the 5.4%-of-pixels fault this comment warns about,
-    // reintroduced by the guard meant to protect it. Only the first
-    // residentStations.count entries are written here; refreshSticksFrom fills
-    // its own spans and reports its own radius, and the two are combined below.
+    // INVARIANT: AND THE MESH'S BOUNDS MOVE WITH IT.
+    // Full note: docs/INCIDENT_HISTORIES.md#paintgl-stations-l1566-and-the-mesh-s-bounds-mov
     if (_h.resident && _h.resident.centroids
         && _h.resident.centroids.length >= _h.residentStations.count * 3) {
         // ...and the sticks' own radius, which is computed over geometry this

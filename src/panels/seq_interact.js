@@ -282,25 +282,8 @@ function setupCanvasSequenceEvents() {
 
     // Touch event handlers - same logic as mouse handlers
 
-    // === Unified selection handlers (press → optional drag → release) ===
-    // Applies to chain, sequence, and ligand. Chain toggles on release (no drag),
-    // sequence/ligand preview during drag; commit on release.
-    // ---- ONE GESTURE PATH FOR MOUSE AND TOUCH ---------------------------
-    //
-    // These used to be two independent handlers with two copies of the
-    // selection logic, and the touch copy was the older of the two: a tap
-    // on a chain label toggled that chain's VISIBILITY (the pre-selection
-    // behaviour) while a click on desktop toggled its SELECTION, dragging
-    // across chain labels did nothing, and the scrollbar - the only way to
-    // reach a long sequence, since a phone has no wheel event - could not
-    // be touched at all. Any behaviour added to one path silently skipped
-    // the other.
-    //
-    // So there is one path now. A gesture is opened with a canvas position
-    // and the modifier state, and is driven by moveTo/finish; the mouse and
-    // touch listeners below do nothing but translate their own events into
-    // those three calls. A new behaviour cannot land on one pointer type
-    // only, because there is only one place to put it.
+    // INVARIANT: Applies to chain, sequence, and ligand.
+    // Full note: docs/INCIDENT_HISTORIES.md#seq-interact-l285-applies-to-chain-sequence
 
     // Where a range extends FROM: the last item committed by a plain click
     // or drag, plus the selection as it stood once that click had landed.

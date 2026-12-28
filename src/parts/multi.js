@@ -69,25 +69,8 @@
         heatmapObjectName() {
             const P = (typeof window !== 'undefined') ? window.Heatmap : null;
             if (!P) return null;
-            // the shown set is a Set in Multi and null in the ordinary mode -
-            // see setShownObjects
-            //
-            // 🔴 A SET OF ONE IS NOT MULTI, AND REFUSING IT HID THE PANEL FROM
-            // A VIEWER SHOWING EXACTLY ONE OBJECT. The rule above is "the
-            // matrix belongs to one, so it waits until the viewer is back to
-            // one" - and a one-element set IS back to one, whether it got
-            // there by switching everything else off or by a host narrowing
-            // the set to the object it just opened. Any Set answering null
-            // made this depend on HOW the viewer arrived at one object rather
-            // than on whether it is showing one.
-            //
-            // It hid on a restored session and not on a live one, which is the
-            // shape that made it hard to see: `updateVisibility` runs when the
-            // panel is asked to change, so a page that showed the panel while
-            // the set was still null kept it on screen after the set became a
-            // Set - visible by inertia, with nothing to recompute it. Loading
-            // a session recomputes everything from nothing, and the panel that
-            // had been on screen all along did not come back.
+            // INVARIANT: the shown set is a Set in Multi and null in the ordinary mode - see setShownObjects A SET OF ONE IS NOT MULTI, AND REFUSING IT...
+            // Full note: docs/INCIDENT_HISTORIES.md#multi-l72-the-shown-set-is-a-set-in-mu
             if (this.shownObjects instanceof Set) {
                 if (this.shownObjects.size !== 1) return null;
                 const only = [...this.shownObjects][0];
@@ -366,23 +349,8 @@
             }
             const after = this.drawnObjects().join(' ');
             if (before === after) return false;
-            // 🔴 WHAT IS ON SCREEN HAS CHANGED, SO A FOCUS IS ON THE WRONG
-            // THING. A focus is one residue's NEIGHBOURHOOD - its side chains,
-            // a slab cut to its depth, the camera moved in - and all three are
-            // measured against the picture that was there when it was made.
-            // Merge a second structure in and the slab, fitted to a residue of
-            // the first, cuts straight through the one that has just arrived,
-            // while the camera sits in a pocket that is now a corner of a
-            // bigger scene. The mode STAYS ON - the reader did not leave it,
-            // and the next click focuses in the new picture - but this focus
-            // goes, the way it does when they click the background. The
-            // per-object memories go with it: they name residues of a picture
-            // that no longer exists.
-            // ...THE MODE ONLY. `view.focus()` and the embed's `v.focus(sel)`
-            // call focusOn without ever entering it, and `focus()` then
-            // `show_objects()` is two instructions of which both were asked
-            // for. What this drops is a focus a READER made by clicking, whose
-            // picture then changed under them.
+            // INVARIANT: WHAT IS ON SCREEN HAS CHANGED, SO A FOCUS IS ON THE WRONG THING.
+            // Full note: docs/INCIDENT_HISTORIES.md#multi-l369-what-is-on-screen-has-change
             if (this._focusMode && !this._focusBusy && this.clearFocus) {
                 this._focusBusy = true;
                 try { this.clearFocus(false); } finally { this._focusBusy = false; }
@@ -1602,26 +1570,8 @@
         localRangeOf(name) {
             const ms = this.multiState;
             const total = this._positionCount();
-            // 🔴 AND IT IS LENIENT ON PURPOSE, WHICH IS NOT THE SAME AS
-            // RIGHT. For any name at all, while nothing is merged, this
-            // answers with the whole array - so a selector naming an object
-            // that is not drawn addresses the one that is. That is how
-            // `showSidechains({object: '1UBQ', ...})` came to write onto 6MRR.
-            //
-            // Refusing here was tried and is WRONG AT THIS LEVEL: returning an
-            // empty window for a name that is not current broke five gates at
-            // once, because the load path resolves selectors - the clip, the
-            // focus - at moments when the object they name is not yet the
-            // current one, and "not current right now" is not the same
-            // question as "not this object". A caller that knows it is writing
-            // to ONE NAMED OBJECT can ask addressesObject and take
-            // objectPositions instead, which is what parts/sidechains.js does.
-            // Everything else keeps the behaviour it was built against.
-            // A LONE OBJECT OWNS EVERYTHING, however long the array turns out
-            // to be. Answering with a counted length instead means every path
-            // that runs before the coordinates are in - the panel's, in
-            // particular - materialises an empty set and reads as "nothing
-            // here" rather than "all of it".
+            // INVARIANT: AND IT IS LENIENT ON PURPOSE, WHICH IS NOT THE SAME AS RIGHT.
+            // Full note: docs/INCIDENT_HISTORIES.md#multi-l1605-and-it-is-lenient-on-purpose
             if (!ms || !ms.enabled || !ms.sourceNames) return { off: 0, end: Infinity };
             const s = ms.sourceNames.indexOf(name);
             if (s < 0) return { off: 0, end: total };

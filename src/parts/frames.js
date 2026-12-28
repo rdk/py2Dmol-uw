@@ -13,24 +13,8 @@
             const skipRender = !!(opts && opts.skipRender);
             this._switchQuiet = !skipRender;
             if (!skipRender && typeof requestAnimationFrame === 'function') {
-                // 🔴 ONE SETTLE, HOWEVER MANY SWITCHES ARRIVE IN ONE TASK.
-                //
-                // "One draw per switch" is not the same rule as one draw per
-                // BATCH, and loading a single file makes two switches -
-                // addObject makes one and applyPendingObjects makes another
-                // for the object it decided to show. Both queued their own
-                // frame callback, both fired in the same animation frame, and
-                // the first drew a full picture that the second overwrote
-                // before anything could see it. Measured on 1AOI at the
-                // provisional 100x100 canvas the load starts at: 129.6 ms and
-                // 101.4 ms of 2D painting in a 581 ms load, one of them for
-                // nothing.
-                //
-                // The TAIL is re-bound rather than dropped, so the focus
-                // recall belongs to the LAST switch and reads that switch's
-                // own `mergedMask` - which is why it is a closure and not two
-                // saved arguments: `mergedMask` is declared below this point,
-                // and reading it here would be a temporal dead zone.
+                // INVARIANT: ONE SETTLE, HOWEVER MANY SWITCHES ARRIVE IN ONE TASK.
+                // Full note: docs/INCIDENT_HISTORIES.md#frames-l16-one-settle-however-many-swi
                 this._switchSettleTail = () => {
                     // ...then the focus mode's memory - see parts/focus.js.
                     if (this._focusRecallAfterSwitch) {
@@ -109,21 +93,8 @@
                 }
             }
 
-            // Switch to new object
-            // ... and drop the residue selection with it: the selection is a set
-            // of position indices, meaningful only against the object it was
-            // made on (see clearResidueSelection).
-            //
-            // NOT WHILE SEVERAL ARE MERGED. There the indices are the merged
-            // array's and mean the same thing whichever object is being
-            // edited - and the strip SETS the edited object from where you
-            // clicked, so clearing here would throw away the selection that
-            // asked for the switch.
-            // ...BUT THE FOCUS MODE KEEPS ONE PER OBJECT. The camera already
-            // is per object, so dropping the selection alone left a returning
-            // reader parked at the pocket they had focused with nothing marked
-            // and no side chains. parts/focus.js holds the memory; it is the
-            // MODE's and is dropped with it.
+            // INVARIANT: Switch to new object ... and drop the residue selection with it: the selection is a set of position indices, meaningful only...
+            // Full note: docs/INCIDENT_HISTORIES.md#frames-l112-switch-to-new-object-and
             if (this._focusRememberBeforeSwitch) {
                 this._focusRememberBeforeSwitch(this.currentObjectName, mergedMask);
             }
@@ -296,23 +267,8 @@
                     ? saved.clipFade : CLIP_FADE_DEFAULT;
             }
 
-            // ...AND ITS STYLE, for the same reason the clip travels: what is
-            // right for a ribosome is not right for the peptide beside it.
-            // An object that has never been drawn (no saved style) keeps
-            // whatever is on screen, and the loader's size rule decides for it
-            // a moment later - see tubeByDefaultIfBig in src/app/.
-            //
-            // setStyle, not an assignment: a style carries a whole profile of
-            // defaults with it, and half-switching leaves the panel describing
-            // one style while the renderer draws another.
-            // ...AND THE STYLE FOLLOWS UNDER A MERGE TOO, now that the style
-            // belongs to the object. It used to be held back here: one array
-            // was drawn one way, so adopting the newly picked object's style
-            // would have restyled every other structure with it. It no longer
-            // does - each drawn object is painted in its own style (see
-            // drawnStyleGroups) - so what this changes is only which object
-            // the Style panel is describing, which is exactly what picking an
-            // object in Multi is asking for.
+            // INVARIANT: ...AND ITS STYLE, for the same reason the clip travels: what is right for a ribosome is not right for the peptide beside it.
+            // Full note: docs/INCIDENT_HISTORIES.md#frames-l299-and-its-style-for-the-sa
             this.styleChosen = merged ? this.styleChosen : !!saved.styleChosen;
             const ownStyle = merged
                 ? (newObject && (newObject.style
@@ -353,31 +309,8 @@
             // Restore currentFrame from viewerState
             this.currentFrame = this.viewerState.currentFrame;
 
-            // 🔴 SWITCHING TO AN OBJECT SHOWS ITS LAST FRAME, WHICH IS THE ONE
-            // IT ENDED ON. Asked for: "when switching between objects, can we
-            // have the last frame displayed? since that is the final". For a
-            // fold the first frame is the coarsest sampler step - half
-            // collapsed, backbone that does not join up - and the last is the
-            // answer the model gives.
-            //
-            // 🔴 AND A REMEMBERED POSITION IS NOT KEPT, because the one that
-            // matters most is STALE. An object's frame is written when you
-            // switch AWAY from it, so a fold left at frame 0 while it had one
-            // frame keeps that 0 while the sampler goes on filling it - and
-            // coming back lands at the beginning of a trajectory whose end the
-            // reader has never seen. Keeping the old position sounds kinder
-            // and is wrong exactly where it was asked about. Measured: 0 of 4.
-            //
-            // Never on the MERGED path: several objects share one timeline
-            // there, and moving it is what "picking an object to work on does
-            // not move anything" refuses.
-            // 🔴 AND ONLY WHEN THE OBJECT ACTUALLY CHANGES. `_switchToObject`
-            // is called with the name already current by two paths that are
-            // not switches at all - `panels/seq.js` when a residue of the
-            // drawn object is clicked, and `app/session.js` to put a
-            // selection back - and moving the frame there takes a reader who
-            // has scrubbed to the middle of a trajectory and drops them at
-            // the end for clicking on it. Reported as: this broke something.
+            // INVARIANT: SWITCHING TO AN OBJECT SHOWS ITS LAST FRAME, WHICH IS THE ONE IT ENDED ON.
+            // Full note: docs/INCIDENT_HISTORIES.md#frames-l356-switching-to-an-object-shows
             if (!merged && newObjectName !== wasShowing) {
                 const frameCount = (obj.frames && obj.frames.length) || 0;
                 if (frameCount > 0) {
@@ -578,26 +511,8 @@
             const object = this.objectsData[targetObjectName];
             const newFrameIndex = object.frames.length; // Index of frame we're about to add
 
-            // SUPERPOSE ONTO THE FRAME BEFORE IT, which viewer.py used to do
-            // with numpy before the payload was built.
-            //
-            // TO THE PREVIOUS FRAME, because Python chained it: each frame was
-            // aligned to the running result, which then became the reference.
-            //
-            // The two are all but indistinguishable in practice - Kabsch is very
-            // nearly transitive, and chained against align-to-frame-zero differs
-            // by at most 0.0006 A over rigid, sheared and twisting trajectories
-            // measured against numpy. This matches what the notebook did, which
-            // is the reason to prefer it; do not expect a test to catch a change
-            // here, because none can.
-            //
-            // Only when the shapes match: a frame with a different number of
-            // positions is a different structure, and Kabsch has nothing to say
-            // about it. That was Python's test too.
-            //
-            // It runs HERE because addFrame is the one funnel - a static load
-            // from show(), a frame streamed into a live cell, and an embed's
-            // own addFrame all arrive through it.
+            // INVARIANT: SUPERPOSE ONTO THE FRAME BEFORE IT, which viewer.py used to do with numpy before the payload was built.
+            // Full note: docs/INCIDENT_HISTORIES.md#frames-l581-superpose-onto-the-frame-bef
             if (data && data.align && data.coords && newFrameIndex > 0
                 && typeof align_a_to_b === 'function') {
                 const prev = object.frames[newFrameIndex - 1];
@@ -642,26 +557,8 @@
                 }
             }
 
-            // 🔴 A TRAJECTORY'S FRAMES DESCRIBE ONE MOLECULE, AND ONLY ITS
-            // COORDINATES MOVE. Every model of a multi-model file is parsed on
-            // its own, so each frame arrived carrying its OWN chains, names,
-            // residue numbers, types and elements - thirty copies of five
-            // identical arrays on a thirty-frame trajectory. Beyond the memory,
-            // nothing downstream could tell that two frames' metadata were the
-            // same thing, because they were not the same object: every cache
-            // that could have compared them by identity had to compare them by
-            // content, or give up and recompute.
-            //
-            // Shared here, at the one funnel every frame arrives through, and
-            // only where the contents are equal - so this cannot change what
-            // any frame says, only how many arrays say it. Chained through the
-            // previous frame, so a whole trajectory collapses onto frame 0's.
-            //
-            // 🔴 IT IS SAFE BECAUSE THESE ARRAYS ARE READ AND NEVER WRITTEN.
-            // Both writers copy first: _materialiseSidechains slices before it
-            // appends, and the length padding in the segment build now builds a
-            // new array instead of pushing into this one - which it had no
-            // right to do even when the array belonged to one frame.
+            // INVARIANT: A TRAJECTORY'S FRAMES DESCRIBE ONE MOLECULE, AND ONLY ITS COORDINATES MOVE.
+            // Full note: docs/INCIDENT_HISTORIES.md#frames-l645-a-trajectory-s-frames-descri
             const prevFrame = newFrameIndex > 0
                 ? this.objectsData[targetObjectName].frames[newFrameIndex - 1]
                 : null;

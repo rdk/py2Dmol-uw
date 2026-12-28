@@ -1774,26 +1774,8 @@ function parseCIFFramesDirect(text, wantBio = true, opts = null, packed = false)
     return frames;
 }
 
-// Hand the browser a turn, so the bar it was just told about can actually be
-// painted before the next slice of work begins.
-//
-// A PLAIN TIMER, and the two cleverer options were both tried and rejected.
-// Measured on a capsid, sampling the bar inside requestAnimationFrame - which
-// is what the screen actually got, rather than what style.width was set to:
-//
-//   MessageChannel   the usual trick for dodging the ~4 ms timer clamp. A
-//                    stream of postMessage tasks gets serviced ahead of both
-//                    timers and rendering, so the load yields and the frame
-//                    still never comes: the last 700 ms painted nothing and
-//                    the bar's final visible value was 81%.
-//   scheduler.yield  continues at high priority, which throttles rendering to
-//                    about 18 fps however fine the slices are - 17 visible
-//                    steps over the load.
-//   setTimeout       36 fps, 37 visible steps. Costs the 4 ms clamp per yield,
-//                    which is why the slices above are megabytes and not
-//                    kilobytes: at 8 MB that is 30 yields, ~120 ms.
-//
-// The bar exists to be watched. The one that lets the browser draw wins.
+// INVARIANT: Hand the browser a turn, so the bar it was just told about can actually be painted before the next slice of work begins.
+// Full note: docs/INCIDENT_HISTORIES.md#parse-cif-l1777-hand-the-browser-a-turn-so
 function yieldToBrowser() {
     return new Promise((s) => setTimeout(s, 0));
 }

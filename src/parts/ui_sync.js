@@ -750,21 +750,8 @@ function wireNotebookLiveSync(ctx) {
             const channel = new BroadcastChannel(`py2dmol_${viewerId}`);
             const thisInstanceId = 'viewer_' + Math.random().toString(36).substring(2, 15);
 
-            // THE REPLAY WINDOW. BroadcastChannel does not retain: a cell output
-            // that posted its frames before this viewer's channel was open lost
-            // them for good. On a notebook REOPEN that is the normal case, not an
-            // edge - every output iframe loads at once and the viewer's is half a
-            // megabyte against an update cell's kilobyte.
-            //
-            // So the viewer announces itself and the update cells post again (see
-            // _send_incremental_update in viewer.py). They arrive in whatever order
-            // the iframes happen to run, so during the 800 ms replay window messages
-            // are held and sorted by seq before delivery. Outside the window nothing
-            // is held and a live stream pays nothing: appliedSeqs deduplicates
-            // already-applied updates (e.g. Jupyter direct call followed by its
-            // broadcast copy), and causal op-log replay handles late out-of-order
-            // updates. NotebookPublisher emits contiguous +1 sequence numbers
-            // (show() takes seq 1).
+            // INVARIANT: THE REPLAY WINDOW. BroadcastChannel does not retain: a cell output that posted its frames before this viewer's channel was...
+            // Full note: docs/INCIDENT_HISTORIES.md#ui-sync-l753-the-replay-window-broadcast
             const REPLAY_MS = 800;
             let replayUntil = 0;
             let replayHeld = [];

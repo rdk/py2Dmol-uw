@@ -256,22 +256,8 @@ class PlddtGraph {
         title.textContent = 'pLDDT';
         texts.push(title);
 
-        // X AXIS: FRIENDLY RESIDUE NUMBERS, PER CHAIN.
-        //
-        // The ticks are chosen in RESIDUE-NUMBER space, not index space, so
-        // they land on round numbers a reader would have picked - 10, 20, 30 -
-        // and per CHAIN, because numbering restarts at every one of them: a
-        // single axis across two chains would have to count through B's
-        // residue 1 as though it came after A's last.
-        //
-        // The step is a power of ten times 1, 2 or 5, so a short chain reads
-        // 1,2,3, a domain reads 10,20,30 and a ribosomal protein reads
-        // 100,200,300, with the count falling as the box narrows.
-        //
-        // 🔴 AND THE LABEL IS THE NUMBER THAT IS THERE. Where numbering has a
-        // GAP the tick goes to the first residue at or past the round number
-        // and is labelled with what that residue actually is - so a plot never
-        // claims a residue the structure does not contain.
+        // INVARIANT: X AXIS: FRIENDLY RESIDUE NUMBERS, PER CHAIN.
+        // Full note: docs/INCIDENT_HISTORIES.md#plddt-l259-x-axis-friendly-residue-num
         const tickAt = (idx, label) => {
             const x = xOf(idx, n, b);
             this.gGrid.appendChild(el('line', { x1: x, x2: x, y1: b.y,

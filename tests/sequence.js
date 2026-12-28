@@ -551,7 +551,8 @@ test('mouse and touch run one code path, not two copies', () => {
     // pointer type and not the other. Both listeners must be thin: they may
     // translate their own events, but the selection logic they reach has to be
     // the shared one, so neither may name the selection helpers directly.
-    const src = fs.readFileSync(path.join(ROOT, 'src/panels/seq.js'), 'utf8');
+    const src = ['src/panels/seq_render.js', 'src/panels/seq_interact.js', 'src/panels/seq.js']
+        .map((f) => fs.readFileSync(path.join(ROOT, f), 'utf8')).join('\n');
     const at = (ev2) => {
         const i = src.indexOf(`newCanvas.addEventListener('${ev2}'`);
         if (i < 0) throw new Error('no ' + ev2 + ' listener');
@@ -581,7 +582,8 @@ test('mouse and touch run one code path, not two copies', () => {
 test('no listener is registered under a name that can never fire', () => {
     // Two handlers sat here disabled by renaming their event, for long enough
     // that the live copy drifted from them.
-    const src = fs.readFileSync(path.join(ROOT, 'src/panels/seq.js'), 'utf8');
+    const src = ['src/panels/seq_render.js', 'src/panels/seq_interact.js', 'src/panels/seq.js']
+        .map((f) => fs.readFileSync(path.join(ROOT, f), 'utf8')).join('\n');
     const m = src.match(/addEventListener\('([a-zA-Z]+__[A-Z]+|[a-zA-Z]*_[a-zA-Z]*)'/g);
     if (m) throw new Error('dead listener names: ' + m.join(', '));
 });
@@ -597,7 +599,8 @@ test('a rebuild forgets every set of position indices', () => {
     // so the mouseleave can never arrive. Copy a selection, move the pointer
     // to a chain label, and part of the old one is still marked: an echo of
     // positions from a structure that has been replaced.
-    const src = fs.readFileSync(path.join(ROOT, 'src/panels/seq.js'), 'utf8');
+    const src = ['src/panels/seq_render.js', 'src/panels/seq_interact.js', 'src/panels/seq.js']
+        .map((f) => fs.readFileSync(path.join(ROOT, f), 'utf8')).join('\n');
     const fn = src.slice(src.indexOf('function forgetPositionState'),
         src.indexOf('function forgetPositionState') + 700);
     if (!fn.startsWith('function forgetPositionState')) {
