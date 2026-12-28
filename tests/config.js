@@ -196,7 +196,7 @@ if (sb.normalizeConfig({ gpu: false }).rendering.gpu !== false) {
     if (typeof sb.Event !== 'function') {
         sb.Event = function Event(t) { this.type = t; };
     }
-    for (const _gf of ['src/cartoon/geom_ss.js', 'src/cartoon/geom_sticks.js', 'src/cartoon/geom.js']) {
+    for (const _gf of ['src/cartoon/geom_ss.js', 'src/cartoon/geom_nucleic.js', 'src/cartoon/geom_helpers.js', 'src/cartoon/geom_sticks.js', 'src/cartoon/geom.js']) {
         vm.runInContext(fs.readFileSync(_gf, 'utf8'), sb, { filename: _gf });
     }
     const LOOK = sb.window.py2dmolCartoon && sb.window.py2dmolCartoon.LOOK_DEFAULTS;

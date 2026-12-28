@@ -163,6 +163,8 @@ MODULES = [
     Mod('plugins',    'src/parts/plugins.js',   ['web']),
     Mod('mol',        'src/core/mol.js',        ['web']),
     Mod('geom-ss',    'src/cartoon/geom_ss.js',    ['web']),
+    Mod('geom-nucleic','src/cartoon/geom_nucleic.js',['web']),
+    Mod('geom-helpers','src/cartoon/geom_helpers.js',['web']),
     Mod('geom-sticks','src/cartoon/geom_sticks.js',['web']),
     Mod('geom',       'src/cartoon/geom.js',       ['web']),
     Mod('paint2d',    'src/cartoon/paint2d.js', ['web']),
@@ -212,7 +214,7 @@ _CORE_COMMON = [
     'clip', 'focus', 'mol-sidechains', 'capture', 'savepanel', 'multi', 'panel',
     'selpanel', 'orient', 'camera', 'interaction', 'labels', 'slots',
     'recording', 'edit', 'object-api', 'colors', 'halo', 'visibility', 'playback', 'picking', 'controls', 'residue-sets', 'frames', 'coords', 'tube-render', 'draw-frame', 'style', 'ui-sync', 'ui', 'plugins', 'mol',
-    'geom-ss', 'geom-sticks', 'geom', 'heatmap', 'plddt',
+    'geom-ss', 'geom-nucleic', 'geom-helpers', 'geom-sticks', 'geom', 'heatmap', 'plddt',
 ]
 _IO_PARSE = ['bcif', 'parse-pdb', 'parse-cif', 'parse', 'parse-bcif', 'workerpool']
 _GPU_PAINTER = [

@@ -40,7 +40,7 @@ global.Event = function Event(name) { this.name = name; };
 const srcFile = process.argv[2]
     || path.resolve(__dirname, '../src/cartoon/geom.js');
 if (path.basename(srcFile) === 'geom.js') {
-    for (const _gf of ['geom_ss.js', 'geom_sticks.js']) {
+    for (const _gf of ['geom_ss.js', 'geom_nucleic.js', 'geom_helpers.js', 'geom_sticks.js']) {
         const _gp = path.join(path.dirname(srcFile), _gf);
         if (fs.existsSync(_gp)) eval(fs.readFileSync(_gp, 'utf8'));
     }

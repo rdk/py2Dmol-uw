@@ -30,7 +30,7 @@ const sb = {window: {addEventListener() {}, dispatchEvent() {}},
     console, performance: {now: () => Date.now()}, navigator: {}, Event: function () {},
     TextDecoder, TextEncoder};
 sb.window.window = sb.window; sb.self = sb.window; vm.createContext(sb);
-for (const _gf of ['src/cartoon/geom_ss.js', 'src/cartoon/geom_sticks.js', 'src/cartoon/geom.js']) vm.runInContext(fs.readFileSync(ROOT + '/' + _gf, 'utf8'), sb, {filename: _gf});
+for (const _gf of ['src/cartoon/geom_ss.js', 'src/cartoon/geom_nucleic.js', 'src/cartoon/geom_helpers.js', 'src/cartoon/geom_sticks.js', 'src/cartoon/geom.js']) vm.runInContext(fs.readFileSync(ROOT + '/' + _gf, 'utf8'), sb, {filename: _gf});
 vm.runInContext(L.utils, sb, {filename: 'u'});
 
 const ATOM_HDR = ['group_PDB', 'id', 'type_symbol', 'label_atom_id', 'label_alt_id',

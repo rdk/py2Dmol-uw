@@ -434,6 +434,8 @@ module.exports = function loadMockGL(treeOrOpts, maybeOpts) {
     sandbox.halfSpanOf = vm.runInContext('(' + L.topFunction('halfSpanOf') + ')', sandbox);
     run('src/core/debug.js');
     run('src/cartoon/geom_ss.js');
+    run('src/cartoon/geom_nucleic.js');
+    run('src/cartoon/geom_helpers.js');
     run('src/cartoon/geom_sticks.js');
     run('src/cartoon/geom.js');
     run('src/cartoon/paint2d.js');

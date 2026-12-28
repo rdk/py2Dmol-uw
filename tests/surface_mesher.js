@@ -36,6 +36,8 @@ vm.createContext(sandbox);
 for (const rel of [
     'src/io/math.js',
     'src/cartoon/geom_ss.js',
+    'src/cartoon/geom_nucleic.js',
+    'src/cartoon/geom_helpers.js',
     'src/cartoon/geom_sticks.js',
     'src/cartoon/geom.js',
     'src/io/bcif.js',
