@@ -2170,6 +2170,11 @@ function ensureWritableStandaloneVis() {
 // THE EDIT. Show, hide, or GHOST one residue's geometry without touching the
 // mesh. The texel is a coverage (R) + state bitmask (G): 0 hides, 255 draws
 // solid, and everything between is dropped through ordered dither. See VS3D.
+/**
+ * Standalone visibility/opacity helpers for the shared standalone visibility texture.
+ * Note: managed `MolRenderer` frames overwrite this texture on the next `applyResidueOpacity`
+ * call; for managed viewers, use `renderer.setResidueOpacity(...)` instead.
+ */
 function setResidueVisible(idx, on) {
     setResidueCover(idx, on ? 255 : 0);
 }
@@ -2233,14 +2238,14 @@ function getOrAllocRendererVisSlot(renderer, w, h) {
         if (!slot) {
             slot = {
                 tex, data, w, h, ver: -1, sVer: -1, mapSz: -1, obj: '', nRaw: 0,
-                shownRef: null, shownSize: -1, countedEpoch: -1,
+                shownRef: null, shownSize: -1, layoutSig: '', countedEpoch: -1,
             };
             rendererVisSlots.set(renderer, slot);
         } else {
             if (visSlotRegistry) visSlotRegistry.unregister(slot);
             slot.tex = tex; slot.data = data; slot.w = w; slot.h = h;
             slot.ver = -1; slot.sVer = -1; slot.mapSz = -1; slot.obj = ''; slot.nRaw = 0;
-            slot.shownRef = null; slot.shownSize = -1;
+            slot.shownRef = null; slot.shownSize = -1; slot.layoutSig = '';
         }
         if (slot.countedEpoch !== glEpoch) {
             visSlotCount++;
@@ -2341,9 +2346,19 @@ function applyResidueOpacity(renderer, nBaseHint) {
     const obj = renderer.currentObjectName || '';
     const shownRef = renderer.shownObjects || null;
     const shownSize = shownRef ? shownRef.size : -1;
+    const ms = renderer.multiState;
+    let layoutSig = '';
+    if (ms && ms.enabled && Array.isArray(ms.sourceOffsets) && ms.sourceOffsets.length > 0) {
+        const sn = ms.sourceNames;
+        const so = ms.sourceOffsets;
+        for (let i = 0; i < so.length; i++) {
+            layoutSig += (i ? '|' : '') + (sn && sn[i] !== undefined ? sn[i] : '') + ':' + so[i];
+        }
+    }
     const { slot, created } = getOrAllocRendererVisSlot(renderer, w, h);
     if (created || slot.ver !== ver || slot.sVer !== sVer || slot.mapSz !== mapSz
-        || slot.obj !== obj || slot.nRaw !== nRaw || slot.shownRef !== shownRef || slot.shownSize !== shownSize) {
+        || slot.obj !== obj || slot.nRaw !== nRaw || slot.shownRef !== shownRef
+        || slot.shownSize !== shownSize || slot.layoutSig !== layoutSig) {
         writeRendererVisSlot(slot, hs, map, useState);
         slot.ver = ver;
         slot.sVer = sVer;
@@ -2352,6 +2367,7 @@ function applyResidueOpacity(renderer, nBaseHint) {
         slot.nRaw = nRaw;
         slot.shownRef = shownRef;
         slot.shownSize = shownSize;
+        slot.layoutSig = layoutSig;
         visStamp = 'v';
         visStateStamp = 's';
     }

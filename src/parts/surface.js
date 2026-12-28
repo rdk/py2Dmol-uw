@@ -1156,7 +1156,7 @@ class SurfaceMeshCache {
             rec.leases.clear();
             if (built) {
                 if (!built._id) built._id = _nextMeshId++;
-                if (!Object.isFrozen(built)) Object.freeze(built);
+                _freezeSurfaceMesh(built);
                 if (!rec.cancelled && liveWaiters.length > 0) {
                     const entry = this._storeFinished(key, input, built);
                     if (entry) {
@@ -1880,16 +1880,86 @@ function _resolveIsosurfaceInput(renderer, st, rawOpts) {
     };
 }
 
+function _freezeSurfaceMesh(mesh) {
+    if (!mesh || typeof mesh !== 'object') return mesh;
+    if (Array.isArray(mesh.centre) && !Object.isFrozen(mesh.centre)) Object.freeze(mesh.centre);
+    if (mesh.bounds && typeof mesh.bounds === 'object' && !Object.isFrozen(mesh.bounds)) Object.freeze(mesh.bounds);
+    if (Array.isArray(mesh.parts)) {
+        for (let i = 0; i < mesh.parts.length; i++) {
+            const p = mesh.parts[i];
+            if (p && typeof p === 'object' && !Object.isFrozen(p)) Object.freeze(p);
+        }
+        if (!Object.isFrozen(mesh.parts)) Object.freeze(mesh.parts);
+    }
+    if (!Object.isFrozen(mesh)) Object.freeze(mesh);
+    return mesh;
+}
+
+const _alignXfSigCache = new WeakMap();
+const _alignMultiSigCache = new WeakMap();
+
+function _sameTransform12(c, xf) {
+    const t = xf && xf.t;
+    const u = xf && xf.u;
+    const t0 = t ? t[0] : NaN, t1 = t ? t[1] : NaN, t2 = t ? t[2] : NaN;
+    const u0 = u ? u[0] : NaN, u1 = u ? u[1] : NaN, u2 = u ? u[2] : NaN;
+    const u3 = u ? u[3] : NaN, u4 = u ? u[4] : NaN, u5 = u ? u[5] : NaN;
+    const u6 = u ? u[6] : NaN, u7 = u ? u[7] : NaN, u8 = u ? u[8] : NaN;
+    return c.hasT === !!t && c.hasU === !!u
+        && (!t || (c.t0 === t0 && c.t1 === t1 && c.t2 === t2))
+        && (!u || (c.u0 === u0 && c.u1 === u1 && c.u2 === u2
+            && c.u3 === u3 && c.u4 === u4 && c.u5 === u5
+            && c.u6 === u6 && c.u7 === u7 && c.u8 === u8));
+}
+
+function _formatTransform12(xf) {
+    if (!xf) return '';
+    const t = xf.t;
+    const u = xf.u;
+    let rec = _alignXfSigCache.get(xf);
+    if (rec && _sameTransform12(rec, xf)) return rec.sig;
+    const sig = (t ? `${t[0]},${t[1]},${t[2]}` : '') + ';'
+        + (u ? `${u[0]},${u[1]},${u[2]},${u[3]},${u[4]},${u[5]},${u[6]},${u[7]},${u[8]}` : '');
+    rec = {
+        hasT: !!t, hasU: !!u,
+        t0: t ? t[0] : NaN, t1: t ? t[1] : NaN, t2: t ? t[2] : NaN,
+        u0: u ? u[0] : NaN, u1: u ? u[1] : NaN, u2: u ? u[2] : NaN,
+        u3: u ? u[3] : NaN, u4: u ? u[4] : NaN, u5: u ? u[5] : NaN,
+        u6: u ? u[6] : NaN, u7: u ? u[7] : NaN, u8: u ? u[8] : NaN,
+        sig,
+    };
+    _alignXfSigCache.set(xf, rec);
+    return sig;
+}
+
 function _currentSurfaceAlignSig(renderer, shownSig) {
     if (!renderer || !renderer.objectsData) return '';
     if (!shownSig) {
         const obj = renderer.currentObjectName ? renderer.objectsData[renderer.currentObjectName] : null;
         const xf = obj && obj.alignTransform;
-        if (!xf) return '';
-        const t = xf.t;
-        const u = xf.u;
-        return (t ? `${t[0]},${t[1]},${t[2]}` : '') + ';' + (u ? `${u[0]},${u[1]},${u[2]},${u[3]},${u[4]},${u[5]},${u[6]},${u[7]},${u[8]}` : '');
+        return xf ? _formatTransform12(xf) : '';
     }
+    const prev = _alignMultiSigCache.get(renderer);
+    let idx = 0;
+    let match = !!(prev && prev.shownSig === shownSig);
+    for (const name of renderer.shownObjects) {
+        const obj = renderer.objectsData[name];
+        if (!obj || !obj.frames || !obj.frames.length) continue;
+        const fIdx = (typeof renderer._parkedFrameIndex === 'function')
+            ? renderer._parkedFrameIndex(name)
+            : (renderer.currentFrame >= 0 ? renderer.currentFrame : 0);
+        const xf = obj.alignTransform || null;
+        if (match) {
+            const e = prev.entries[idx];
+            if (!e || e.name !== name || e.fIdx !== fIdx || e.xf !== xf
+                || (xf && !_sameTransform12(e.xfRec, xf))) {
+                match = false;
+            }
+        }
+        idx++;
+    }
+    if (match && prev.entries.length === idx) return prev.sig;
+    const entries = [];
     let sig = '';
     for (const name of renderer.shownObjects) {
         const obj = renderer.objectsData[name];
@@ -1897,12 +1967,12 @@ function _currentSurfaceAlignSig(renderer, shownSig) {
         const fIdx = (typeof renderer._parkedFrameIndex === 'function')
             ? renderer._parkedFrameIndex(name)
             : (renderer.currentFrame >= 0 ? renderer.currentFrame : 0);
-        const xf = obj.alignTransform;
-        const xfStr = xf
-            ? ((xf.t ? `${xf.t[0]},${xf.t[1]},${xf.t[2]}` : '') + ';' + (xf.u ? `${xf.u[0]},${xf.u[1]},${xf.u[2]},${xf.u[3]},${xf.u[4]},${xf.u[5]},${xf.u[6]},${xf.u[7]},${xf.u[8]}` : ''))
-            : '';
+        const xf = obj.alignTransform || null;
+        const xfStr = xf ? _formatTransform12(xf) : '';
+        entries.push({ name, fIdx, xf, xfRec: xf ? _alignXfSigCache.get(xf) : null });
         sig += `${name}#${fIdx}@${xfStr}|`;
     }
+    _alignMultiSigCache.set(renderer, { shownSig, entries, sig });
     return sig;
 }
 
@@ -1980,7 +2050,43 @@ function _updateSyncTracking(renderer, st) {
     _applySyncTuple(st, _captureSyncTuple(renderer));
 }
 
+function _sameFlatMap(a, b) {
+    if (a === b) return true;
+    const ao = a || null;
+    const bo = b || null;
+    if (!ao && !bo) return true;
+    if (!ao || !bo) return false;
+    const ak = Object.keys(ao);
+    const bk = Object.keys(bo);
+    if (ak.length !== bk.length) return false;
+    for (let i = 0; i < ak.length; i++) {
+        const k = ak[i];
+        if (ao[k] !== bo[k]) return false;
+    }
+    return true;
+}
+
+function _sameSolidColor(a, b) {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+        if (a[i] !== b[i]) return false;
+    }
+    return true;
+}
+
 function _applyAllOptionsPreserveMesh(prev, st) {
+    const nextCatVis = _cloneNumMap(st.categoryVisible);
+    const nextCatOpa = _cloneNumMap(st.categoryOpacity);
+    const paletteChanged = prev.colorMode !== st.colorMode
+        || !_sameSolidColor(prev.solidColor, st.solidColor)
+        || prev.palette !== st.palette
+        || prev.colormap !== st.colormap
+        || !!prev.reverse !== !!st.reverse
+        || prev.vmin !== st.vmin
+        || prev.vmax !== st.vmax
+        || !_sameFlatMap(prev.categoryVisible, nextCatVis)
+        || !_sameFlatMap(prev.categoryOpacity, nextCatOpa);
     prev.enabled = true;
     prev.source = st.source;
     prev.order = st.order;
@@ -1989,9 +2095,9 @@ function _applyAllOptionsPreserveMesh(prev, st) {
     prev.colorMode = st.colorMode;
     prev.solidColor = st.solidColor;
     prev.palette = st.palette;
-    prev.paletteVersion = (prev.paletteVersion || 0) + 1;
-    prev.categoryVisible = _cloneNumMap(st.categoryVisible);
-    prev.categoryOpacity = _cloneNumMap(st.categoryOpacity);
+    if (paletteChanged) prev.paletteVersion = (prev.paletteVersion || 0) + 1;
+    prev.categoryVisible = nextCatVis;
+    prev.categoryOpacity = nextCatOpa;
     prev.colormap = st.colormap;
     prev.reverse = st.reverse;
     prev.vmin = st.vmin;
@@ -2289,7 +2395,7 @@ function _lookupSurfaceSlot(renderer, idOrArg, explicitId) {
                     return null;
                 }
                 if (!mesh._id) mesh._id = _nextMeshId++;
-                if (!Object.isFrozen(mesh)) Object.freeze(mesh);
+                _freezeSurfaceMesh(mesh);
                 const prevMesh = st.mesh;
                 st.mesh = mesh;
                 st.meshKey = key;

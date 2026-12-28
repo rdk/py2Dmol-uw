@@ -1301,4 +1301,32 @@ function mkTestMesh(vertCount) {
     H.G.releaseOwner(v);
 }
 
+// GL-9: changing multiState.sourceOffsets/sourceNames invalidates visTex slot even when shownRef/ver/nRaw match
+{
+    const H = loadMockGL();
+    const segs = H.bbSegs(0, 9);
+    const cols = segs.map(() => ({ r: 90, g: 150, b: 220 }));
+    const shownSet = new Set(['A', 'B']);
+    const opa = new Map([[0, 0.4], [5, 0.9]]);
+    const r = H.mkRenderer(H.helix(10), segs, {
+        shownObjects: shownSet,
+        multiState: { enabled: true, sourceNames: ['A', 'B'], sourceOffsets: [0, 5] },
+        _opacityVersion: 1,
+        drawnOpacity: () => opa,
+    });
+    assert.strictEqual(H.G.render(r, r.ctx, 320, 240, cols), true);
+    const subs1 = H.log.filter((e) => e[0] === 'texSubImage2D').length;
+    // Same shownSet ref, same size, same _opacityVersion, same nRaw -> no re-upload
+    assert.strictEqual(H.G.render(r, r.ctx, 320, 240, cols), true);
+    const subs2 = H.log.filter((e) => e[0] === 'texSubImage2D').length;
+    assert.strictEqual(subs2, subs1, 'GL-9: unchanged layoutSig reuses visTex');
+    // Reorder sourceNames/sourceOffsets -> must re-upload visTex
+    r.multiState.sourceNames = ['B', 'A'];
+    r.multiState.sourceOffsets = [0, 5];
+    assert.strictEqual(H.G.render(r, r.ctx, 320, 240, cols), true);
+    const subs3 = H.log.filter((e) => e[0] === 'texSubImage2D').length;
+    assert(subs3 > subs2, `GL-9: sourceOffsets/sourceNames change must re-upload visTex (${subs2} -> ${subs3})`);
+    H.G.releaseOwner(r);
+}
+
 console.log('gpu_state: ALL PASSED');

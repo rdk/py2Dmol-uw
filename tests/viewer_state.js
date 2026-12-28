@@ -1179,6 +1179,26 @@ const py2Dmol = sb.window.py2Dmol;
             vCap.dispose();
         }
 
+        // 3i. N9: removeObject cancels in-flight surface build matched only via _pendingSync
+        {
+            const vN9 = py2Dmol.show(sb.registerEl('host_n9'), mkCif(6, 'A', 0), { width: 300, height: 300, name: 'objN9', orient: false, controls: false });
+            vN9.addObject('other');
+            vN9.addFrame(mkFrame(4, 'A', 10), 'other');
+            const pendingSlot = {
+                id: 'pN9', enabled: true, source: 'atoms', atomSource: 'auto',
+                _syncObj: 'other', _syncShownSig: '', _pendingSync: { obj: 'objN9', shownSig: '' },
+                mesh: { _id: 909 }, meshKey: 'mk', building: true, pendingMeshKey: 'pk', version: 1,
+            };
+            vN9._surfaceLayers = new Map([['pN9', pendingSlot]]);
+            vN9._surfaceBuildGens = new Map([['pN9', 1]]);
+            vN9._surfaceInFlightGens = new Map([['pN9', 1]]);
+            vN9.removeObject('objN9', { skipRender: true });
+            assert.strictEqual(vN9._surfaceBuildGens.get('pN9'), 2, 'N9: removeObject bumps gen for _pendingSync target');
+            assert.strictEqual(pendingSlot.building, false, 'N9: removeObject clears building for _pendingSync target');
+            assert.strictEqual(pendingSlot._pendingSync, null, 'N9: removeObject clears _pendingSync');
+            vN9.dispose();
+        }
+
         console.log('viewer_state: ALL PASSED');
     }).catch((err) => {
         console.error(err);

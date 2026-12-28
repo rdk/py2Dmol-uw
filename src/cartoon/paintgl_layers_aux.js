@@ -85,6 +85,7 @@ const _defaultClipBuf = new Float32Array(16);
 const _cmapResolveScratch = { name: 'viridis', lut: null, hasAlpha: false, version: 0, reversed: false };
 const _emptyCatObj = Object.freeze({});
 const _ownerTags = new WeakMap();
+const _ownerKeys = new WeakMap();
 let _ownerSeq = 0;
 let _resPalBuildCount = 0;
 
@@ -99,7 +100,19 @@ function ownerTag(renderer) {
 }
 
 function ownerKey(renderer, id) {
-    return `${ownerTag(renderer)}:${id || 'default'}`;
+    const slot = id || 'default';
+    if (!renderer || typeof renderer !== 'object') return `anon:${slot}`;
+    let map = _ownerKeys.get(renderer);
+    if (!map) {
+        map = new Map();
+        _ownerKeys.set(renderer, map);
+    }
+    let key = map.get(slot);
+    if (key === undefined) {
+        key = `${ownerTag(renderer)}:${slot}`;
+        map.set(slot, key);
+    }
+    return key;
 }
 
 const COMMON_FRAME_UNIFORMS = [

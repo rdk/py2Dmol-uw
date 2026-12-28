@@ -266,7 +266,7 @@ function _py2dmolWorkerMain() {
             if (!residue.caAtom && atomNameVal === 'CA') residue.caAtom = atom;
             else if (!residue.c4Atom && (atomNameVal === "C4'" || atomNameVal === 'C4*')) residue.c4Atom = atom;
         }
-        if (modelResMap.size === 0) return { error: 'py2Dmol: that mmCIF has no atom records (empty)' };
+        if (modelResMap.size === 0) return { error: 'py2Dmol: that mmCIF has no atom records' };
         const wantBio = !opts || (opts.biounit !== false && opts.assembly !== false);
         const assemblyId = (opts && typeof opts.assembly === 'string' && opts.assembly.trim()) ? opts.assembly.trim() : null;
         const ops = wantBio && _biounitApi ? _biounitApi.extractCIFBiounitOperations(text, loops, assemblyId) : null;
@@ -293,7 +293,7 @@ function _py2dmolWorkerMain() {
         const wantBio = !opts || (opts.biounit !== false && opts.assembly !== false);
         const frames = _bcifReaderApi.parseBcifFramesDirect(bytes, wantBio, opts || null, true);
         if (!frames) return { needMainThread: true, reason: 'bcif-fallback' };
-        if (!frames.length) return { error: 'py2Dmol: that mmCIF has no atom records (empty)' };
+        if (!frames.length) return { error: 'py2Dmol: that BinaryCIF has no atom records' };
         return { frames, transfers: collectPackedTransfers(frames) };
     }
 
@@ -327,7 +327,7 @@ function _py2dmolWorkerMain() {
             frames[f + 6] = uy * nz - uz * ny; frames[f + 7] = uz * nx - ux * nz; frames[f + 8] = ux * ny - uy * nx;
         }
         cx[0] = mx; cx[1] = my; cx[2] = mz; cx[3] = Math.sqrt(maxR2);
-        return { n, frames, summary: cx, transfers: [coordsF32.buffer, frames.buffer, cx.buffer] };
+        return { n, frames, summary: cx, transfers: [frames.buffer, cx.buffer] };
     }
 
     const WEIGHT_CACHE = new Map();
@@ -1102,6 +1102,12 @@ function _createPy2dmolWorkerPool() {
         throw new Error('py2Dmol worker fallback unavailable');
     }
 
+    /**
+     * Compute per-residue local frames and bounds on a worker thread.
+     * Note: when `coordsF32` is a `Float32Array`, its underlying `ArrayBuffer` is
+     * transferred (detached, `byteLength === 0`) for zero-copy handoff. Pass a
+     * copy (`coordsF32.slice()`) or plain array if you need to retain the input.
+     */
     async function computeGeometryAsync(coordsF32, n, verifyTransfer) {
         if (!updateSupported()) {
             stats.fallbackCount++;

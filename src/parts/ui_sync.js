@@ -799,13 +799,8 @@ function wireNotebookLiveSync(ctx) {
                 if (!replayTimer) replayTimer = setTimeout(drainReplay, replayUntil - now);
             };
 
-            // Announce, and hold whatever the announcement shakes loose
-            replayUntil = performance.now() + REPLAY_MS;
-            channel.postMessage({
-                operation: 'viewerReady',
-                sourceInstanceId: thisInstanceId
-            });
-
+            // Install handler BEFORE announcing viewerReady so synchronous or
+            // fast-peer replays never arrive before onmessage is attached.
             channel.onmessage = (event) => {
                 if (!event || !event.data || typeof event.data !== 'object') return;
                 const { operation, args, sourceInstanceId, seq } = event.data;
@@ -827,6 +822,13 @@ function wireNotebookLiveSync(ctx) {
                     deliver(seq, () => handleReplaceFrame(frame, metaArg, objectName, seq));
                 }
             };
+
+            // Announce, and hold whatever the announcement shakes loose
+            replayUntil = performance.now() + REPLAY_MS;
+            channel.postMessage({
+                operation: 'viewerReady',
+                sourceInstanceId: thisInstanceId
+            });
         } catch (e) {
             // BroadcastChannel not supported
         }

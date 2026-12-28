@@ -419,7 +419,8 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
     const geomIn = new envOk.Float32Array([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     const geomOut = await envOk.py2dmolWorkers.computeGeometryAsync(geomIn, 3, true);
     assert(geomOut && geomOut.ok && geomOut.frames && geomOut.frames.length === 27 && geomOut.summary && geomOut.summary[3] > 0, 'Expected valid computeGeometryAsync frames/summary');
-    assert.strictEqual(envOk.py2dmolWorkers.getStats().lastZeroCopyVerified, true, 'Expected Transferable input ArrayBuffer to become neutered (byteLength === 0)');
+    assert.strictEqual(geomOut.transferBytes, geomOut.frames.byteLength + geomOut.summary.byteLength, 'N7: computeGeometryBatch must not echo unused input buffer in transferBytes');
+    assert.strictEqual(envOk.py2dmolWorkers.getStats().lastZeroCopyVerified, true, 'Expected Transferable output ArrayBuffer to become neutered (byteLength === 0)');
     console.log('PASS computeGeometryAsync Transferable zero-copy verification');
     passed++;
     envOk.py2dmolWorkers.terminate();
@@ -789,7 +790,7 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
         let emptyFallbackCalled = 0;
         await assert.rejects(
             () => envEmpty.py2dmolWorkers.parseTextAsync('data_empty\n', { biounit: false }, () => { emptyFallbackCalled++; return ['fallback']; }),
-            /empty/
+            /no atom records/
         );
         assert.strictEqual(emptyFallbackCalled, 0, 'empty valid CIF deterministic error does not trigger main-thread fallback');
 
@@ -1227,11 +1228,16 @@ function bcifStrCol(name, strs, IntDataType, literalQuestionMark) {
         const postMsgErr = await envMisc.py2dmolWorkers.parseTextAsync(cif, {});
         assert(Array.isArray(postMsgErr) && postMsgErr.length === 1, 'WORKER-7: pool recovers after onmessageerror');
 
-        // WORKER-9: empty CIF aligns error message prefix with synchronous parseCIF
+        // WORKER-9: empty mmCIF and BinaryCIF align error messages exactly with synchronous loader
         await assert.rejects(
             () => envMisc.py2dmolWorkers.parseTextAsync('data_empty\n', {}),
-            (e) => e && /py2Dmol:.*empty/i.test(String(e.message || e))
+            (e) => e && String(e.message || e) === 'py2Dmol: that mmCIF has no atom records'
         );
+        const bcifErrPool = fs.readFileSync(path.join(ROOT, 'src', 'io', 'worker_pool.js'), 'utf8');
+        assert(bcifErrPool.includes("py2Dmol: that BinaryCIF has no atom records"),
+            'WORKER-9: worker BCIF empty error must say BinaryCIF, not mmCIF');
+        assert(!bcifErrPool.includes('(empty)'),
+            'WORKER-9: worker empty error must omit (empty) suffix');
 
         envMisc.py2dmolWorkers.terminate();
         console.log('PASS WORKER-6/7/9 PDB skip, init-ping & onmessageerror recovery, prewarm(0) & empty CIF');

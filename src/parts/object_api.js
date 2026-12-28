@@ -468,8 +468,11 @@
             if (this._surfaceLayers && this._surfaceLayers.size > 0) {
                 for (const [slotId, st] of this._surfaceLayers) {
                     if (!st || st.atomSource === 'explicit' || st.source === 'isosurface') continue;
+                    const pending = st._pendingSync;
                     const syncedToRemoved = st._syncObj === name
-                        || (st._syncShownSig && st._syncShownSig.split('|').includes(name));
+                        || (st._syncShownSig && st._syncShownSig.split('|').includes(name))
+                        || !!(pending && (pending.obj === name
+                            || (pending.shownSig && pending.shownSig.split('|').includes(name))));
                     if (!syncedToRemoved) continue;
                     if (this._surfaceBuildGens) {
                         this._surfaceBuildGens.set(slotId, (this._surfaceBuildGens.get(slotId) || 0) + 1);

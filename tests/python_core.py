@@ -893,6 +893,18 @@ def test_py_8_to_22_protocol_and_api():
     v11.add(xyz + 2.0, align=False)
     s11_b = CAPTURES[-1][2]
 
+    # PY-8: static payload for scatter / position_names omit-clear parity
+    v8r = py2Dmol.view()
+    v8r._share_library = False
+    v8r.add(xyz, scatter=[1.0, 2.0], position_names=["ALA"] * 4, align=False)
+    v8r.add(xyz + 1.0, align=False)
+    v8r.add(xyz + 2.0, position_names=["GLY"] * 4, align=False)
+    v8r_html = _body_only(v8r)
+    p8r = _ScriptAndImgParser()
+    p8r.feed(v8r_html)
+    v8r_scripts = [b for _, b in p8r.scripts if "py2dmol_staticData" in b]
+    assert len(v8r_scripts) == 1
+
     CAPTURES.clear()
     v22 = py2Dmol.view(persistence=True)
     v22._share_library = False
@@ -901,6 +913,17 @@ def test_py_8_to_22_protocol_and_api():
     CAPTURES.clear()
     v22.add(xyz + 1.0, align=False)
     s22_a = CAPTURES[-1][2]
+
+    CAPTURES.clear()
+    v22_late = py2Dmol.view(persistence=True)
+    v22_late._share_library = False
+    with contextlib.redirect_stdout(io.StringIO()):
+        v22_late.show()
+    CAPTURES.clear()
+    v22_late.add(xyz + 1.0, align=False)
+    v22_late.add(xyz + 2.0, align=False)
+    s22_late_a = CAPTURES[0][2]
+    s22_late_b = CAPTURES[1][2]
 
     def _script_body(h):
         sp = _ScriptAndImgParser()
@@ -931,11 +954,16 @@ def test_py_8_to_22_protocol_and_api():
             "bundle_path": bundle_path,
             "v8_id": v8.config["viewer_id"],
             "v8_static_script": static_scripts[0],
+            "v8r_id": v8r.config["viewer_id"],
+            "v8r_static_script": v8r_scripts[0],
             "v11_id": v11.config["viewer_id"],
             "s11_a": _script_body(s11_a),
             "s11_b": _script_body(s11_b),
             "v22_id": v22.config["viewer_id"],
             "s22_a": _script_body(s22_a),
+            "v22_late_id": v22_late.config["viewer_id"],
+            "s22_late_a": _script_body(s22_late_a),
+            "s22_late_b": _script_body(s22_late_b),
             "p13_add": p13_add,
             "p13_rep": p13_rep,
         }
@@ -1043,6 +1071,18 @@ assert.strictEqual(f8[1].chains[0], 'B');
 assert.strictEqual(f8[2].chains[0], 'B', 'inherited chain frame 2 must not revert to frame 0 A');
 for (const k of Object.keys(f8[1])) assert.notStrictEqual(f8[1][k], undefined, 'no undefined own key ' + k);
 
+// PY-8 (R7): omitted scatter / position_names clear instead of carrying forward in static mode
+vm.runInContext(inp.v8r_static_script, sandbox);
+const api8r = mount(inp.v8r_id);
+const f8r = api8r.renderer.objectsData['0'].frames;
+assert.strictEqual(f8r.length, 3);
+assert.deepStrictEqual(Array.from(f8r[0].scatter), [1.0, 2.0]);
+assert.strictEqual(f8r[1].scatter, undefined, 'R7: omitted scatter must not carry forward on static frame 1');
+assert.strictEqual(f8r[2].scatter, undefined, 'R7: omitted scatter must not carry forward on static frame 2');
+assert.strictEqual(f8r[0].position_names[0], 'ALA');
+assert.strictEqual(f8r[1].position_names, undefined, 'R7: omitted position_names must not carry forward on static frame 1');
+assert.strictEqual(f8r[2].position_names[0], 'GLY');
+
 // PY-10: out-of-order live appends stay ordered by seq
 const api10 = mount('py10_id');
 api10.handleIncrementalStateUpdate({ '0': [{ coords: [[3,0,0],[7,0,0],[11,1.4,0],[15,0,0]], align: false }] }, {}, 3, null);
@@ -1123,10 +1163,21 @@ const api13_new = mount('py13_id');
 assert.strictEqual(r1_prev._disposed, true, 'prior renderer disposed on remount');
 assert.strictEqual(!!api13_new.renderer._disposed, false);
 
-// PY-22: Jupyter direct delivery in persistence=True does not accumulate __py2dmolTx[vid].held
+// PY-22: Jupyter direct delivery and late-init same-window viewerReady release __py2dmolTx[vid].held
 mount(inp.v22_id);
 vm.runInContext(inp.s22_a, sandbox);
 assert.strictEqual(sandbox.window.__py2dmolTx[inp.v22_id].held.size, 0, 'persistence=True direct delivery holds nothing in memory');
+vm.runInContext(inp.s22_late_a, sandbox);
+vm.runInContext(inp.s22_late_b, sandbox);
+assert.strictEqual(sandbox.window.__py2dmolTx[inp.v22_late_id].held.size, 2, 'pre-mount persistence=True buffers until viewerReady');
+const origST = sandbox.setTimeout;
+const pendingTimers = [];
+sandbox.setTimeout = (fn) => { pendingTimers.push(fn); return pendingTimers.length; };
+const api22Late = mount(inp.v22_late_id);
+sandbox.setTimeout = origST;
+for (const fn of pendingTimers) fn();
+assert.strictEqual(api22Late.renderer.objectsData['0'].frames.length, 2, 'late-init viewerReady replays all buffered frames');
+assert.strictEqual(sandbox.window.__py2dmolTx[inp.v22_late_id].held.size, 0, 'PY-22: same-window viewerReady clears held after replay');
 console.log('Node PY-8/10/11/13/16/22 checks: ok');
 """
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:

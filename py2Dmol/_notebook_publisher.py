@@ -148,9 +148,10 @@ class NotebookPublisher:
             'tt.ready=true;const ks=[...tt.held.keys()].sort((a,b)=>a-b);'
             'for(const k of ks)tt.ch.postMessage(tt.held.get(k));'
             f'if(!{keep_all}&&ks.length>1){{const lk=ks[ks.length-1];const lv=tt.held.get(lk);tt.held.clear();tt.held.set(lk,lv);}}'
+            f'else if({keep_all}&&window.py2dmol_viewers&&window.py2dmol_viewers[vid]){{tt.held.clear();}}'
             '}};}'
             f'const msg={{operation:"{wire_op}",args:{args_js},seq:p.seq}};'
-            f'if(direct){{t.ready=true;if(!{keep_all}){{t.held.clear();t.held.set(p.seq,msg);}}}}'
+            f'if(direct){{t.ready=true;t.held.clear();if(!{keep_all})t.held.set(p.seq,msg);}}'
             f'else{{if(!{keep_all}&&t.ready)t.held.clear();t.held.set(p.seq,msg);}}'
             't.ch.postMessage(msg);}catch(e){}'
         )

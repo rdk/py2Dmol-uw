@@ -2367,6 +2367,52 @@ function makeRenderer(frames) {
                 assert.strictEqual(afterProj.vmax, 39, 'R5: channel b vmax must not inherit channel a vmax');
                 rCh.dispose();
             }
+
+            // SURF-16 (16a/16d), N8, N9, N11: deep-frozen metadata, ownerKey memo, paletteVersion, _pendingSync, cloud removal/rename
+            {
+                const f0 = mkSmallFrame(170);
+                const r16 = makeRenderer([f0]);
+                const xf = { t: [1, 2, 3], u: [1, 0, 0, 0, 1, 0, 0, 0, 1] };
+                r16.objectsData.obj1.alignTransform = xf;
+                await r16.setSurface('s16', { sync: true, opacity: 0.8 });
+                const s16 = r16.getSurface('s16');
+                assert(Object.isFrozen(s16.mesh), 'SURF-16a: mesh frozen');
+                if (Array.isArray(s16.mesh.centre)) assert(Object.isFrozen(s16.mesh.centre), 'SURF-16a: mesh.centre frozen');
+                const mRef = s16.mesh;
+                const st16 = r16._surfaceLayers.get('s16');
+                const pv0 = st16.paletteVersion || 0;
+                await r16.setSurface('s16', { sync: true, opacity: 0.55 });
+                assert.strictEqual(r16.getSurface('s16').mesh, mRef, 'SURF-16a: mesh identity preserved');
+                assert.strictEqual(st16.paletteVersion || 0, pv0, 'N8: style-only setSurface must not bump paletteVersion');
+
+                // N11: removePointCloud & channel rename clear dependent isosurface and projection
+                const pts = [];
+                const chA = [];
+                for (let i = 0; i < 20; i++) {
+                    pts.push([i * 1.0, 0, 0]);
+                    chA.push(i / 20);
+                }
+                r16.setPointCloud('pc16', { positions: pts, channels: { a: chA } });
+                await r16.projectPointCloudToSurface('pc16', 'a', { surfaceId: 's16', sync: true });
+                assert.strictEqual(r16.getSurface('s16').projection.channel, 'a');
+                // Replace cloud renaming channel a -> b
+                r16.setPointCloud('pc16', { positions: pts, channels: { b: chA } });
+                assert.strictEqual(r16.getSurface('s16').projection, null, 'N11: renaming projected channel clears stale projection');
+                // Re-project and remove via empty positions (setPointCloud -> removePointCloud)
+                await r16.projectPointCloudToSurface('pc16', 'b', { surfaceId: 's16', sync: true });
+                assert(r16.getSurface('s16').projection);
+                const isoSlot = {
+                    id: 'iso16', enabled: true, source: 'isosurface', atomSource: 'explicit',
+                    isoSpec: { cloudId: 'pc16' }, mesh: mRef, meshKey: 'k', building: true,
+                    pendingMeshKey: 'pk', _pendingSync: { obj: 'obj1', shownSig: '' }, version: 1,
+                };
+                r16._surfaceLayers.set('iso16', isoSlot);
+                r16.setPointCloud('pc16', { positions: [] });
+                assert.strictEqual(r16.getSurface('s16').projection, null, 'N11: empty positions clears dependent projection');
+                assert.strictEqual(isoSlot.mesh, null, 'N11: empty positions clears dependent isosurface mesh');
+                assert.strictEqual(isoSlot.building, false, 'N11: empty positions clears dependent isosurface building');
+                r16.dispose();
+            }
         }
         sandbox.window.__surfaceStamps = prevStamps;
     }

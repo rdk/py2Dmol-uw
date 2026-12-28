@@ -508,16 +508,22 @@ function _raySphereHitViewT(ox, oy, oz, dx, dy, dz, px, py, pz, r) {
                     if (st.source === 'isosurface' && st.isoSpec && st.isoSpec.cloudId === key
                         && typeof this.setSurface === 'function') {
                         void this.setSurface(sid, st).catch(() => {});
-                    } else if (spec.reproject !== false && st.projection && st.projection.cloudId === key && st.mesh) {
-                        const prevCh = prev && prev.channels && prev.channels[st.projection.channel];
+                    } else if (st.projection && st.projection.cloudId === key) {
                         const nextCh = rec.channels && rec.channels[st.projection.channel];
-                        const sameProjData = samePositions && prevCh && nextCh && _sameFloat32Array(prevCh.values, nextCh.values);
-                        if (!sameProjData) {
-                            void this.projectPointCloudToSurface(
-                                key,
-                                st.projection.channel,
-                                Object.assign({}, st.projection.opts, { surfaceId: sid, sync: !!(spec && spec.sync), _reproject: true })
-                            ).catch(() => {});
+                        if (!nextCh) {
+                            st.projection = null;
+                            st._projGen = (st._projGen || 0) + 1;
+                            st.version = (st.version || 0) + 1;
+                        } else if (spec.reproject !== false && st.mesh) {
+                            const prevCh = prev && prev.channels && prev.channels[st.projection.channel];
+                            const sameProjData = samePositions && prevCh && _sameFloat32Array(prevCh.values, nextCh.values);
+                            if (!sameProjData) {
+                                void this.projectPointCloudToSurface(
+                                    key,
+                                    st.projection.channel,
+                                    Object.assign({}, st.projection.opts, { surfaceId: sid, sync: !!(spec && spec.sync), _reproject: true })
+                                ).catch(() => {});
+                            }
                         }
                     }
                 }
@@ -620,7 +626,32 @@ function _raySphereHitViewT(ox, oy, oz, dx, dy, dz, px, py, pz, r) {
             const existed = this._pointLayers.delete(key);
             if (!existed) return false;
             const layers = (typeof window !== 'undefined') ? window.py2dmolLayers : null;
+            const sc = (typeof window !== 'undefined') ? window.py2dmolSurfaceCache : null;
             if (layers && typeof layers.releaseCloud === 'function') layers.releaseCloud(this, key);
+            if (this._surfaceLayers && this._surfaceLayers.size > 0) {
+                for (const [sid, st] of this._surfaceLayers) {
+                    if (!st) continue;
+                    if (st.source === 'isosurface' && st.isoSpec && st.isoSpec.cloudId === key) {
+                        if (this._surfaceBuildGens) {
+                            this._surfaceBuildGens.set(sid, (this._surfaceBuildGens.get(sid) || 0) + 1);
+                        }
+                        if (this._surfaceInFlightGens) this._surfaceInFlightGens.set(sid, 0);
+                        if (this._surfaceInFlightPromises) this._surfaceInFlightPromises.delete(sid);
+                        if (sc && typeof sc.releaseLease === 'function') sc.releaseLease(this, sid);
+                        if (layers && typeof layers.releaseSurface === 'function') layers.releaseSurface(this, sid);
+                        st.mesh = null;
+                        st.meshKey = '';
+                        st.building = false;
+                        st.pendingMeshKey = '';
+                        st._pendingSync = null;
+                        st.version = (st.version || 0) + 1;
+                    } else if (st.projection && st.projection.cloudId === key) {
+                        st.projection = null;
+                        st._projGen = (st._projGen || 0) + 1;
+                        st.version = (st.version || 0) + 1;
+                    }
+                }
+            }
             if (layers && typeof layers.releaseOwnerIfEmpty === 'function') {
                 layers.releaseOwnerIfEmpty(this);
             } else {

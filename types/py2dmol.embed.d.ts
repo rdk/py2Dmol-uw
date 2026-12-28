@@ -285,6 +285,10 @@ export interface Py2DmolScalarOpacitySpec {
   [key: string]: unknown;
 }
 
+/**
+ * Shared cached surface mesh. Typed arrays and metadata are read-only cache
+ * views shared across viewers reusing the same key; clone before mutating.
+ */
 export interface Py2DmolSurfaceMesh {
   _id?: number;
   vertexCount: number;
@@ -1250,6 +1254,24 @@ export interface Py2DmolSurfaceCacheGlobal {
   [key: string]: unknown;
 }
 
+export interface Py2DmolWorkers {
+  prewarm?(count?: number): number;
+  getStats?(): Record<string, unknown>;
+  terminate?(): void;
+  /**
+   * Compute per-residue local frames and bounds on a worker thread.
+   * When `coordsF32` is a `Float32Array`, its underlying `ArrayBuffer` is
+   * transferred (detached, `byteLength === 0`) for zero-copy handoff. Pass a
+   * copy (`coordsF32.slice()`) or plain array if you need to retain the input.
+   */
+  computeGeometryAsync?(
+    coordsF32: Float32Array | ArrayLike<number>,
+    n: number,
+    verifyTransfer?: boolean,
+  ): Promise<{ n: number; frames: Float32Array; summary: Float32Array; transferBytes?: number } | null>;
+  [key: string]: unknown;
+}
+
 declare global {
   interface Window {
     py2Dmol?: Py2DmolGlobal;
@@ -1257,5 +1279,6 @@ declare global {
     py2dmolCartoonGPU?: Py2DmolCartoonGPU;
     py2dmolLayers?: Py2DmolLayersGlobal;
     py2dmolSurfaceCache?: Py2DmolSurfaceCacheGlobal;
+    py2dmolWorkers?: Py2DmolWorkers;
   }
 }

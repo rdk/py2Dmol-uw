@@ -1561,14 +1561,18 @@ if ((window.py2dmol_staticData && window.py2dmol_staticData[viewerId]) && (windo
                             const val = lightFrame[key];
                             if (val === null) {
                                 if (key === 'plddts') fullFrameData[key] = null;
-                                delete prevInherited[key];
+                                if (STATIC_INHERITED_FIELDS.has(key)) prevInherited[key] = null;
                             } else if (val !== undefined) {
                                 fullFrameData[key] = val;
                                 if (STATIC_INHERITED_FIELDS.has(key)) prevInherited[key] = val;
                             }
                         } else if (STATIC_INHERITED_FIELDS.has(key)) {
-                            if (prevInherited[key] !== undefined) {
-                                fullFrameData[key] = prevInherited[key];
+                            if (Object.prototype.hasOwnProperty.call(prevInherited, key)) {
+                                if (prevInherited[key] !== null) {
+                                    fullFrameData[key] = prevInherited[key];
+                                } else if (key === 'plddts') {
+                                    fullFrameData[key] = null;
+                                }
                             } else if (fallback && staticLevel[fallback] !== undefined) {
                                 fullFrameData[key] = staticLevel[fallback];
                                 prevInherited[key] = staticLevel[fallback];

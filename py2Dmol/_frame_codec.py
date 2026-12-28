@@ -905,8 +905,9 @@ def project_static_frame(
 
     for key in FRAME_INHERITED:
         cur = frame.get(key)
-        if frame_idx == 0 or cur != prev_inherited.get(key):
-            if cur is not None or key in FRAME_SEND_NONE:
+        prev = prev_inherited.get(key)
+        if frame_idx == 0 or cur != prev:
+            if cur is not None or key in FRAME_SEND_NONE or (frame_idx > 0 and prev is not None):
                 light_frame[key] = cur
             prev_inherited[key] = cur
 
