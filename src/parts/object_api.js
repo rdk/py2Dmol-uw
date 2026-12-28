@@ -458,7 +458,7 @@
                     return o0 !== name && o1 !== name;
                 });
             }
-            if (this._focusByObject) delete this._focusByObject[name];
+            if (this._focusByObject) this._focusByObject.delete(name);
             this._forgetPending(name);
             this._opacityVersion = (this._opacityVersion || 0) + 1;
             if (this._drawnOpacityCache) this._drawnOpacityCache.valid = false;

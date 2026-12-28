@@ -24,15 +24,6 @@ measuring sign-dependence knows which painter it lives in.
 
 ---
 
-## 7. Focus mode and nucleotides
-
-Suggested and never confirmed: in focus mode, hide base plates by default and
-show the SIDE CHAINS of nucleotides that interact. Nothing was implemented; the
-mode's entry/exit snapshot rules in `src/parts/focus.js` are what any attempt
-has to respect.
-
----
-
 ## 9. protein_fighter vendors py2Dmol by hand
 
 `../protein_fighter/vendor/py2Dmol.embed.min.js` is a copy of this repo's embed
@@ -119,6 +110,7 @@ and keep a latch so the resolution switch does not oscillate.
 | `#4` | `ui` lane starves itself (`no result posted`) | **Resolved (2026-12-19, `f41d7a3` / `751fe3e`):** With `request_queue_size = 128` in `tests/probe_js.py`, 0 starvation errors across fixture-free `ui` (3/3) and fixture-backed `ui` (12/12 at `JOBS=2` and `JOBS=4`). Fixed `render.html` and `tests/render_page.py` `#canvas` selector (`canvas[data-py2dmol-canvas], #canvas`). |
 | `#6` | Round tube draws colour half a residue late | **Fixed (2026-12-21, `6765ace` / `v3.3.7`):** Added WeakMap-cached `_tubeEndpointColors(colors)` in `src/parts/colors.js` (without mutating `colors.halves`), midpoint splits in `_paintTubeSegments` (`src/core/mol.js`) and WebGL2 `VSTUBE`/`FSTUBE` (`TUBE_FLOATS = 18`, `aTColB`), and `_drEmitTubeInterval`/`_drFlushTubeRun` at `M<i>` midpoint joints (`src/cartoon/geom.js`). `tests/colour_centre.py` passed all 5 modes (`5.6x`-`18.0x`). |
 | `#6b` | First Style drag on a still structure costs one build | **Decision recorded (`v3.3.4`):** Global `frames.length >= 1` station arming is a net regression after `_gpuRibCollector` (`00890c6`) and `prog3Clean` (`cold_load_large` +63%, cold shader 3.4x, spin regresses, 21-41 px FP32 delta). Keep lazy arming (`frames.length > 1 \|\| _stationEligible` + sliders). Fixed 3 real station-path bugs (`_wantRibbonTrace` cap excluding side chains, `stationMeshOf` `ribPrimsSeen` guard, `drawResident` tail span index, `stationsOnly` mesh cache retention). |
+| `#7` | Focus mode and nucleotides | **Implemented (2026-12-28, `develop`):** `enterFocusMode()` hides `cartoonBasePlates` by default (syncing `#basePlatesCheckbox`) so interacting nucleotide heavy-atom side chains show clearly; `_focusSnapshot()`/`_focusRestore()`/`_resetFocusState()` restore `cartoonBasePlates` and per-object `bases` sets on exit or Clear All while preserving manual re-enabling inside the mode and leaving direct `focusOn()` untouched. Verified on `1EHZ.cif` in `tests/focus_mode.py` and `tests/viewer_state.js`. |
 | `#8` | Detail 2 arrowheads rebuild on strand extension | **Shipped (do not re-litigate):** Arrowhead duplicates the station at `u = 0` to keep its square back edge (`0 of 79` fight steps rebuild at Detail 2 vs `60 of 79` before). Gated by `tests/ss_axis.py --detail=2` and `tests/ss_arrow_shape.py`. |
 | `#10` | Sequential session loads leak first camera state | **Fixed (`v3.2.0`, `071903c`):** `loadViewerState` resets camera framing and extent state cleanly across sequential session loads (`tests/viewer_state.js`, `tests/state_roundtrip.py`). |
 | `#11` | Four-leg ligand junction planarity gate and run walk | **Resolved (2026-12-25, `v3.3.8`):** `throughPair` in `src/cartoon/geom_sticks.js` is purely bond-graph topological (cycle length + subtree reach + deterministic atom-index tie-breaker), and the 4-leg `tilt = 0.50` gate cached on `renderer._junctionTopo` (with collar setback clamped at `0.35 * len4`) is now exercised by the 5-atom `CONECT`-pinned 4-leg centre (`C8..C12`) added to `emit_pathological` in `tests/make_traj.py`: `_traj_patho_3chy.pdb` passed `tests/stick_topology.py` with `1` distinct shape `(1868, 1016, 4770)`, `84` mitred junctions, and `0 then 0` rebuilds. |

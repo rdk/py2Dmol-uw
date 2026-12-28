@@ -511,6 +511,46 @@ window.addEventListener('load', () => {
         await settle(4);
       }
 
+      // OPEN_WORK #7: nucleic acids in focus mode hide base plates by default
+      // and materialize interacting nucleotide side chains, then restore on exit.
+      {
+        const clearBtn2 = document.getElementById('clearAllButton');
+        if (clearBtn2) clearBtn2.click();
+        await settle(2);
+        await load('1EHZ.cif');
+        await until(loaded);
+        await settle(2);
+        const bp = document.getElementById('basePlatesCheckbox');
+        const bpOn = () => (bp ? bp.checked : null);
+        const nBase = r.coords.length;
+        const apiBefore = { plates: r.cartoonBasePlates !== false, checked: bpOn() };
+        r.focusOn({positions: [20]}, {animate: false});
+        await settle(1);
+        const apiDirect = { plates: r.cartoonBasePlates !== false, checked: bpOn() };
+        r.clearFocus(false);
+        await settle(1);
+        btn.click();
+        await settle(1);
+        const nucEntered = { plates: r.cartoonBasePlates !== false, checked: bpOn(), n: r.coords.length };
+        r.focusOn({positions: [20]}, {animate: false});
+        await settle(1);
+        const scKeys = Object.keys(r.objectsData).map((k) => r.objectsData[k].sidechains);
+        const scCount = scKeys.reduce((acc, s) => acc + (s instanceof Set ? s.size : 0), 0);
+        const nucFocused = { plates: r.cartoonBasePlates !== false, checked: bpOn(), n: r.coords.length, scCount, nBase };
+        btn.click();
+        await settle(1);
+        const nucAfter = { plates: r.cartoonBasePlates !== false, checked: bpOn(), n: r.coords.length };
+        btn.click();
+        await settle(1);
+        if (bp) { bp.checked = true; bp.dispatchEvent(new Event('change')); }
+        else { r.cartoonBasePlates = true; }
+        await settle(1);
+        btn.click();
+        await settle(1);
+        const nucManualAfter = { plates: r.cartoonBasePlates !== false, checked: bpOn() };
+        R.nucleic = { apiBefore, apiDirect, nucEntered, nucFocused, nucAfter, nucManualAfter };
+      }
+
     } catch (e) { R.error = String((e && e.stack) || e); }
     await fetch('/_result', {method: 'POST', body: JSON.stringify(R)});
   };
@@ -920,6 +960,28 @@ elif max(scaled_ext) - min(scaled_ext) > 0.02 * max(scaled_ext):
 elif len(floored) >= 2 and max(floored) - min(floored) > 0.02 * max(floored):
     bad.append(f"clicking from one floored residue to the next changes the"
                f" magnification: {floored} (extents {[p['ext'] for p in pr]})")
+
+nuc = R.get("nucleic") or {}
+if not nuc:
+    bad.append("the nucleic focus leg did not run")
+else:
+    print(f"  nucleic  before={nuc['apiBefore']} direct={nuc['apiDirect']}"
+          f" entered={nuc['nucEntered']} focused={nuc['nucFocused']}"
+          f" after={nuc['nucAfter']} manualAfter={nuc['nucManualAfter']}")
+    if not nuc["apiBefore"]["plates"]:
+        bad.append("1EHZ did not start with base plates enabled")
+    if not nuc["apiDirect"]["plates"]:
+        bad.append("direct focusOn() outside focus mode hid base plates")
+    if nuc["nucEntered"]["plates"] or nuc["nucEntered"]["checked"] is True:
+        bad.append(f"entering focus mode did not hide base plates: {nuc['nucEntered']}")
+    if nuc["nucFocused"]["plates"] or nuc["nucFocused"]["scCount"] <= 1 or nuc["nucFocused"]["n"] <= nuc["nucFocused"]["nBase"]:
+        bad.append(f"focusing nucleotide 20 did not show interacting side chains with base plates off: {nuc['nucFocused']}")
+    if not nuc["nucAfter"]["plates"] or nuc["nucAfter"]["checked"] is False:
+        bad.append(f"leaving focus mode did not restore base plates: {nuc['nucAfter']}")
+    if nuc["nucAfter"]["n"] != nuc["nucFocused"]["nBase"]:
+        bad.append(f"leaving focus mode left nucleic side chains materialized: {nuc['nucAfter']['n']} vs {nuc['nucFocused']['nBase']}")
+    if not nuc["nucManualAfter"]["plates"]:
+        bad.append(f"re-enabling base plates inside focus mode did not survive exit: {nuc['nucManualAfter']}")
 
 for m in bad:
     print("FAIL:", m)

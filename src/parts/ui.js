@@ -1229,6 +1229,9 @@ if (arrowsCheckbox) {
 const basePlatesCheckbox = containerElement.querySelector('#basePlatesCheckbox');
 if (basePlatesCheckbox) {
     basePlatesCheckbox.checked = renderer.cartoonBasePlates !== false;
+    renderer._syncBasePlatesCheckbox = () => {
+        basePlatesCheckbox.checked = renderer.cartoonBasePlates !== false;
+    };
     basePlatesCheckbox.addEventListener('change', (e) => {
         renderer.cartoonBasePlates = e.target.checked;
         renderer.render('basePlatesCheckbox');

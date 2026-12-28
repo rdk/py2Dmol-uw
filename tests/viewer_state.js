@@ -1199,6 +1199,52 @@ const py2Dmol = sb.window.py2Dmol;
             vN9.dispose();
         }
 
+        // 3j. N14 & OPEN_WORK #7: Map.delete on _focusByObject and base plates snapshot/restore in focus mode
+        {
+            const vF7 = py2Dmol.show(sb.registerEl('host_f7'), mkCif(6, 'A', 0), { width: 300, height: 300, name: 'A', orient: false, controls: false });
+            let syncCalls = 0;
+            vF7._syncBasePlatesCheckbox = () => { syncCalls++; };
+            vF7.cartoonBasePlates = true;
+            vF7.objectsData.A.bases = new Set([0, 1]);
+            vF7.addObject('B');
+            vF7.addFrame(mkFrame(4, 'A', 20), 'B');
+            // Direct focusOn outside focus mode leaves cartoonBasePlates untouched
+            vF7.focusOn({ positions: [1] }, { animate: false });
+            assert.strictEqual(vF7.cartoonBasePlates, true, 'OPEN_WORK #7: direct focusOn outside mode keeps base plates');
+            vF7.clearFocus(false);
+            // Enter focus mode hides base plates and remembers per-object bases
+            assert.strictEqual(vF7.enterFocusMode(), true);
+            assert.strictEqual(vF7.cartoonBasePlates, false, 'OPEN_WORK #7: enterFocusMode hides base plates');
+            assert(syncCalls >= 1, 'OPEN_WORK #7: _syncBasePlatesCheckbox called on enter');
+            vF7._focusByObject = new Map([['A', new Set([2])], ['B', new Set([1])]]);
+            // N14: removing A deletes Map entry so re-adding A does not inherit old focused selection
+            vF7.removeObject('A', { skipRender: true });
+            assert.strictEqual(vF7._focusByObject.has('A'), false, 'N14: removeObject deletes key from _focusByObject Map');
+            assert.strictEqual(vF7._focusByObject.has('B'), true, 'N14: sibling focus entry preserved');
+            // Exit restores cartoonBasePlates
+            assert.strictEqual(vF7.exitFocusMode(false), true);
+            assert.strictEqual(vF7.cartoonBasePlates, true, 'OPEN_WORK #7: exitFocusMode restores base plates');
+            // Manual re-enable inside focus mode survives exit
+            vF7.enterFocusMode();
+            vF7.cartoonBasePlates = true;
+            vF7.exitFocusMode(false);
+            assert.strictEqual(vF7.cartoonBasePlates, true, 'OPEN_WORK #7: manual base plates toggle survives exit');
+            // _resetFocusState restores borrowed cartoonBasePlates
+            vF7.enterFocusMode();
+            assert.strictEqual(vF7.cartoonBasePlates, false);
+            vF7._resetFocusState();
+            assert.strictEqual(vF7.cartoonBasePlates, true, 'OPEN_WORK #7: _resetFocusState restores base plates');
+            // Exit restores per-object bases Set
+            vF7.addObject('C');
+            vF7.addFrame(mkFrame(4, 'A', 40), 'C');
+            vF7.objectsData.C.bases = new Set([1, 2]);
+            vF7.enterFocusMode();
+            vF7.objectsData.C.bases = new Set([0]);
+            vF7.exitFocusMode(false);
+            assert.deepStrictEqual(Array.from(vF7.objectsData.C.bases), [1, 2], 'OPEN_WORK #7: exitFocusMode restores per-object bases');
+            vF7.dispose();
+        }
+
         console.log('viewer_state: ALL PASSED');
     }).catch((err) => {
         console.error(err);

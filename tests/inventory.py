@@ -104,7 +104,7 @@ FIXTURES_MAP = {
     "export_html": ("1UBQ.cif",),
     "focus_cost": ("4HHB.cif",),
     "focus_faces": ("4HHB.cif",),
-    "focus_mode": ("1UBQ.cif", "4HHB.cif"),
+    "focus_mode": ("1UBQ.cif", "4HHB.cif", "1EHZ.cif"),
     "focus_pixels": ("4HHB.cif",),
     "focus_rebuilds": ("4HHB.cif",),
     "frame_policy": ("1UBQ.cif",),

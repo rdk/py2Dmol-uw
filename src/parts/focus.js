@@ -44,14 +44,19 @@
          */
         _focusSnapshot() {
             const sidechains = new Map();
+            const bases = new Map();
             for (const name of Object.keys(this.objectsData || {})) {
                 const obj = this.objectsData[name];
                 if (!obj) continue;
                 sidechains.set(name, obj.sidechains instanceof Set
                     ? new Set(obj.sidechains) : null);
+                bases.set(name, obj.bases instanceof Set
+                    ? new Set(obj.bases) : null);
             }
             return {
                 sidechains,
+                bases,
+                cartoonBasePlates: this.cartoonBasePlates !== false,
                 clip: (typeof this.clipSlabOn === 'function' && this.clipSlabOn())
                     ? { near: this.clipNear, far: this.clipFar } : null,
                 center: this.viewerState.center
@@ -99,6 +104,19 @@
             for (const [name, set] of snap.sidechains) {
                 const obj = this.objectsData[name];
                 if (obj) obj.sidechains = set;
+            }
+            if (snap.bases) {
+                for (const [name, set] of snap.bases) {
+                    const obj = this.objectsData[name];
+                    if (obj) obj.bases = set;
+                }
+            }
+            // Restore base plates when leaving the mode unless the reader
+            // explicitly turned them back on while inside focus mode.
+            if (!this._focusMode && this.cartoonBasePlates === false
+                && snap.cartoonBasePlates !== false) {
+                this.cartoonBasePlates = true;
+                if (this._syncBasePlatesCheckbox) this._syncBasePlatesCheckbox();
             }
             this._invalidateSegmentCache();
             this.reloadDrawn(true);
@@ -239,7 +257,12 @@
                 const obj = this.objectsData[name];
                 if (obj && obj.sidechains) { obj.sidechains = null; hadSidechains = true; }
             }
-            if (hadSidechains) {
+            const hadBasePlates = this.cartoonBasePlates !== false;
+            if (hadBasePlates) {
+                this.cartoonBasePlates = false;
+                if (this._syncBasePlatesCheckbox) this._syncBasePlatesCheckbox();
+            }
+            if (hadSidechains || hadBasePlates) {
                 this._invalidateSegmentCache();
                 this.reloadDrawn(true);
             }
@@ -381,6 +404,10 @@
             if (this.selectionMark === 'outline') {
                 this.selectionMark = (snap && snap.selectionMark) || 'highlight';
                 if (this._syncSelectionMark) this._syncSelectionMark();
+            }
+            if (this.cartoonBasePlates === false && (!snap || snap.cartoonBasePlates !== false)) {
+                this.cartoonBasePlates = true;
+                if (this._syncBasePlatesCheckbox) this._syncBasePlatesCheckbox();
             }
             if (this._syncFocusButton) this._syncFocusButton();
             return true;
