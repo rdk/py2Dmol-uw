@@ -603,9 +603,36 @@ function _py2dmolInitSurfaceMesher() {
 
     const _snCorner = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1]];
     const _snEdges = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
+    // 256-entry Surface Nets LUT in exact _snEdges (0..11) order for bitwise-identical vertex centroids.
+    const _snEdgeOff = new Uint16Array(257);
+    const _snEdgeA = new Uint8Array(256 * 12);
+    const _snEdgeB = new Uint8Array(256 * 12);
+    {
+        let pos = 0;
+        for (let m = 0; m < 256; m++) {
+            _snEdgeOff[m] = pos;
+            for (let ei = 0; ei < 12; ei++) {
+                const ea = _snEdges[ei][0], eb = _snEdges[ei][1];
+                if (((m >> ea) & 1) !== ((m >> eb) & 1)) {
+                    _snEdgeA[pos] = ea;
+                    _snEdgeB[pos] = eb;
+                    pos++;
+                }
+            }
+        }
+        _snEdgeOff[256] = pos;
+    }
     const _snVal = new Float64Array(8);
     const _snQ = new Int32Array(8);
     const _aoScratch = new Float64Array(3);
+    const _gradScratch = new Float64Array(3);
+    const _GRID_POOL_MAX = 4000000;
+    const _gridPool = {
+        V: new Float32Array(0),
+        W: new Float32Array(0),
+        O: new Int32Array(0),
+        C: new Float32Array(0),
+    };
     const _snScratch = {
         cellVert: new Int32Array(0),
         actI: new Int32Array(0),
@@ -613,6 +640,7 @@ function _py2dmolInitSurfaceMesher() {
         actK: new Int32Array(0),
         actC: new Int32Array(0),
         actQ: new Int32Array(0),
+        actMask: new Uint8Array(0),
         ensureCellVert(n) {
             if (this.cellVert.length < n) this.cellVert = new Int32Array(Math.max(n, this.cellVert.length * 2 || 4096));
             return this.cellVert;
@@ -625,6 +653,9 @@ function _py2dmolInitSurfaceMesher() {
                 if (copyLen > 0) next.set(this[k].subarray(0, copyLen));
                 this[k] = next;
             }
+            const nextM = new Uint8Array(cap);
+            if (copyLen > 0) nextM.set(this.actMask.subarray(0, copyLen));
+            this.actMask = nextM;
             return cap;
         },
     };
@@ -765,6 +796,81 @@ function _py2dmolInitSurfaceMesher() {
         return c0 + (c01 + (c11 - c01) * v - c0) * w;
     }
 
+    function _trilinearGrad(arr, nx, nxy, maxX, maxY, maxZ, orgX, orgY, orgZ, invHx, invHy, invHz, x, y, z, gxE, gyE, gzE, signMul, out) {
+        let fx0 = (x - orgX) * invHx; if (fx0 < 0) fx0 = 0; else if (fx0 > maxX) fx0 = maxX;
+        let fy0 = (y - orgY) * invHy; if (fy0 < 0) fy0 = 0; else if (fy0 > maxY) fy0 = maxY;
+        let fz0 = (z - orgZ) * invHz; if (fz0 < 0) fz0 = 0; else if (fz0 > maxZ) fz0 = maxZ;
+        const ii0 = fx0 | 0, jj0 = fy0 | 0, kk0 = fz0 | 0;
+        const u0 = fx0 - ii0, v0 = fy0 - jj0, w0 = fz0 - kk0;
+        const yOff0 = nx * jj0, zOff0 = kk0 * nxy;
+
+        // X pair shares (jj0, kk0, v0, w0)
+        let fxm = (x - gxE - orgX) * invHx; if (fxm < 0) fxm = 0; else if (fxm > maxX) fxm = maxX;
+        let fxp = (x + gxE - orgX) * invHx; if (fxp < 0) fxp = 0; else if (fxp > maxX) fxp = maxX;
+        let q = (fxm | 0) + yOff0 + zOff0;
+        let um = fxm - (fxm | 0);
+        let qn = q + nx, qz = q + nxy, qzn = qz + nx;
+        let v00 = arr[q], v10 = arr[qn], v01 = arr[qz], v11 = arr[qzn];
+        let c00 = v00 + (arr[q + 1] - v00) * um, c10 = v10 + (arr[qn + 1] - v10) * um;
+        let c01 = v01 + (arr[qz + 1] - v01) * um, c11 = v11 + (arr[qzn + 1] - v11) * um;
+        let c0 = c00 + (c10 - c00) * v0;
+        const xm = c0 + (c01 + (c11 - c01) * v0 - c0) * w0;
+        q = (fxp | 0) + yOff0 + zOff0;
+        let up = fxp - (fxp | 0);
+        qn = q + nx; qz = q + nxy; qzn = qz + nx;
+        v00 = arr[q]; v10 = arr[qn]; v01 = arr[qz]; v11 = arr[qzn];
+        c00 = v00 + (arr[q + 1] - v00) * up; c10 = v10 + (arr[qn + 1] - v10) * up;
+        c01 = v01 + (arr[qz + 1] - v01) * up; c11 = v11 + (arr[qzn + 1] - v11) * up;
+        c0 = c00 + (c10 - c00) * v0;
+        const xp = c0 + (c01 + (c11 - c01) * v0 - c0) * w0;
+
+        // Y pair shares (ii0, kk0, u0, w0)
+        let fym = (y - gyE - orgY) * invHy; if (fym < 0) fym = 0; else if (fym > maxY) fym = maxY;
+        let fyp = (y + gyE - orgY) * invHy; if (fyp < 0) fyp = 0; else if (fyp > maxY) fyp = maxY;
+        q = ii0 + nx * (fym | 0) + zOff0;
+        let vm = fym - (fym | 0);
+        qn = q + nx; qz = q + nxy; qzn = qz + nx;
+        v00 = arr[q]; v10 = arr[qn]; v01 = arr[qz]; v11 = arr[qzn];
+        c00 = v00 + (arr[q + 1] - v00) * u0; c10 = v10 + (arr[qn + 1] - v10) * u0;
+        c01 = v01 + (arr[qz + 1] - v01) * u0; c11 = v11 + (arr[qzn + 1] - v11) * u0;
+        c0 = c00 + (c10 - c00) * vm;
+        const ym = c0 + (c01 + (c11 - c01) * vm - c0) * w0;
+        q = ii0 + nx * (fyp | 0) + zOff0;
+        let vp = fyp - (fyp | 0);
+        qn = q + nx; qz = q + nxy; qzn = qz + nx;
+        v00 = arr[q]; v10 = arr[qn]; v01 = arr[qz]; v11 = arr[qzn];
+        c00 = v00 + (arr[q + 1] - v00) * u0; c10 = v10 + (arr[qn + 1] - v10) * u0;
+        c01 = v01 + (arr[qz + 1] - v01) * u0; c11 = v11 + (arr[qzn + 1] - v11) * u0;
+        c0 = c00 + (c10 - c00) * vp;
+        const yp = c0 + (c01 + (c11 - c01) * vp - c0) * w0;
+
+        // Z pair shares (ii0, jj0, u0, v0)
+        let fzm = (z - gzE - orgZ) * invHz; if (fzm < 0) fzm = 0; else if (fzm > maxZ) fzm = maxZ;
+        let fzp = (z + gzE - orgZ) * invHz; if (fzp < 0) fzp = 0; else if (fzp > maxZ) fzp = maxZ;
+        q = ii0 + yOff0 + (fzm | 0) * nxy;
+        let wm = fzm - (fzm | 0);
+        qn = q + nx; qz = q + nxy; qzn = qz + nx;
+        v00 = arr[q]; v10 = arr[qn]; v01 = arr[qz]; v11 = arr[qzn];
+        c00 = v00 + (arr[q + 1] - v00) * u0; c10 = v10 + (arr[qn + 1] - v10) * u0;
+        c01 = v01 + (arr[qz + 1] - v01) * u0; c11 = v11 + (arr[qzn + 1] - v11) * u0;
+        c0 = c00 + (c10 - c00) * v0;
+        const zm = c0 + (c01 + (c11 - c01) * v0 - c0) * wm;
+        q = ii0 + yOff0 + (fzp | 0) * nxy;
+        let wp = fzp - (fzp | 0);
+        qn = q + nx; qz = q + nxy; qzn = qz + nx;
+        v00 = arr[q]; v10 = arr[qn]; v01 = arr[qz]; v11 = arr[qzn];
+        c00 = v00 + (arr[q + 1] - v00) * u0; c10 = v10 + (arr[qn + 1] - v10) * u0;
+        c01 = v01 + (arr[qz + 1] - v01) * u0; c11 = v11 + (arr[qzn + 1] - v11) * u0;
+        c0 = c00 + (c10 - c00) * v0;
+        const zp = c0 + (c01 + (c11 - c01) * v0 - c0) * wp;
+
+        let gx = (xm - xp) * signMul;
+        let gy = (ym - yp) * signMul;
+        let gz = (zm - zp) * signMul;
+        const invGl = 1 / (Math.sqrt(gx * gx + gy * gy + gz * gz) || 1);
+        out[0] = gx * invGl; out[1] = gy * invGl; out[2] = gz * invGl;
+    }
+
     function _finalizeIdwVertex(vi, kFound, maxK, topIdx, topD2, eps, power, cloudValues, nbrIdx, nbrW) {
         let wSum = 0, valSum = 0;
         const base = vi * maxK;
@@ -848,8 +954,6 @@ function _py2dmolInitSurfaceMesher() {
         const invHx = 1 / hx, invHy = 1 / hy, invHz = 1 / hz;
 
         const maxX = nx - 1.001, maxY = ny - 1.001, maxZ = nz - 1.001;
-        const sampleScalar = (x, y, z) => _trilinearSample(V, nx, nxy, maxX, maxY, maxZ, orgX, orgY, orgZ, invHx, invHy, invHz, x, y, z);
-
         const cnx1 = nx - 1, cny1 = ny - 1, cnz1 = nz - 1;
         const cnxy1 = cnx1 * cny1;
         const totalCells = cnxy1 * cnz1;
@@ -863,6 +967,7 @@ function _py2dmolInitSurfaceMesher() {
         let actK = _snScratch.actK;
         let actC = _snScratch.actC;
         let actQ = _snScratch.actQ;
+        let actMask = _snScratch.actMask;
         const posSign = signMul > 0;
 
         for (let k = 0; k < cnz1; k++) {
@@ -933,16 +1038,14 @@ function _py2dmolInitSurfaceMesher() {
                     }
 
                     let sx = 0, sy = 0, sz = 0, en = 0;
-                    for (let ei = 0; ei < 12; ei++) {
-                        const ed = _snEdges[ei];
-                        const ea = ed[0], eb = ed[1];
+                    for (let ep = _snEdgeOff[mask], epEnd = _snEdgeOff[mask + 1]; ep < epEnd; ep++) {
+                        const ea = _snEdgeA[ep], eb = _snEdgeB[ep];
                         const va = _snVal[ea], vb = _snVal[eb];
-                        if ((va > 0) === (vb > 0)) continue;
                         const t = va / (va - vb);
-                        const ca = _snCorner[ea], cb = _snCorner[eb];
-                        sx += ca[0] + (cb[0] - ca[0]) * t;
-                        sy += ca[1] + (cb[1] - ca[1]) * t;
-                        sz += ca[2] + (cb[2] - ca[2]) * t;
+                        const ax = ea & 1, ay = (ea >> 1) & 1, az = ea >> 2;
+                        sx += ax + ((eb & 1) - ax) * t;
+                        sy += ay + (((eb >> 1) & 1) - ay) * t;
+                        sz += az + ((eb >> 2) - az) * t;
                         en++;
                     }
                     if (!en) continue;
@@ -951,16 +1054,12 @@ function _py2dmolInitSurfaceMesher() {
                     const vy = orgY + (j + sy * invEn) * hy;
                     const vz = orgZ + (k + sz * invEn) * hz;
 
-                    let gx = (sampleScalar(vx - gradEx, vy, vz) - sampleScalar(vx + gradEx, vy, vz)) * signMul;
-                    let gy = (sampleScalar(vx, vy - gradEy, vz) - sampleScalar(vx, vy + gradEy, vz)) * signMul;
-                    let gz = (sampleScalar(vx, vy, vz - gradEz) - sampleScalar(vx, vy, vz + gradEz)) * signMul;
-                    const gl = Math.sqrt(gx * gx + gy * gy + gz * gz) || 1;
-                    const invGl = 1 / gl;
-                    gx *= invGl; gy *= invGl; gz *= invGl;
+                    _trilinearGrad(V, nx, nxy, maxX, maxY, maxZ, orgX, orgY, orgZ, invHx, invHy, invHz, vx, vy, vz, gradEx, gradEy, gradEz, signMul, _gradScratch);
+                    const gx = _gradScratch[0], gy = _gradScratch[1], gz = _gradScratch[2];
 
                     let near = 0.30, far = 0.25, wide = 0.0;
                     if (sampleAo) {
-                        sampleAo(vx, vy, vz, gx, gy, gz, sampleScalar, _aoScratch);
+                        sampleAo(vx, vy, vz, gx, gy, gz, _aoScratch);
                         near = _aoScratch[0]; far = _aoScratch[1]; wide = _aoScratch[2];
                     }
 
@@ -971,9 +1070,10 @@ function _py2dmolInitSurfaceMesher() {
                     if (actN >= actCap) {
                         actCap = _snScratch.ensureAct(actCap * 2, actN);
                         actI = _snScratch.actI; actJ = _snScratch.actJ; actK = _snScratch.actK;
-                        actC = _snScratch.actC; actQ = _snScratch.actQ;
+                        actC = _snScratch.actC; actQ = _snScratch.actQ; actMask = _snScratch.actMask;
                     }
                     actI[actN] = i; actJ[actN] = j; actK[actN] = k; actC[actN] = cIdx; actQ[actN] = q0;
+                    actMask[actN] = mask;
                     actN++;
 
                     const p3 = vi * 3;
@@ -1003,12 +1103,12 @@ function _py2dmolInitSurfaceMesher() {
         };
         for (let ai = 0; ai < actN; ai++) {
             const i = actI[ai], j = actJ[ai], k = actK[ai];
-            const q0 = actQ[ai];
             const c0 = actC[ai];
-            const v0 = posSign ? (V[q0] > iso) : (V[q0] < iso);
-            const vX = posSign ? (V[q0 + 1] > iso) : (V[q0 + 1] < iso);
-            const vY = posSign ? (V[q0 + nx] > iso) : (V[q0 + nx] < iso);
-            const vZ = posSign ? (V[q0 + nxy] > iso) : (V[q0 + nxy] < iso);
+            const m = actMask[ai];
+            const v0 = (m & 1) !== 0;
+            const vX = (m & 2) !== 0;
+            const vY = (m & 4) !== 0;
+            const vZ = (m & 16) !== 0;
             const vSelf = cellVert[c0];
             if (j > 0 && k > 0 && v0 !== vX) {
                 emitQuad(cellVert[c0 - cnx1 - cnxy1], cellVert[c0 - cnxy1], vSelf, cellVert[c0 - cnx1], !v0);
@@ -1200,10 +1300,24 @@ function _py2dmolInitSurfaceMesher() {
             const nz = Math.ceil((hiZ - loZ + 2 * (cut + 2 * h)) / h) + 1;
             const orgX = loX - cut - 2 * h, orgY = loY - cut - 2 * h, orgZ = loZ - cut - 2 * h;
             const totalGrid = nx * ny * nz;
-            const V = new Float32Array(totalGrid);
-            const W = new Float32Array(totalGrid);
-            const O = new Int32Array(totalGrid);
-            O.fill(-1);
+            let V, W, O;
+            if (totalGrid <= _GRID_POOL_MAX) {
+                if (_gridPool.V.length < totalGrid) {
+                    const cap = Math.min(_GRID_POOL_MAX, Math.max(totalGrid, _gridPool.V.length * 2 || 65536));
+                    _gridPool.V = new Float32Array(cap);
+                    _gridPool.W = new Float32Array(cap);
+                    _gridPool.O = new Int32Array(cap);
+                }
+                V = _gridPool.V; W = _gridPool.W; O = _gridPool.O;
+                V.fill(0, 0, totalGrid);
+                W.fill(0, 0, totalGrid);
+                O.fill(-1, 0, totalGrid);
+            } else {
+                V = new Float32Array(totalGrid);
+                W = new Float32Array(totalGrid);
+                O = new Int32Array(totalGrid);
+                O.fill(-1);
+            }
 
             _splatGaussianGrid({
                 V, W, O,
@@ -1231,7 +1345,15 @@ function _py2dmolInitSurfaceMesher() {
             const cny = Math.ceil((hiY - loY + 2 * (ccut + ch)) / ch) + 2;
             const cnz = Math.ceil((hiZ - loZ + 2 * (ccut + ch)) / ch) + 2;
             const corgX = loX - ccut - ch, corgY = loY - ccut - ch, corgZ = loZ - ccut - ch;
-            const C = (cnx * cny * cnz <= coarseCap) ? new Float32Array(cnx * cny * cnz) : null;
+            const cTotal = cnx * cny * cnz;
+            let C = null;
+            if (cTotal <= coarseCap) {
+                if (_gridPool.C.length < cTotal) {
+                    _gridPool.C = new Float32Array(Math.min(coarseCap, Math.max(cTotal, _gridPool.C.length * 2 || 16384)));
+                }
+                C = _gridPool.C;
+                C.fill(0, 0, cTotal);
+            }
             const invCh = 1 / ch;
             if (C) {
                 _splatGaussianGrid({
@@ -1248,13 +1370,15 @@ function _py2dmolInitSurfaceMesher() {
             const invCFull = 1 / cFull;
             const cMaxX = cnx - 1.001, cMaxY = cny - 1.001, cMaxZ = cnz - 1.001;
             const cnxy = cnx * cny;
-            const sampleCoarse = (x, y, z) => (C ? _trilinearSample(C, cnx, cnxy, cMaxX, cMaxY, cMaxZ, corgX, corgY, corgZ, invCh, invCh, invCh, x, y, z) : 0);
+            const nxy = nx * ny;
+            const maxX = nx - 1.001, maxY = ny - 1.001, maxZ = nz - 1.001;
+            const invH = 1 / h;
             const gradE = Math.min(h * 0.75, sigma * 0.65);
             const d1 = Math.max(1.3, 1.257 * sigma), d2 = Math.max(3.0, 2.571 * sigma);
             const invIso = 1 / iso;
-            const evalCone = (cone, vx, vy, vz, gx, gy, gz, ux, uy, uz, wx, wy, wz, sampleScalar) => {
+            const evalCone = (cone, vx, vy, vz, gx, gy, gz, ux, uy, uz, wx, wy, wz) => {
                 const d = cone.dist, cc = cone.cc, dirs = cone.dirs, nPts = cone.nPts;
-                let acc = sampleScalar(vx + gx * d, vy + gy * d, vz + gz * d) * invIso;
+                let acc = _trilinearSample(V, nx, nxy, maxX, maxY, maxZ, orgX, orgY, orgZ, invH, invH, invH, vx + gx * d, vy + gy * d, vz + gz * d) * invIso;
                 if (acc > 1) acc = 1;
                 const gxC = gx * cc, gyC = gy * cc, gzC = gz * cc;
                 for (let q = 0; q < nPts; q++) {
@@ -1262,13 +1386,13 @@ function _py2dmolInitSurfaceMesher() {
                     const dx = gxC + ux * ca + wx * sa;
                     const dy = gyC + uy * ca + wy * sa;
                     const dz = gzC + uz * ca + wz * sa;
-                    let s = sampleScalar(vx + dx * d, vy + dy * d, vz + dz * d) * invIso;
+                    let s = _trilinearSample(V, nx, nxy, maxX, maxY, maxZ, orgX, orgY, orgZ, invH, invH, invH, vx + dx * d, vy + dy * d, vz + dz * d) * invIso;
                     if (s > 1) s = 1;
                     acc += s;
                 }
                 return acc * cone.invDen;
             };
-            const sampleAo = (vx, vy, vz, gx, gy, gz, sampleScalar, outAo) => {
+            const sampleAo = (vx, vy, vz, gx, gy, gz, outAo) => {
                 let near, far;
                 if (o.softProbe) {
                     let ux = gy, uy = -gx, uz = 0;
@@ -1278,19 +1402,19 @@ function _py2dmolInitSurfaceMesher() {
                     ux *= invUl; uy *= invUl; uz *= invUl;
                     const wx = gy * uz - gz * uy, wy = gz * ux - gx * uz, wz = gx * uy - gy * ux;
                     near = 0.5 * (
-                        evalCone(_SOFT_NEAR_CONES[0], vx, vy, vz, gx, gy, gz, ux, uy, uz, wx, wy, wz, sampleScalar)
-                        + evalCone(_SOFT_NEAR_CONES[1], vx, vy, vz, gx, gy, gz, ux, uy, uz, wx, wy, wz, sampleScalar)
+                        evalCone(_SOFT_NEAR_CONES[0], vx, vy, vz, gx, gy, gz, ux, uy, uz, wx, wy, wz)
+                        + evalCone(_SOFT_NEAR_CONES[1], vx, vy, vz, gx, gy, gz, ux, uy, uz, wx, wy, wz)
                     );
                     far = (
-                        evalCone(_SOFT_FAR_CONES[0], vx, vy, vz, gx, gy, gz, ux, uy, uz, wx, wy, wz, sampleScalar)
-                        + evalCone(_SOFT_FAR_CONES[1], vx, vy, vz, gx, gy, gz, ux, uy, uz, wx, wy, wz, sampleScalar)
-                        + evalCone(_SOFT_FAR_CONES[2], vx, vy, vz, gx, gy, gz, ux, uy, uz, wx, wy, wz, sampleScalar)
+                        evalCone(_SOFT_FAR_CONES[0], vx, vy, vz, gx, gy, gz, ux, uy, uz, wx, wy, wz)
+                        + evalCone(_SOFT_FAR_CONES[1], vx, vy, vz, gx, gy, gz, ux, uy, uz, wx, wy, wz)
+                        + evalCone(_SOFT_FAR_CONES[2], vx, vy, vz, gx, gy, gz, ux, uy, uz, wx, wy, wz)
                     ) * (1 / 3);
                 } else {
-                    near = sampleScalar(vx + gx * d1, vy + gy * d1, vz + gz * d1) * invIso;
-                    far = sampleScalar(vx + gx * d2, vy + gy * d2, vz + gz * d2) * invIso;
+                    near = _trilinearSample(V, nx, nxy, maxX, maxY, maxZ, orgX, orgY, orgZ, invH, invH, invH, vx + gx * d1, vy + gy * d1, vz + gz * d1) * invIso;
+                    far = _trilinearSample(V, nx, nxy, maxX, maxY, maxZ, orgX, orgY, orgZ, invH, invH, invH, vx + gx * d2, vy + gy * d2, vz + gz * d2) * invIso;
                 }
-                const wide = C ? Math.min(1, sampleCoarse(vx + gx * 5, vy + gy * 5, vz + gz * 5) * invCFull) : 0;
+                const wide = C ? Math.min(1, _trilinearSample(C, cnx, cnxy, cMaxX, cMaxY, cMaxZ, corgX, corgY, corgZ, invCh, invCh, invCh, vx + gx * 5, vy + gy * 5, vz + gz * 5) * invCFull) : 0;
                 outAo[0] = near;
                 outAo[1] = far;
                 outAo[2] = wide;
