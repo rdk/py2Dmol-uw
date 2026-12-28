@@ -86,6 +86,13 @@ def start_server(directory=ROOT):
     return httpd, port
 
 
+def _link_or_copy(src, dst):
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
+
+
 def assemble_pages_site(root):
     """Assemble the static site layout deployed by .github/workflows/pages.yml."""
     site = tempfile.mkdtemp(prefix="py2dmol_pages_")
@@ -93,14 +100,15 @@ def assemble_pages_site(root):
     os.makedirs(os.path.join(site, "src", "app"), exist_ok=True)
     os.makedirs(os.path.join(site, "src", "align"), exist_ok=True)
     for name in ("index.html", "embed.html"):
-        shutil.copy2(os.path.join(root, name), os.path.join(site, name))
-    shutil.copytree(os.path.join(root, "examples"), os.path.join(site, "examples"))
+        _link_or_copy(os.path.join(root, name), os.path.join(site, name))
+    shutil.copytree(os.path.join(root, "examples"), os.path.join(site, "examples"), copy_function=_link_or_copy)
     shutil.copytree(
         os.path.join(root, "py2Dmol", "resources", "bundles"),
         os.path.join(site, "py2Dmol", "resources", "bundles"),
+        copy_function=_link_or_copy,
     )
-    shutil.copy2(os.path.join(root, "src", "app", "style.css"), os.path.join(site, "src", "app", "style.css"))
-    shutil.copy2(os.path.join(root, "src", "align", "align.js"), os.path.join(site, "src", "align", "align.js"))
+    _link_or_copy(os.path.join(root, "src", "app", "style.css"), os.path.join(site, "src", "app", "style.css"))
+    _link_or_copy(os.path.join(root, "src", "align", "align.js"), os.path.join(site, "src", "align", "align.js"))
     open(os.path.join(site, ".nojekyll"), "wb").close()
     return site
 

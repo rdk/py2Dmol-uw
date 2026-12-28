@@ -14,7 +14,7 @@ loop, and --virtual-time-budget does not end one either.
 No dependency: the WebSocket framing below is about sixty lines, against
 adding websockets/playwright to a project that has none.
 """
-import base64, glob, hashlib, json, os, shutil, socket, struct, subprocess, sys, time, urllib.request
+import base64, glob, hashlib, json, os, re, shutil, socket, struct, subprocess, sys, time, urllib.request
 
 
 class WS:
@@ -152,7 +152,7 @@ def chrome_args(profile, extra_args=None):
 
 
 def _prepare_profile(resolved):
-    subprocess.run(["pkill", "-9", "-f", "user-data-dir=" + resolved],
+    subprocess.run(["pkill", "-9", "-f", "user-data-dir=" + re.escape(resolved) + r"( |$)"],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     shutil.rmtree(resolved, ignore_errors=True)
 

@@ -617,7 +617,8 @@
                 apply(target.center, target.extent, target.extentAspect);
                 return;
             }
-            const DURATION_MS = 320;
+            const DURATION_MS = (typeof this._focusDurationMs === 'number'
+                && this._focusDurationMs >= 0) ? this._focusDurationMs : 320;
             const anim = { t0: null, _rafId: 0 };
             this._focusAnim = anim;
             const lerp = (a, b, t) => a + (b - a) * t;

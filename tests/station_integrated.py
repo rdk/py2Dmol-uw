@@ -74,11 +74,18 @@ window.addEventListener('load', () => {
     const frames = (obj && obj.frames) ? obj.frames.length : 1;
     const N = Math.min(frames, 12);
 
+    let shotCv = null;
+    let shotCtx = null;
     const shot = () => {
-      const c = document.createElement('canvas');
-      c.width = r.canvas.width; c.height = r.canvas.height;
-      c.getContext('2d').drawImage(r.canvas, 0, 0);
-      return c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      const w = r.canvas.width; const h = r.canvas.height;
+      if (!shotCv || shotCv.width !== w || shotCv.height !== h) {
+        shotCv = document.createElement('canvas');
+        shotCv.width = w; shotCv.height = h;
+        shotCtx = shotCv.getContext('2d', { willReadFrequently: true });
+      }
+      shotCtx.clearRect(0, 0, w, h);
+      shotCtx.drawImage(r.canvas, 0, 0);
+      return new Uint8ClampedArray(shotCtx.getImageData(0, 0, w, h).data);
     };
     const diff = (a, b) => {
       let moved = 0; let worst = 0;
@@ -92,67 +99,46 @@ window.addEventListener('load', () => {
     };
     const med = (v) => [...v].sort((a, b) => a - b)[v.length >> 1];
 
-    // ARM 1: true cold rebuild per frame (auto station table AND 16-slot GPU
-    // mesh cache both off, otherwise round 1/2 measure cache hits at 0.3 ms
-    // instead of rebuilds).
+    // Phase A: Pixel parity + JIT/VAO warmup with blitted readbacks so
+    // shot()/diff() never execute inside timed rounds.
+    if (G.setDirectPresent) G.setDirectPresent(false);
     r._autoStationTable = false;
-    G.setStationDraw(false);
-    if (G.setMeshCacheConfig) G.setMeshCacheConfig({ maxEntries: 0 });
     r._noFoldCuts = true;
     r.outlineMode = outline ? 'on' : 'none';
     r.relativeOutlineWidth = outline ? 3 : 0;
+    G.setStationDraw(false);
+    if (G.setMeshCacheConfig) G.setMeshCacheConfig({ maxEntries: 0 });
     if (r._invalidateSegmentCache) r._invalidateSegmentCache();
     if (G.invalidate) G.invalidate();
-    r.setFrame(0); r.render('warm'); await settle(4);
-    const plain = [];
+    r.setFrame(0); r.render('warmParityPlain'); await settle(4);
     const want = [];
-    for (let round = 0; round < 3; round++) {
-      for (let i = 1; i < N; i++) {
-        const t0 = performance.now();
-        r.setFrame(i); r.render('plain');
-        plain.push(performance.now() - t0);
-        if (round === 0) want.push(shot());
-      }
+    for (let i = 1; i < N; i++) {
+      r.setFrame(i); r.render('parityPlain');
+      want.push(shot());
     }
 
-    // ARM 2: the same loop with the station fast path switched on. Timed
-    // strictly before the pixel-vs-rebuild verification pass so invalidating
-    // inside round 0 does not steal 11 of the 33 fast-path steps.
     if (G.setMeshCacheConfig) G.setMeshCacheConfig({ maxEntries: 16 });
-    r._noFoldCuts = true;
     if (r._invalidateSegmentCache) r._invalidateSegmentCache();
     if (G.invalidate) G.invalidate();
     G.setStationDraw(true);
-    r.setFrame(0); r.render('warmFast'); await settle(4);
+    r.setFrame(0); r.render('warmParityFast'); await settle(4);
     const installed = !!(G.stationsResident && G.stationsResident());
-    window.__stationFastPath = 0; window.__stationSlowPath = 0;
-    const fast = [];
     const gotFrames = [];
     let worst = 0; let moved = 0;
     let lagMoved = 1; let lagWorst = 255;
-    for (let round = 0; round < 3; round++) {
-      for (let i = 1; i < N; i++) {
-        const t0 = performance.now();
-        r.setFrame(i); r.render('fast');
-        fast.push(performance.now() - t0);
-        if (round === 0) {
-          const got = shot();
-          gotFrames.push(got);
-          const d = diff(want[i - 1], got);
-          worst = Math.max(worst, d.worst);
-          moved = Math.max(moved, d.moved);
-          if (i >= 2) {
-            const dl = diff(want[i - 2], got);
-            if (dl.moved < lagMoved) { lagMoved = dl.moved; lagWorst = dl.worst; }
-          }
-        }
+    for (let i = 1; i < N; i++) {
+      r.setFrame(i); r.render('parityFast');
+      const got = shot();
+      gotFrames.push(got);
+      const d = diff(want[i - 1], got);
+      worst = Math.max(worst, d.worst);
+      moved = Math.max(moved, d.moved);
+      if (i >= 2) {
+        const dl = diff(want[i - 2], got);
+        if (dl.moved < lagMoved) { lagMoved = dl.moved; lagWorst = dl.worst; }
       }
     }
-    const took = window.__stationFastPath || 0;
-    const missed = window.__stationSlowPath || 0;
 
-    // Separate verification pass: compare each station-drawn frame against a
-    // fresh rebuild of the exact same frame.
     let selfWorst = 0; let selfMoved = 0;
     if (G.setMeshCacheConfig) G.setMeshCacheConfig({ maxEntries: 0 });
     for (let i = 1; i < N; i++) {
@@ -164,6 +150,44 @@ window.addEventListener('load', () => {
       selfWorst = Math.max(selfWorst, d2.worst);
       selfMoved = Math.max(selfMoved, d2.moved);
     }
+
+    // Phase B: Counterbalanced interleaved AB/BA/AB/BA timing with zero
+    // readbacks or pixel diffs inside the timed loops.
+    const runPlainRound = () => {
+      G.setStationDraw(false);
+      if (G.setMeshCacheConfig) G.setMeshCacheConfig({ maxEntries: 0 });
+      if (r._invalidateSegmentCache) r._invalidateSegmentCache();
+      if (G.invalidate) G.invalidate();
+      r.setFrame(0); r.render('warmPlain');
+      for (let i = 1; i < N; i++) {
+        const t0 = performance.now();
+        r.setFrame(i); r.render('plain');
+        plain.push(performance.now() - t0);
+      }
+    };
+    const runFastRound = () => {
+      if (G.setMeshCacheConfig) G.setMeshCacheConfig({ maxEntries: 16 });
+      if (r._invalidateSegmentCache) r._invalidateSegmentCache();
+      if (G.invalidate) G.invalidate();
+      G.setStationDraw(true);
+      r.setFrame(0); r.render('warmFast');
+      for (let i = 1; i < N; i++) {
+        const t0 = performance.now();
+        r.setFrame(i); r.render('fast');
+        fast.push(performance.now() - t0);
+      }
+    };
+    if (G.setDirectPresent) G.setDirectPresent(true);
+    window.__stationFastPath = 0; window.__stationSlowPath = 0;
+    const plain = [];
+    const fast = [];
+    for (let round = 0; round < 4; round++) {
+      if ((round & 1) === 0) { runPlainRound(); runFastRound(); }
+      else { runFastRound(); runPlainRound(); }
+    }
+    const took = window.__stationFastPath || 0;
+    const missed = window.__stationSlowPath || 0;
+    if (G.setDirectPresent) G.setDirectPresent(false);
     if (G.setMeshCacheConfig) G.setMeshCacheConfig({ maxEntries: 16 });
 
     G.setStationDraw(false); G.clearResidentStations();
@@ -172,7 +196,7 @@ window.addEventListener('load', () => {
     if (r._invalidateSegmentCache) r._invalidateSegmentCache();
     if (G.invalidate) G.invalidate();
     r.render('restore');
-    return {outline, frames, steps: 3 * (N - 1), installed,
+    return {outline, frames, steps: 4 * (N - 1), installed,
             plainMs: med(plain), fastMs: med(fast),
             took, missed, worst, moved, selfWorst, selfMoved,
             lagMoved, lagWorst,

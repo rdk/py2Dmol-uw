@@ -205,7 +205,14 @@ def main(argv=None):
     passed = []
     failed = []
 
-    parallel = [e for e in runnable if not e["restrictions"]["serial"]]
+    parallel = [
+        e for e in runnable
+        if not e["restrictions"]["serial"] and not e["restrictions"].get("browser_parallel")
+    ]
+    browser_parallel = [
+        e for e in runnable
+        if not e["restrictions"]["serial"] and e["restrictions"].get("browser_parallel")
+    ]
     serial = [e for e in runnable if e["restrictions"]["serial"]]
 
     t_start = time.time()
@@ -225,7 +232,23 @@ def main(argv=None):
                     failed.append(res)
                     print(f"FAIL {e['lane']} {e['id']} (exit {res['rc']}, {res['elapsed']:.2f}s): {res['summary']}", flush=True)
 
-    # Serial tests (all GPU probes plus heavy/timing-sensitive probes) run strictly one at a time.
+    # Functional SwiftShader browser probes run in a bounded 2-way pool before
+    # timing-sensitive serial probes.
+    if browser_parallel:
+        b_workers = min(2, max(1, args.jobs))
+        with ThreadPoolExecutor(max_workers=b_workers) as pool:
+            futs = [pool.submit(_run_one, e, args.lane) for e in browser_parallel]
+            for fut in as_completed(futs):
+                res = fut.result()
+                e = res["entry"]
+                if res["ok"]:
+                    passed.append(res)
+                    print(f"PASS {e['lane']} {e['id']} ({res['elapsed']:.2f}s)", flush=True)
+                else:
+                    failed.append(res)
+                    print(f"FAIL {e['lane']} {e['id']} (exit {res['rc']}, {res['elapsed']:.2f}s): {res['summary']}", flush=True)
+
+    # Serial tests (timing-sensitive probes and unverified GPU probes) run one at a time.
     for e in serial:
         res = _run_one(e, args.lane)
         if res["ok"]:

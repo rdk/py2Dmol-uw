@@ -244,8 +244,13 @@ if [ "$BENCH" -eq 1 ]; then
       BUNDLE_PATH="$ROOT/py2Dmol/resources/bundles/py2Dmol.embed.min.js"
       BUNDLE_SHA="$(python3 -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$BUNDLE_PATH")"
       echo "[bench] repo=$ROOT bundle_sha256=$BUNDLE_SHA"
+      BENCH_GPU="auto"
+      if [ "${PY2DMOL_GPU_HOLD:-0}" = "1" ]; then
+        BENCH_GPU="swiftshader"
+        echo "[bench] PY2DMOL_GPU_HOLD=1 active: forcing --gpu swiftshader"
+      fi
       echo "[bench] py2Dmol_bench synced_3up_surface_drag + surface_lifecycle_churn invariant gate"
-      "$PY_PLAYWRIGHT" "$BENCH_SUITE" --versions worktree --repo "$ROOT" --expect-bundle-sha256 "$BUNDLE_SHA" --only synced_3up_surface_drag,surface_lifecycle_churn --gpu auto --assert-invariants
+      "$PY_PLAYWRIGHT" "$BENCH_SUITE" --versions worktree --repo "$ROOT" --expect-bundle-sha256 "$BUNDLE_SHA" --only synced_3up_surface_drag,surface_lifecycle_churn --gpu "$BENCH_GPU" --assert-invariants
     fi
   fi
 fi

@@ -89,6 +89,7 @@ window.addEventListener('load', () => {
       const r = window.py2dmol_viewers['standalone-viewer-1'].renderer;
       r.styleChosen = true;
       r.setStyle('cartoon');
+      r._focusDurationMs = 16;
       await settle();
 
       const settle1 = () => settle(1);
@@ -434,6 +435,7 @@ window.addEventListener('load', () => {
             pending.delete(id);
           };
           try {
+            r._focusDurationMs = 320;
             r.focusOn(new Set(usable));
             const baseNow = performance.now();
             for (let tick = 0; tick < 40; tick++) {
@@ -445,6 +447,7 @@ window.addEventListener('load', () => {
               if (!r._focusAnim) break;
             }
           } finally {
+            r._focusDurationMs = 16;
             window.requestAnimationFrame = origRaf;
             window.cancelAnimationFrame = origCancel;
             for (const fn of pending.values()) origRaf.call(window, fn);

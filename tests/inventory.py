@@ -414,10 +414,19 @@ def _owner_of(tid):
     return "cartoon"
 
 
+TIMING_SERIAL_IDS = frozenset(("station_integrated", "live_python", "colab"))
+BROWSER_PARALLEL_IDS = frozenset((
+    "focus_mode", "showcase_sync_browser", "lifetime_browser",
+    "layers_browser", "clip_sync_draws_browser",
+    "render_page", "panel", "selection_shells", "python_page",
+))
+
+
 def _make_entry(tid, filename, lane, command, runtime, extra_args=None):
-    # focus_mode (~37s serial on CI SwiftShader) starves under parallel browser
-    # contention, and live_python times a 12,000-frame CPU burst ratio.
-    serial = (lane == "gpu") or (tid in ("colab", "focus_mode", "live_python"))
+    # Timing-sensitive probes stay strictly serial after parallel pools drain.
+    # Functional SwiftShader browser probes run in a bounded 2-way pool.
+    browser_parallel = tid in BROWSER_PARALLEL_IDS
+    serial = (tid in TIMING_SERIAL_IDS) or (lane == "gpu" and not browser_parallel)
     if tid in PY_REQUIRES:
         requires = PY_REQUIRES[tid]
     elif runtime == "node":
@@ -434,6 +443,7 @@ def _make_entry(tid, filename, lane, command, runtime, extra_args=None):
         requires = requires + ("playwright",)
     restrictions = {
         "serial": serial,
+        "browser_parallel": browser_parallel,
         "requires": requires,
         "timeout": TIMEOUT_OVERRIDES.get(tid, default_timeout),
         "gate": tid in GATE_ALL,

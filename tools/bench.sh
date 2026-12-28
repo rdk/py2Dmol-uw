@@ -148,6 +148,19 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+if [ "${PY2DMOL_GPU_HOLD:-0}" = "1" ]; then
+  case "$GPU" in
+    egl|vulkan|metal)
+      echo "ERROR: PY2DMOL_GPU_HOLD=1 blocks hardware GPU backend '$GPU' (use swiftshader or unset hold)." >&2
+      exit 2
+      ;;
+    auto)
+      GPU="swiftshader"
+      echo "[bench] PY2DMOL_GPU_HOLD=1 active: forcing --gpu swiftshader"
+      ;;
+  esac
+fi
+
 if [ "$UPDATE_CPU" -eq 1 ]; then
   echo "[bench] Updating committed CPU summary baseline -> tests/baselines/surface_cpu_baseline.json"
   node tests/surface_bench.js --save-summary "$CPU_BASELINE"
@@ -308,7 +321,11 @@ case "$TIER" in
     REG="${MAX_REG:-20}"
     PAIRED_GPU="$GPU"
     if [ "$PAIRED_GPU" = "auto" ]; then
-      PAIRED_GPU="egl"
+      if [ "${PY2DMOL_GPU_HOLD:-0}" = "1" ]; then
+        PAIRED_GPU="swiftshader"
+      else
+        PAIRED_GPU="egl"
+      fi
     fi
     echo "[bench:paired] Q5 pre-vendor paired gate ($PAIRS pairs, gpu=$PAIRED_GPU, parent=$PARENT_REF)"
     CMD=(
