@@ -490,6 +490,283 @@ function paintPrims(S) {
     // one thing the illusion cannot survive. Anything translucent here has
     // to be flattened first (see the bleed pass, which fills ONE silhouette
     // path per piece for exactly this reason).
+    const _LUM_NEUTRAL = LIGHT_AMB + LIGHT_DIFF * 0.5;
+    const _SOFT_NEUTRAL = soft(_LUM_NEUTRAL);
+    const _CULL_EPS = renderer._cullEps !== undefined ? renderer._cullEps : 0.12;
+    const _CAP_T = renderer._capT !== undefined ? renderer._capT : 0.85;
+    const _HI_KNEE = rich ? RICH_HI_KNEE : HI_KNEE;
+    const _ribSurfKeys = new Float64Array(6);
+    const _ribSurfIds = new Int32Array(6);
+    const _fillQuadSafe = (a0x, a0y, a1x, a1y, b1x, b1y, b0x, b0y) => {
+        painter.quad(a0x, a0y, a1x, a1y, b1x, b1y, b0x, b0y,
+            ctx.fillStyle, ctx.strokeStyle, ctx.lineWidth);
+    };
+    const _ribQuad = (a, b, c2, d) => {
+        ctx.beginPath();
+        ctx.moveTo(a[0], a[1]);
+        ctx.lineTo(b[0], b[1]);
+        ctx.lineTo(c2[0], c2[1]);
+        ctx.lineTo(d[0], d[1]);
+        ctx.lineTo(a[0], a[1]);
+        ctx.fill();
+    };
+    const _ribPathStrip = (A, B, ns) => {
+        ctx.beginPath();
+        ctx.moveTo(A[0][0], A[0][1]);
+        for (let s = 1; s < ns; s++) ctx.lineTo(A[s][0], A[s][1]);
+        for (let s = ns - 1; s >= 0; s--) ctx.lineTo(B[s][0], B[s][1]);
+        ctx.lineTo(A[0][0], A[0][1]);
+        ctx.fill();
+        ctx.stroke();
+    };
+    const _ribFaceTone = (b, isTop) => {
+        if (!lightOn) return 1;
+        const a = isTop ? b : -b;
+        const t = a < 0 ? 0 : (a > 0.4 ? 1 : a / 0.4);
+        return soft(0.72 + 0.28 * t);
+    };
+    const _ribFaceLum = (g, lb, k, isTop, a, t, innerMul) => {
+        const nLs = isTop ? lb : -lb;
+        const nL = g.naRung ? Math.abs(nLs) : nLs;
+        const inner = isTop ? k : -k;
+        let q = LIGHT_AMB + LIGHT_DIFF * (nL > 0 ? nL : 0);
+        const shadowF = inner > 0
+            ? 1 - innerShade * (innerMul === undefined ? 1 : innerMul)
+                * (inner > 1 ? 1 : inner)
+            : 1;
+        q *= shadowF;
+        let w;
+        if (g.naRung) {
+            w = 1;
+        } else {
+            const wa = a < 0 ? 0 : (a > 0.35 ? 1 : a / 0.35);
+            const wt = 1 - Math.abs(t);
+            w = wa * (wt < 0 ? 0 : (wt > 0.3 ? 1 : wt / 0.3));
+        }
+        const base = soft(_LUM_NEUTRAL + (q - _LUM_NEUTRAL) * w);
+        if (hiGain > 0 && nL > _HI_KNEE) {
+            return base + LIGHT_HI * hiGain
+                * ((nL - _HI_KNEE) / (1 - _HI_KNEE)) * w * shadowF;
+        }
+        return base;
+    };
+    const _ribPaintSide = (g, A, B, ns, nearS, outward, cullWind) => {
+        const gc = (rich && (g.ss === 'E' || g.naRung))
+            ? SHEET_EDGE_RGB : g.c;
+        ctx.lineWidth = 1;
+        ctx.lineJoin = 'round';
+        if (cel) {
+            const isPos = outward > 0;
+            let lnA = 0, nA = 0, tA = 0;
+            for (let s = 0; s < ns; s++) {
+                lnA += g.oLn ? g.oLn[s] : g.oN[s];
+                nA += g.oN[s];
+                tA += g.oT[s];
+            }
+            const invNs = 1 / Math.max(1, ns);
+            lnA *= invNs; nA *= invNs; tA *= invNs;
+            const lv = quant(
+                _ribFaceLum(g, lnA, 0, isPos, isPos ? nA : -nA, tA),
+                soft(LIGHT_AMB), soft(1) + LIGHT_HI * hiGain);
+            const flat = shade(gc, nearS, 1, edgeTone(), lv);
+            ctx.fillStyle = flat;
+            ctx.strokeStyle = flat;
+            _ribPathStrip(A, B, ns);
+            return;
+        }
+        if (svgStrips && ns >= 2) {
+            if (exportHidden) {
+                let anyVis = false;
+                for (let s = 0; s < ns && !anyVis; s++) {
+                    if (!exportHidden(A[s]) || !exportHidden(B[s])) anyVis = true;
+                }
+                if (!anyVis) return;
+            }
+            const x0 = (A[0][0] + B[0][0]) / 2;
+            const y0 = (A[0][1] + B[0][1]) / 2;
+            const x1 = (A[ns - 1][0] + B[ns - 1][0]) / 2;
+            const y1 = (A[ns - 1][1] + B[ns - 1][1]) / 2;
+            const axL2 = (x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0);
+            if (axL2 > 1 && !cullWind) {
+                const stops = [];
+                let prevOff = 0;
+                for (let s = 0; s < ns; s++) {
+                    const mx = (A[s][0] + B[s][0]) / 2 - x0;
+                    const my = (A[s][1] + B[s][1]) / 2 - y0;
+                    let off = (mx * (x1 - x0) + my * (y1 - y0)) / axL2;
+                    off = Math.max(prevOff, Math.min(1, off));
+                    off = Math.round(off * 1000) / 1000;
+                    const lm = outward
+                        ? _ribFaceLum(g, g.oLn ? g.oLn[s] : g.oN[s], 0,
+                            outward > 0,
+                            outward > 0 ? g.oN[s] : -g.oN[s], g.oT[s])
+                        : _SOFT_NEUTRAL;
+                    stops.push([off, shade(gc, nearS, 1, edgeTone(), lm)]);
+                    prevOff = off;
+                }
+                const th = stopsThin(stops);
+                const uni = th.every((st) => st[1] === th[0][1]);
+                let style2 = th[0][1];
+                if (!uni) {
+                    const gr = ctx.createLinearGradient(x0, y0, x1, y1);
+                    for (const st of th) gr.addColorStop(st[0], st[1]);
+                    style2 = gr;
+                }
+                ctx.fillStyle = style2;
+                ctx.strokeStyle = style2;
+                _ribPathStrip(A, B, ns);
+                return;
+            }
+        }
+        const canGrad2 = !!ctx.createLinearGradient;
+        const et = edgeTone();
+        const isPosSide = outward > 0;
+        let prevL = outward
+            ? _ribFaceLum(g, g.oLn ? g.oLn[0] : g.oN[0], 0,
+                isPosSide, isPosSide ? g.oN[0] : -g.oN[0], g.oT[0])
+            : _SOFT_NEUTRAL;
+        for (let s = 0; s + 1 < ns; s++) {
+            const l0v = prevL;
+            const l1v = outward
+                ? _ribFaceLum(g, g.oLn ? g.oLn[s + 1] : g.oN[s + 1], 0,
+                    isPosSide, isPosSide ? g.oN[s + 1] : -g.oN[s + 1], g.oT[s + 1])
+                : _SOFT_NEUTRAL;
+            prevL = l1v;
+            if (cullWind) {
+                const ax = A[s][0], ay = A[s][1];
+                const bx2 = A[s + 1][0], by2 = A[s + 1][1];
+                const cx2 = B[s + 1][0], cy2 = B[s + 1][1];
+                const dx2 = B[s][0], dy2 = B[s][1];
+                const t1 = (bx2 - ax) * (cy2 - ay) - (cx2 - ax) * (by2 - ay);
+                const t2 = (cx2 - ax) * (dy2 - ay) - (dx2 - ax) * (cy2 - ay);
+                if (t1 * outward >= 0 && t2 * outward >= 0) continue;
+            }
+            let style = null;
+            if (canGrad2 && Math.abs(l0v - l1v) * et * 255 > 3) {
+                const x0 = (A[s][0] + B[s][0]) * 0.5;
+                const y0 = (A[s][1] + B[s][1]) * 0.5;
+                const x1 = (A[s + 1][0] + B[s + 1][0]) * 0.5;
+                const y1 = (A[s + 1][1] + B[s + 1][1]) * 0.5;
+                if ((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0) >= 1) {
+                    try {
+                        const gr = ctx.createLinearGradient(x0, y0, x1, y1);
+                        gr.addColorStop(0, shade(gc, nearS, 1, et, l0v));
+                        gr.addColorStop(1, shade(gc, nearS, 1, et, l1v));
+                        style = gr;
+                    } catch (err) { /* solid fallback */ }
+                }
+            }
+            if (!style) {
+                style = shade(gc, nearS, 1, et, (l0v + l1v) * 0.5);
+            }
+            ctx.fillStyle = style;
+            ctx.strokeStyle = style;
+            _fillQuadSafe(A[s][0], A[s][1], A[s + 1][0], A[s + 1][1],
+                B[s + 1][0], B[s + 1][1], B[s][0], B[s][1]);
+        }
+    };
+    const _ribPaintFace = (g, A, B, ns, nearS, bAvg, kAvg, lbAvg, tAvg, isTop) => {
+        const inward = (isTop ? kAvg : -kAvg) > 0;
+        const kDec = richTintAmount(kAvg);
+        let fc = g.c;
+        if (inward && kDec > 0 && rich && g.ss === 'H' && !g.co) {
+            fc = g._cIn || (g._cIn = tintWhite(g.c, RICH_INNER_TINT * kDec));
+        }
+        const iMul = (fc === g.c) ? 1 : 1 - (1 - BACK_INNER_SHADE) * kDec;
+        if (cel) {
+            const tv = quant(_ribFaceTone(bAvg, isTop), edgeTone(), 1);
+            const lv = quant(_ribFaceLum(g, lbAvg, kAvg, isTop,
+                isTop ? bAvg : -bAvg, tAvg, iMul),
+                soft(LIGHT_AMB * (1 - innerShade * Math.max(0, iMul))),
+                soft(1 + innerShade * Math.max(0, -iMul))
+                    + LIGHT_HI * hiGain);
+            const flat = shade(fc, nearS, 1, tv, lv);
+            ctx.fillStyle = flat;
+            ctx.strokeStyle = flat;
+            ctx.lineWidth = 1;
+            ctx.lineJoin = 'round';
+            _ribPathStrip(A, B, ns);
+            return;
+        }
+        if (svgStrips && ns >= 2) {
+            if (exportHidden) {
+                let anyVis = false;
+                for (let s = 0; s < ns && !anyVis; s++) {
+                    if (!exportHidden(A[s]) || !exportHidden(B[s])) anyVis = true;
+                }
+                if (!anyVis) return;
+            }
+            const x0 = (A[0][0] + B[0][0]) / 2;
+            const y0 = (A[0][1] + B[0][1]) / 2;
+            const x1 = (A[ns - 1][0] + B[ns - 1][0]) / 2;
+            const y1 = (A[ns - 1][1] + B[ns - 1][1]) / 2;
+            const axL2 = (x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0);
+            if (axL2 > 1) {
+                const stops = [];
+                let prevOff = 0;
+                for (let s = 0; s < ns; s++) {
+                    const mx = (A[s][0] + B[s][0]) / 2 - x0;
+                    const my = (A[s][1] + B[s][1]) / 2 - y0;
+                    let off = (mx * (x1 - x0) + my * (y1 - y0)) / axL2;
+                    off = Math.max(prevOff, Math.min(1, off));
+                    off = Math.round(off * 1000) / 1000;
+                    stops.push([off, shade(fc, nearS, 1,
+                        _ribFaceTone(g.oB[s], isTop),
+                        _ribFaceLum(g, g.oLb[s], g.oK[s], isTop,
+                            isTop ? g.oB[s] : -g.oB[s], g.oT[s], iMul))]);
+                    prevOff = off;
+                }
+                const th = stopsThin(stops);
+                const uni = th.every((st) => st[1] === th[0][1]);
+                let style2 = th[0][1];
+                if (!uni) {
+                    const gr = ctx.createLinearGradient(x0, y0, x1, y1);
+                    for (const st of th) gr.addColorStop(st[0], st[1]);
+                    style2 = gr;
+                }
+                ctx.fillStyle = style2;
+                ctx.strokeStyle = style2;
+                ctx.lineWidth = 1;
+                _ribPathStrip(A, B, ns);
+                return;
+            }
+        }
+        const canGrad = !!ctx.createLinearGradient;
+        ctx.lineWidth = 1;
+        ctx.lineJoin = 'round';
+        let prevT = _ribFaceTone(g.oB[0], isTop);
+        let prevLum = _ribFaceLum(g, g.oLb[0], g.oK[0], isTop,
+            isTop ? g.oB[0] : -g.oB[0], g.oT[0], iMul);
+        for (let s = 0; s + 1 < ns; s++) {
+            const t0v = prevT, l0v = prevLum;
+            const t1v = _ribFaceTone(g.oB[s + 1], isTop);
+            const l1v = _ribFaceLum(g, g.oLb[s + 1], g.oK[s + 1], isTop,
+                isTop ? g.oB[s + 1] : -g.oB[s + 1], g.oT[s + 1], iMul);
+            prevT = t1v; prevLum = l1v;
+            let style = null;
+            if (canGrad && Math.abs(t0v * l0v - t1v * l1v) * 255 > 3) {
+                const x0 = (A[s][0] + B[s][0]) * 0.5;
+                const y0 = (A[s][1] + B[s][1]) * 0.5;
+                const x1 = (A[s + 1][0] + B[s + 1][0]) * 0.5;
+                const y1 = (A[s + 1][1] + B[s + 1][1]) * 0.5;
+                if ((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0) >= 1) {
+                    try {
+                        const gr = ctx.createLinearGradient(x0, y0, x1, y1);
+                        gr.addColorStop(0, shade(fc, nearS, 1, t0v, l0v));
+                        gr.addColorStop(1, shade(fc, nearS, 1, t1v, l1v));
+                        style = gr;
+                    } catch (err) { /* solid fallback */ }
+                }
+            }
+            if (!style) {
+                style = shade(fc, nearS, 1, (t0v + t1v) * 0.5, (l0v + l1v) * 0.5);
+            }
+            ctx.fillStyle = style;
+            ctx.strokeStyle = style;
+            _fillQuadSafe(A[s][0], A[s][1], A[s + 1][0], A[s + 1][1],
+                B[s + 1][0], B[s + 1][1], B[s][0], B[s][1]);
+        }
+    };
     for (const g of prims) {
         // `>` alone lets the piece at chainU 0 through while the brush is
         // still at 0 - so the first piece of the chain, and its bleed
@@ -535,199 +812,8 @@ function paintPrims(S) {
             const Rp = g.Rp;
             const Rm = g.Rm;
             const ns = Lp.length;
-            // interval-level depth for colour, piece-level depth for sort
             const nearS = g.zShade !== undefined ? nearOf(g.zShade) : near;
-            // PER-STATION side lighting (piece-flat lum stepped tone
-            // at every quarter boundary - "choppy" bands). The visible
-            // side flips with the sign of oN; blend the two sides'
-            // diffuse terms by |oN| so the value is continuous through
-            // the flip.
-            // EDGE-BAND SHADING PURGED (deliberate, to be revisited):
-            // the side bands (thickness) render at the constant NEUTRAL
-            // luminance - the same value lit faces converge to at
-            // grazing, so the face-to-edge transition stays smooth. All
-            // remaining "edge-band shading pops" came from these
-            // surfaces; with a constant lum they cannot pop. Directional
-            // light + inner shadow remain on the wide faces only.
-            const sideLumAt = () => soft(LIGHT_AMB + LIGHT_DIFF * 0.5);
-            // INVARIANT: fill one sub-quad, splitting BOW-TIES (twisted quads whose outline self-intersects fill only two opposing triangles; the...
-            // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l570-fill-one-sub-quad-splitting
-            const fillQuadSafe = (a0x, a0y, a1x, a1y, b1x, b1y, b0x, b0y) => {
-                painter.quad(a0x, a0y, a1x, a1y, b1x, b1y, b0x, b0y,
-                    ctx.fillStyle, ctx.strokeStyle, ctx.lineWidth);
-            };
-            // INVARIANT: SIDE strips per sub-quad with the same twist handling: the thin thickness bands twist at every flank, and the whole-piece path...
-            // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l598-side-strips-per-sub-quad-wit
-
-            const paintSide = (A, B, outward, cullWind = false) => {
-                // SHEET EDGES ARE WHITE in the Richardson convention: the
-                // arrow reads as a plate of white card with a coloured
-                // face, and the pale rim is what separates strands where
-                // they overlap in a crowded sheet. Only the THICKNESS
-                // faces change - the broad faces keep the element colour.
-                //
-                // A BASE PLATE IS THE SAME OBJECT: a card with a coloured
-                // face, stacked against its neighbours up the duplex, where
-                // a pale rim is what keeps one rung from merging into the
-                // next. So it takes the same edge.
-                const gc = (rich && (g.ss === 'E' || g.naRung))
-                    ? SHEET_EDGE_RGB : g.c;
-                ctx.lineWidth = 1;
-                ctx.lineJoin = 'round';
-                // INVARIANT: CEL SHADING, same as paintFace above.
-                // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l640-cel-shading-same-as-paintfa
-                if (cel) {
-                    const isPos = outward > 0;
-                    let lnA = 0;
-                    let nA = 0;
-                    let tA = 0;
-                    for (let s = 0; s < ns; s++) {
-                        lnA += g.oLn ? g.oLn[s] : g.oN[s];
-                        nA += g.oN[s];
-                        tA += g.oT[s];
-                    }
-                    lnA /= Math.max(1, ns);
-                    nA /= Math.max(1, ns);
-                    tA /= Math.max(1, ns);
-                    const lv = quant(
-                        faceLum(lnA, 0, isPos, isPos ? nA : -nA, tA),
-                        soft(LIGHT_AMB), soft(1) + LIGHT_HI * hiGain);
-                    const flat = shade(gc, nearS, 1, edgeTone(), lv);
-                    ctx.fillStyle = flat;
-                    ctx.strokeStyle = flat;
-                    pathStrip(A, B);
-                    return;
-                }
-                // Export: whole band as one path + one multi-stop
-                // gradient, mirroring the paintFace export path above.
-                if (svgStrips && ns >= 2) {
-                    // export culling, per STRIP: a visible piece's turned-
-                    // away face sits a slab thickness behind its own front
-                    // face, which is past the depth margin - so buried
-                    // faces of visible pieces drop out here even when the
-                    // piece as a whole survives.
-                    if (exportHidden) {
-                        let anyVis = false;
-                        for (let s = 0; s < ns && !anyVis; s++) {
-                            if (!exportHidden(A[s]) || !exportHidden(B[s])) anyVis = true;
-                        }
-                        if (!anyVis) return;
-                    }
-                    const x0 = (A[0][0] + B[0][0]) / 2;
-                    const y0 = (A[0][1] + B[0][1]) / 2;
-                    const x1 = (A[ns - 1][0] + B[ns - 1][0]) / 2;
-                    const y1 = (A[ns - 1][1] + B[ns - 1][1]) / 2;
-                    const axL2 = (x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0);
-                    // ...and it paints the strip WHOLE, so it cannot serve a
-                    // strip whose quads are culled one at a time.
-                    if (axL2 > 1 && !cullWind) {
-                        const stops = [];
-                        let prevOff = 0;
-                        for (let s = 0; s < ns; s++) {
-                            const mx = (A[s][0] + B[s][0]) / 2 - x0;
-                            const my = (A[s][1] + B[s][1]) / 2 - y0;
-                            let off = (mx * (x1 - x0) + my * (y1 - y0)) / axL2;
-                            off = Math.max(prevOff, Math.min(1, off));
-                            off = Math.round(off * 1000) / 1000;
-                            const lm = outward
-                                ? faceLum(g.oLn ? g.oLn[s] : g.oN[s], 0,
-                                    outward > 0,
-                                    outward > 0 ? g.oN[s] : -g.oN[s], g.oT[s])
-                                : sideLumAt(s);
-                            stops.push([off, shade(gc, nearS, 1, edgeTone(), lm)]);
-                            prevOff = off;
-                        }
-                        const th = stopsThin(stops);
-                        const uni = th.every((st) => st[1] === th[0][1]);
-                        let style2 = th[0][1];
-                        if (!uni) {
-                            const gr = ctx.createLinearGradient(x0, y0, x1, y1);
-                            for (const st of th) gr.addColorStop(st[0], st[1]);
-                            style2 = gr;
-                        }
-                        ctx.fillStyle = style2;
-                        ctx.strokeStyle = style2;
-                        pathStrip(A, B);
-                        return;
-                    }
-                }
-                const canGrad2 = !!ctx.createLinearGradient;
-                const et = edgeTone();
-                const isPosSide = outward > 0;
-                let prevL = outward
-                    ? faceLum(g.oLn ? g.oLn[0] : g.oN[0], 0,
-                        isPosSide, isPosSide ? g.oN[0] : -g.oN[0], g.oT[0])
-                    : sideLumAt(0);
-                for (let s = 0; s + 1 < ns; s++) {
-                    const l0v = prevL;
-                    const l1v = outward
-                        ? faceLum(g.oLn ? g.oLn[s + 1] : g.oN[s + 1], 0,
-                            isPosSide, isPosSide ? g.oN[s + 1] : -g.oN[s + 1], g.oT[s + 1])
-                        : sideLumAt(s + 1);
-                    prevL = l1v;
-                    // INVARIANT: AN ARROWHEAD'S SIDE STRIPS ARE CULLED QUAD BY QUAD.
-                    // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l746-an-arrowhead-s-side-strips-a
-                    if (cullWind) {
-                        const ax = A[s][0]; const ay = A[s][1];
-                        const bx2 = A[s + 1][0]; const by2 = A[s + 1][1];
-                        const cx2 = B[s + 1][0]; const cy2 = B[s + 1][1];
-                        const dx2 = B[s][0]; const dy2 = B[s][1];
-                        // 🔴 TWO TRIANGLES, NOT ONE QUAD. A side strip of a
-                        // tapering head is a SADDLE - the ribbon twists along
-                        // it - so the four corners are not coplanar and one
-                        // winding over all four is not a facing at all:
-                        // measured on 6MRR 34-37, a 176x10 px quad reported an
-                        // |area| of 2,511 against the 1,760 it could have at
-                        // most, the two halves having cancelled the wrong way.
-                        // A quad is kept when EITHER half faces the reader,
-                        // which is what a twisted band needs and what the sum
-                        // cannot say.
-                        const t1 = (bx2 - ax) * (cy2 - ay) - (cx2 - ax) * (by2 - ay);
-                        const t2 = (cx2 - ax) * (dy2 - ay) - (dx2 - ax) * (cy2 - ay);
-                        if (t1 * outward >= 0 && t2 * outward >= 0) continue;
-                    }
-                    // NOT constant-lum: `outward` is set at both call
-                    // sites, so l0v/l1v above came from faceLum on the
-                    // band's own direction and genuinely vary along the
-                    // piece. This gradient is the smooth path doing its
-                    // job; the flat one is the cel branch at the top.
-                    let style = null;
-                    if (canGrad2 && Math.abs(l0v - l1v) * et * 255 > 3) {
-                        const x0 = (A[s][0] + B[s][0]) * 0.5;
-                        const y0 = (A[s][1] + B[s][1]) * 0.5;
-                        const x1 = (A[s + 1][0] + B[s + 1][0]) * 0.5;
-                        const y1 = (A[s + 1][1] + B[s + 1][1]) * 0.5;
-                        if ((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0) >= 1) {
-                            try {
-                                const gr = ctx.createLinearGradient(x0, y0, x1, y1);
-                                gr.addColorStop(0, shade(gc, nearS, 1, et, l0v));
-                                gr.addColorStop(1, shade(gc, nearS, 1, et, l1v));
-                                style = gr;
-                            } catch (err) { /* solid fallback */ }
-                        }
-                    }
-                    if (!style) {
-                        style = shade(gc, nearS, 1, et, (l0v + l1v) * 0.5);
-                    }
-                    ctx.fillStyle = style;
-                    ctx.strokeStyle = style;
-                    fillQuadSafe(A[s][0], A[s][1], A[s + 1][0], A[s + 1][1],
-                        B[s + 1][0], B[s + 1][1], B[s][0], B[s][1]);
-                }
-            };
-            // Face orientations per sub-quad from the view-space z-signs
-            // of the outward directions (+z is toward the viewer): the
-            // slab is locally convex, so a face is visible iff its outward
-            // normal points at the viewer, and an EDGE is visible iff at
-            // least one adjacent face is. This is the classic hidden-edge
-            // rule; nothing is chosen per station and nothing degenerates.
-            // For fills the raw sign decides which face paints last; for
-            // EDGES a small threshold keeps near-grazing faces (b.z ~ 0,
-            // e.g. every face when looking straight down the helix axis)
-            // from flickering marginal edges on and off - the silhouette
-            // there is carried by the clearly-visible side bands.
-            let bAvg = 0;
-            let nAvg = 0;
+            let bAvg = 0, nAvg = 0;
             const nSub = Math.max(1, ns - 1);
             for (let s = 0; s + 1 < ns; s++) {
                 bAvg += (g.oB[s] + g.oB[s + 1]) * 0.5;
@@ -735,38 +821,6 @@ function paintPrims(S) {
             }
             bAvg /= nSub;
             nAvg /= nSub;
-            const quad = (a, b, c2, d) => {
-                ctx.beginPath();
-                ctx.moveTo(a[0], a[1]);
-                ctx.lineTo(b[0], b[1]);
-                ctx.lineTo(c2[0], c2[1]);
-                ctx.lineTo(d[0], d[1]);
-                ctx.lineTo(a[0], a[1]);
-                ctx.fill();
-            };
-            // A strip (side or face) fills as ONE closed path down the
-            // piece: per-sub-quad quads leave an antialiasing seam at
-            // every joint, and the lighter face painted underneath shows
-            // through the seams as thin banded "internal planes". A
-            // quarter-piece holds at most one fold, and a single
-            // self-crossing cannot cancel under the nonzero fill rule.
-            // Used by cel shading, where one flat tone covers the whole
-            // strip so there is nothing for per-sub-quad splitting to buy.
-            // Strokes as well as fills, matching fillQuadSafe, so a strip
-            // is dilated the same ~0.5px and the depth-sorted order still
-            // decides the shared rails.
-            const pathStrip = (A, B) => {
-                ctx.beginPath();
-                ctx.moveTo(A[0][0], A[0][1]);
-                for (let s = 1; s < ns; s++) ctx.lineTo(A[s][0], A[s][1]);
-                for (let s = ns - 1; s >= 0; s--) ctx.lineTo(B[s][0], B[s][1]);
-                ctx.lineTo(A[0][0], A[0][1]);
-                ctx.fill();
-                ctx.stroke();
-            };
-            // INVARIANT: Fills: all six surfaces of the slab are painted in one depth-sorted pass at the end of this branch (see "SURFACE ORDER WITHIN...
-            // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l859-fills-all-six-surfaces-of-t
-            const CULL_EPS = renderer._cullEps !== undefined ? renderer._cullEps : 0.12;
             let nMax = -2, nMin = 2, bMax = -2, bMin = 2;
             for (let s = 0; s < ns; s++) {
                 if (g.oN[s] > nMax) nMax = g.oN[s];
@@ -774,39 +828,20 @@ function paintPrims(S) {
                 if (g.oB[s] > bMax) bMax = g.oB[s];
                 if (g.oB[s] < bMin) bMin = g.oB[s];
             }
-            let showL = nMax > -CULL_EPS;        // left outward = +n
-            let showR = nMin < CULL_EPS;         // right outward = -n
-            let showTop = bMax > -CULL_EPS;      // top outward = +b
-            let showBot = bMin < CULL_EPS;       // bottom outward = -b
-            // A SLAB OF NO THICKNESS HAS NO EXTRA FACES. At thickness 0 the
-            // +b and -b faces land on each other and the two thickness
-            // bands and both caps have no area at all, so drawing them is
-            // one fill painted twice over and four more that cover nothing.
-            // Flat means flat: one face, no sides, no caps.
+            let showL = nMax > -_CULL_EPS;
+            let showR = nMin < _CULL_EPS;
+            let showTop = bMax > -_CULL_EPS;
+            let showBot = bMin < _CULL_EPS;
             let flatSlab = true;
             for (let s2 = 0; s2 < ns; s2++) {
-                const a2 = Lp[s2]; const b2 = Lm[s2];
-                const dx2 = a2[0] - b2[0]; const dy2 = a2[1] - b2[1];
+                const a2 = Lp[s2], b2 = Lm[s2];
+                const dx2 = a2[0] - b2[0], dy2 = a2[1] - b2[1];
                 if (dx2 * dx2 + dy2 * dy2 > 0.0625) {
-                    flatSlab = false;             // a quarter pixel
+                    flatSlab = false;
                     break;
                 }
             }
             if (flatSlab) {
-                // The two bands have no area, and the two faces are the SAME
-                // quad - so exactly one is drawn, and WHICH one is not a free
-                // choice. Top and bottom carry different colours (a helix's
-                // inner face is tinted pale, its outer face is not) and
-                // different shading, so picking the wrong one paints the
-                // inside of a helix in the outside's colour.
-                //
-                // Pick by the MEAN facing over the piece, which is the face
-                // actually turned toward the viewer. `if (showTop) showBot =
-                // false` was wrong twice over: on a curved piece oB straddles
-                // zero, so both flags are set and top won regardless of which
-                // way the piece really faced; and CULL_EPS keeps a face alive
-                // until it is CLEARLY turned away, which is right when both
-                // faces are drawn and wrong when it decides between them.
                 showL = false;
                 showR = false;
                 let bSum = 0;
@@ -814,13 +849,8 @@ function paintPrims(S) {
                 showTop = bSum >= 0;
                 showBot = !showTop;
             }
-            // INVARIANT: ARROWHEAD FACES ARE CULLED LIKE ANY OTHER FACE NOW, and the special case that used to force them is gone.
-            // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l929-arrowhead-faces-are-culled-l
             if (paintInkW && (g.capStart || g.capEnd)) {
                 ctx.strokeStyle = inkOf(g, nearS);
-                // The rim is the outline's own width - no separate floor,
-                // which used to hold it at 2px while the outline thinned
-                // past it and left every element end heavier than its sides.
                 ctx.lineWidth = outlineW;
                 ctx.lineCap = 'butt';
                 ctx.lineJoin = 'round';
@@ -842,330 +872,58 @@ function paintPrims(S) {
                 }
                 ctx.stroke();
             }
-            // Caps are CROSS-SECTION faces: light them by the chain
-            // tangent (their outward normal), not the side bands' n -
-            // the mismatch flashed dark quads as pieces turned to face
-            // the viewer.
-            // caps exist only in the diving regime, where everything
-            // converges to neutral - give them exactly that
-            const capLum = () => soft(LIGHT_AMB + LIGHT_DIFF * 0.5);
-            // Cap faces are EDGES too: the flat rim at a strand's blunt end
-            // and the cross-section at the arrow tip are the same white card
-            // as the thickness bands. Colouring them with the element colour
-            // left a green end on an otherwise white-edged plate.
             const capCol = shade((rich && (g.ss === 'E' || g.naRung))
                 ? SHEET_EDGE_RGB : g.c,
-                nearS, 1, edgeTone(), capLum());
-            // start cap outward = -T, end cap outward = +T
-            const showCapStart = g.capStart && g.oT[0] < CULL_EPS;
-            const showCapEnd = g.capEnd && g.oT[ns - 1] > -CULL_EPS;
-            // INVARIANT: INTERIOR CAP: when the chain tangent points nearly at (or away from) the viewer, all four strips project edge-on - they...
-            // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l994-interior-cap-when-the-chain
-            const capT = renderer._capT !== undefined ? renderer._capT : 0.85;
-            if (Math.abs(g.oT[0]) > capT) {
+                nearS, 1, edgeTone(), _SOFT_NEUTRAL);
+            const showCapStart = g.capStart && g.oT[0] < _CULL_EPS;
+            const showCapEnd = g.capEnd && g.oT[ns - 1] > -_CULL_EPS;
+            if (Math.abs(g.oT[0]) > _CAP_T) {
                 ctx.fillStyle = capCol;
-                quad(Lp[0], Lm[0], Rm[0], Rp[0]);
+                _ribQuad(Lp[0], Lm[0], Rm[0], Rp[0]);
             }
-            if (Math.abs(g.oT[ns - 1]) > capT) {
+            if (Math.abs(g.oT[ns - 1]) > _CAP_T) {
                 ctx.fillStyle = capCol;
-                quad(Lp[ns - 1], Lm[ns - 1], Rm[ns - 1], Rp[ns - 1]);
+                _ribQuad(Lp[ns - 1], Lm[ns - 1], Rm[ns - 1], Rp[ns - 1]);
             }
-            // Face shade varies CONTINUOUSLY within the piece via a
-            // linear gradient with stops from the per-station orientation.
-            // A single per-piece tone makes each flank piece (mean
-            // orientation ~0) a uniform mid-tone plane that pops against
-            // both neighbours exactly where orientation changes fastest.
-            // The SVG exporter has no gradients - solid mean tone there.
-            // Lambert-style: each face's tone rises with how much it
-            // faces the viewer and CONVERGES TO THE SIDE TONE (0.72) as
-            // it goes edge-on. A grazing face is then the same colour as
-            // the side band it physically merges with, so pieces whose
-            // paint order shuffles at the flanks can no longer flash a
-            // lighter plane over the dark band. The outer face peaks
-            // brighter (1.0) than the inner face (0.92) to keep the
-            // inside/outside depth cue.
-            const faceTone = (b, k, isTop) => {
-                // facing ramp only (pale at grazing); light and inner
-                // shading are handled by the luminance term below
-                if (!lightOn) return 1;
-                const a = isTop ? b : -b;
-                const t = Math.min(1, Math.max(0, a / 0.4));
-                return soft(0.72 + 0.28 * t);
-            };
-            // DIRECTIONAL LIGHT + inner shadow: diffuse from the face
-            // normal against the fixed light, then darkened toward
-            // black by how much this face points into the backbone's
-            // concavity - the inside of a helix reads in shadow at any
-            // orientation.
-            // CONVERGENCE PRINCIPLE, extended to lighting: overlapping
-            // pieces at grazing constantly swap paint order, and any
-            // tone difference between the two sheets flashes at every
-            // swap (the choppy triangles). The facing ramp always
-            // converged to one tone at grazing; the light must too -
-            // blend each surface's lum to a NEUTRAL value as it turns
-            // edge-on (b: viewer-facing amount 'a'), so any two grazing
-            // surfaces are indistinguishable and swaps are invisible.
-            const LUM_NEUTRAL = LIGHT_AMB + LIGHT_DIFF * 0.5;
-            // ... and converge with DIVE too: when the chain tangent
-            // points at/away from the viewer (|oT| -> 1), a piece's
-            // caps, sides and faces all stack onto the same footprint,
-            // and consecutive diving pieces micro-swap constantly - any
-            // lum difference there flashes triangles (probe-verified:
-            // every jumping pixel had |oT| ~ 0.93).
-            const faceLum = (lb, k, isTop, a, t, innerMul) => {
-                // Two-sided on a base plate - see the note in the WebGL2
-                // port's faceLum: every plate in a duplex shares one axis,
-                // so an outward-only nL leaves the whole stack unable to
-                // highlight whenever that axis points away from the light.
-                const nLs = isTop ? lb : -lb;
-                const nL = g.naRung ? Math.abs(nLs) : nLs;
-                const inner = isTop ? k : -k;
-                let q = LIGHT_AMB + LIGHT_DIFF * Math.max(0, nL);
-                // inner shadow scales the diffuse AND the highlight, as it
-                // did when the two were one expression
-                const shadowF = inner > 0
-                    ? 1 - innerShade * (innerMul === undefined ? 1 : innerMul)
-                        * Math.min(1, inner)
-                    : 1;
-                q *= shadowF;
-                // A FLAT CARD DOES NOT CONVERGE, so it is not damped.
-                // `w` fades a face as it turns edge-on, which is what stops
-                // a ribbon flashing at a paint-order swap. A base plate's
-                // normal points along the helix axis, so seen from the side
-                // - the usual view of a duplex - `a` is near zero and w
-                // collapses, taking the diffuse modelling and the highlight
-                // with it: the broad face sat at LUM_NEUTRAL whatever the
-                // Hilite slider said, while its thin edges still lit.
-                let w = g.naRung ? 1
-                    : Math.min(1, Math.max(0, a) / 0.35)
-                        * Math.min(1, Math.max(0, (1 - Math.abs(t)) / 0.3));
-                // DIFFUSE MODELLING - this is what the Shade slider scales.
-                const base = soft(LUM_NEUTRAL + (q - LUM_NEUTRAL) * w);
-                // HIGHLIGHT is a SEPARATE control (the Hilite slider) and is
-                // deliberately NOT scaled by Shade: shade 0 means flat,
-                // unmodelled colour, but a highlight is still wanted on top
-                // of it. It keeps its own two dampers, which are about
-                // stability rather than amount - the `w` convergence factor,
-                // so it fades at grazing and on dives instead of flashing at
-                // every paint-order swap (this is what LUM_NEUTRAL exists to
-                // prevent), and the inner shadow, so it cannot light up a
-                // face that points into the backbone.
-                const knee = rich ? RICH_HI_KNEE : HI_KNEE;
-                if (hiGain > 0 && nL > knee) {
-                    return base + LIGHT_HI * hiGain
-                        * ((nL - knee) / (1 - knee)) * w * shadowF;
+            let kAvg = 0, lbAvg = 0, tAvg = 0;
+            if (showTop || showBot) {
+                for (let s = 0; s < ns; s++) {
+                    kAvg += g.oK[s];
+                    lbAvg += g.oLb[s];
+                    tAvg += g.oT[s];
                 }
-                return base;
-            };
-            let kAvg = 0;
-            let lbAvg = 0;
-            let tAvg = 0;
-            for (let s = 0; s < ns; s++) {
-                kAvg += g.oK[s];
-                lbAvg += g.oLb[s];
-                tAvg += g.oT[s];
+                const invNs = 1 / Math.max(1, ns);
+                kAvg *= invNs; lbAvg *= invNs; tAvg *= invNs;
             }
-            kAvg /= Math.max(1, ns);
-            lbAvg /= Math.max(1, ns);
-            tAvg /= Math.max(1, ns);
-            // INVARIANT: CEL SHADING (cartoonSmooth off): one flat tone per face per piece, filled as a SINGLE strip path.
-            // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l1116-cel-shading-cartoonsmooth-o
-            const paintFace = (isTop) => {
-                const A = isTop ? Lp : Lm;
-                const B = isTop ? Rp : Rm;
-                // INVARIANT: TWO-TONE RIBBON: a palette may give an SS class a second colour for the ribbon's INNER face, so a helix reads dark on the...
-                // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l1147-two-tone-ribbon-a-palette-m
-                const inward = (isTop ? kAvg : -kAvg) > 0;
-                // ...AND HOW MUCH THAT SIGN IS WORTH. A transition interval
-                // is classed H for its COLOUR and is half loop, so its
-                // concavity can cross zero inside one interval and the tint
-                // stepped across the ribbon in the loop leaving a helix. The
-                // ramp is in cartoon/geom.js beside the constant, with the
-                // measurement that set its two ends.
-                const kDec = richTintAmount(kAvg);
-                let fc = g.c;
-                if (inward && kDec > 0) {
-                    if (rich && g.ss === 'H' && !g.co) {
-                        // no explicit two-tone in this palette: synthesise
-                        // one by tinting toward white. NOT applied when the
-                        // colour was set by hand (g.co): the tint is a heavy
-                        // 0.68 toward white, so a picked colour came back
-                        // washed out over most of a helix and did not look
-                        // like the colour that was picked. A palette colour is
-                        // a style choice and can be stylised; an explicit one
-                        // is an instruction. Cached on the prim -
-                        // paintFace runs per face per piece per frame, and
-                        // g.c is fixed for the piece.
-                        fc = g._cIn || (g._cIn = tintWhite(g.c,
-                            RICH_INNER_TINT * kDec));
-                    }
-                }
-                // A pale inner hue already reads as "inside", so ease off
-                // the inner shadow on exactly the faces that got one -
-                // otherwise the two encode the same fact twice and the
-                // lighter face is dragged back toward mud.
-                // ...and the shadow eases off by exactly as much as the
-                // hue came on, so a partially tinted face is not shaded as
-                // though it were fully tinted (or fully shaded as though it
-                // were not): at kDec 0 this is 1, at 1 it is BACK_INNER_SHADE.
-                const iMul = (fc === g.c) ? 1
-                    : 1 - (1 - BACK_INNER_SHADE) * kDec;
-                if (cel) {
-                    // quantized over each term's own full range: tone is
-                    // the 0.72-1.0 facing ramp, lum spans the shadowed
-                    // floor up to the highlight ceiling. Both ends track
-                    // iMul: quantizing over a range the value cannot reach
-                    // wastes levels and steps the face coarsely, and a
-                    // range the value OVERSHOOTS clips the lift away
-                    // entirely. Only one end ever moves - a positive iMul
-                    // lowers the floor, a negative one raises the ceiling.
-                    const tv = quant(faceTone(bAvg, kAvg, isTop), edgeTone(), 1);
-                    const lv = quant(faceLum(lbAvg, kAvg, isTop,
-                        isTop ? bAvg : -bAvg, tAvg, iMul),
-                        soft(LIGHT_AMB * (1 - innerShade * Math.max(0, iMul))),
-                        soft(1 + innerShade * Math.max(0, -iMul))
-                            + LIGHT_HI * hiGain);
-                    const flat = shade(fc, nearS, 1, tv, lv);
-                    ctx.fillStyle = flat;
-                    ctx.strokeStyle = flat;
-                    ctx.lineWidth = 1;
-                    ctx.lineJoin = 'round';
-                    pathStrip(A, B);
-                    return;
-                }
-                // Export: the whole strip as one path, tones as stops of
-                // one gradient along the piece's chord axis. Stop offsets
-                // are each station midpoint projected onto that axis,
-                // clamped monotonic; consecutive identical colours are
-                // merged. Pieces are quarter-interval cuts (~25 deg of
-                // turn), so the straight axis is a close approximation.
-                if (svgStrips && ns >= 2) {
-                    // export culling, per STRIP - see the identical guard above.
-                    if (exportHidden) {
-                        let anyVis = false;
-                        for (let s = 0; s < ns && !anyVis; s++) {
-                            if (!exportHidden(A[s]) || !exportHidden(B[s])) anyVis = true;
-                        }
-                        if (!anyVis) return;
-                    }
-                    const x0 = (A[0][0] + B[0][0]) / 2;
-                    const y0 = (A[0][1] + B[0][1]) / 2;
-                    const x1 = (A[ns - 1][0] + B[ns - 1][0]) / 2;
-                    const y1 = (A[ns - 1][1] + B[ns - 1][1]) / 2;
-                    const axL2 = (x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0);
-                    if (axL2 > 1) {
-                        const stops = [];
-                        let prevOff = 0;
-                        for (let s = 0; s < ns; s++) {
-                            const mx = (A[s][0] + B[s][0]) / 2 - x0;
-                            const my = (A[s][1] + B[s][1]) / 2 - y0;
-                            let off = (mx * (x1 - x0) + my * (y1 - y0)) / axL2;
-                            off = Math.max(prevOff, Math.min(1, off));
-                            off = Math.round(off * 1000) / 1000;
-                            stops.push([off, shade(fc, nearS, 1,
-                                faceTone(g.oB[s], g.oK[s], isTop),
-                                faceLum(g.oLb[s], g.oK[s], isTop,
-                                    isTop ? g.oB[s] : -g.oB[s], g.oT[s], iMul))]);
-                            prevOff = off;
-                        }
-                        // near-constant strips need no gradient def at all
-                        const th = stopsThin(stops);
-                        const uni = th.every((st) => st[1] === th[0][1]);
-                        let style2 = th[0][1];
-                        if (!uni) {
-                            const gr = ctx.createLinearGradient(x0, y0, x1, y1);
-                            for (const st of th) gr.addColorStop(st[0], st[1]);
-                            style2 = gr;
-                        }
-                        ctx.fillStyle = style2;
-                        ctx.strokeStyle = style2;
-                        ctx.lineWidth = 1;
-                        pathStrip(A, B);
-                        return;
-                    }
-                    // degenerate axis (piece seen end-on): sub-quads below
-                }
-                const canGrad = !!ctx.createLinearGradient;
-                ctx.lineWidth = 1;
-                ctx.lineJoin = 'round';
-                let prevT = faceTone(g.oB[0], g.oK[0], isTop);
-                let prevLum = faceLum(g.oLb[0], g.oK[0], isTop,
-                    isTop ? g.oB[0] : -g.oB[0], g.oT[0], iMul);
-                for (let s = 0; s + 1 < ns; s++) {
-                    const t0v = prevT;
-                    const l0v = prevLum;
-                    const t1v = faceTone(g.oB[s + 1], g.oK[s + 1], isTop);
-                    const l1v = faceLum(g.oLb[s + 1], g.oK[s + 1], isTop,
-                        isTop ? g.oB[s + 1] : -g.oB[s + 1], g.oT[s + 1], iMul);
-                    prevT = t1v;
-                    prevLum = l1v;
-                    // solid MIDPOINT colour by default (continuous
-                    // limit; adjacent sub-quads share stations so no
-                    // banding accumulates). Gradient objects are
-                    // expensive - build one only when the endpoints
-                    // differ VISIBLY (> ~3 RGB units over the ~5px
-                    // sub-quad).
-                    let style = null;
-                    if (canGrad
-                        && Math.abs(t0v * l0v - t1v * l1v) * 255 > 3) {
-                        const x0 = (A[s][0] + B[s][0]) * 0.5;
-                        const y0 = (A[s][1] + B[s][1]) * 0.5;
-                        const x1 = (A[s + 1][0] + B[s + 1][0]) * 0.5;
-                        const y1 = (A[s + 1][1] + B[s + 1][1]) * 0.5;
-                        if ((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0) >= 1) {
-                            try {
-                                const gr = ctx.createLinearGradient(x0, y0, x1, y1);
-                                gr.addColorStop(0, shade(fc, nearS, 1, t0v, l0v));
-                                gr.addColorStop(1, shade(fc, nearS, 1, t1v, l1v));
-                                style = gr;
-                            } catch (err) { /* solid fallback */ }
-                        }
-                    }
-                    if (!style) {
-                        style = shade(fc, nearS, 1,
-                            (t0v + t1v) * 0.5, (l0v + l1v) * 0.5);
-                    }
-                    ctx.fillStyle = style;
-                    ctx.strokeStyle = style;
-                    fillQuadSafe(A[s][0], A[s][1], A[s + 1][0], A[s + 1][1],
-                        B[s + 1][0], B[s + 1][1], B[s][0], B[s][1]);
-                }
-            };
-            // INVARIANT: SURFACE ORDER WITHIN THE PIECE: the slab is a closed body, so its own surfaces paint back-to-front by how much each outward...
-            // Full note: docs/INCIDENT_HISTORIES.md#paint2d-l1325-surface-order-within-the-pie
-            const surfaces = [];
-            if (showTop) surfaces.push([bAvg, () => paintFace(true)]);
-            if (showBot) surfaces.push([-bAvg, () => paintFace(false)]);
-            // An arrow's two strips are both offered, and each keeps only the
-            // quads that face the reader (paintSide, `cullWind`).
-            //
-            // 🔴 WHAT WAS TRIED AND TAKEN BACK OUT, measured against four
-            // views saved from 6MRR (tests/arrow_faces_2d.py): drawing the
-            // back edge as a separate surface, found by its two coincident
-            // stations and culled by the tangent. It fixed the views it was
-            // written for and, once the winding cull and the removal of the
-            // forced top/bottom faces were in, it changed nothing on any of
-            // them - switched off entirely they measured 68 / 183 / 166 / 199
-            // px against the GPU, with it 68 / 210 / 166 / 199. The winding
-            // already finds that quad; a second route to it was a second
-            // answer to one question.
+            let nSurf = 0;
+            if (showTop) { _ribSurfKeys[nSurf] = bAvg; _ribSurfIds[nSurf++] = 0; }
+            if (showBot) { _ribSurfKeys[nSurf] = -bAvg; _ribSurfIds[nSurf++] = 1; }
             const windSides = !!g.arrow && !flatSlab;
-            if (showL || windSides) {
-                surfaces.push([nAvg, () => paintSide(Lp, Lm, 1, windSides)]);
+            if (showL || windSides) { _ribSurfKeys[nSurf] = nAvg; _ribSurfIds[nSurf++] = 2; }
+            if (showR || windSides) { _ribSurfKeys[nSurf] = -nAvg; _ribSurfIds[nSurf++] = 3; }
+            if (showCapStart) { _ribSurfKeys[nSurf] = -g.oT[0]; _ribSurfIds[nSurf++] = 4; }
+            if (showCapEnd) { _ribSurfKeys[nSurf] = g.oT[ns - 1]; _ribSurfIds[nSurf++] = 5; }
+            for (let i = 1; i < nSurf; i++) {
+                const kv = _ribSurfKeys[i], idv = _ribSurfIds[i];
+                let j = i - 1;
+                while (j >= 0 && _ribSurfKeys[j] > kv) {
+                    _ribSurfKeys[j + 1] = _ribSurfKeys[j];
+                    _ribSurfIds[j + 1] = _ribSurfIds[j];
+                    j--;
+                }
+                _ribSurfKeys[j + 1] = kv;
+                _ribSurfIds[j + 1] = idv;
             }
-            if (showR || windSides) {
-                surfaces.push([-nAvg, () => paintSide(Rp, Rm, -1, windSides)]);
+            for (let i = 0; i < nSurf; i++) {
+                switch (_ribSurfIds[i]) {
+                case 0: _ribPaintFace(g, Lp, Rp, ns, nearS, bAvg, kAvg, lbAvg, tAvg, true); break;
+                case 1: _ribPaintFace(g, Lm, Rm, ns, nearS, bAvg, kAvg, lbAvg, tAvg, false); break;
+                case 2: _ribPaintSide(g, Lp, Lm, ns, nearS, 1, windSides); break;
+                case 3: _ribPaintSide(g, Rp, Rm, ns, nearS, -1, windSides); break;
+                case 4: ctx.fillStyle = capCol; _ribQuad(Lp[0], Lm[0], Rm[0], Rp[0]); break;
+                case 5: ctx.fillStyle = capCol; _ribQuad(Lp[ns - 1], Lm[ns - 1], Rm[ns - 1], Rp[ns - 1]); break;
+                }
             }
-            if (showCapStart) surfaces.push([-g.oT[0], () => {
-                ctx.fillStyle = capCol;
-                quad(Lp[0], Lm[0], Rm[0], Rp[0]);
-            }]);
-            if (showCapEnd) surfaces.push([g.oT[ns - 1], () => {
-                ctx.fillStyle = capCol;
-                quad(Lp[ns - 1], Lm[ns - 1], Rm[ns - 1], Rp[ns - 1]);
-            }]);
-            surfaces.sort((s1, s2) => s1[0] - s2[0]);
-            for (const s of surfaces) s[1]();
         } else if (g.kind === 'ribStroke') {
             if (paintInkW) {
                 ctx.strokeStyle = inkOf(g, near);
@@ -1582,6 +1340,11 @@ function paintPrims(S) {
             o.zM = Math.max(a[2], b[2]);
             addToGrid(o, x0, y0, x1, y1);
         };
+        const addOccStrip = (A, B, nsO) => {
+            for (let s = 0; s + 1 < nsO; s++) {
+                addQuad4(A[s], A[s + 1], B[s + 1], B[s]);
+            }
+        };
         for (const g of prims) {
             // Only what the drawing has REACHED can hide anything - ink
             // already on the paper must not be erased by a ribbon that has
@@ -1593,11 +1356,7 @@ function paintPrims(S) {
             const reached = Math.max(animWash > 0 ? animWash : -1, sketchMax);
             if (anim && chainU(g) > reached) continue;
             if (g.kind === 'rib') {
-                const strips = [
-                    [g.Lp, g.Rp], [g.Lm, g.Rm], [g.Lp, g.Lm], [g.Rp, g.Rm],
-                ];
                 const nsO = g.Lp.length;
-                // terminal caps occlude too
                 if (g.capStart) {
                     addQuad4(g.Lp[0], g.Lm[0], g.Rm[0], g.Rp[0]);
                 }
@@ -1605,13 +1364,10 @@ function paintPrims(S) {
                     addQuad4(g.Lp[nsO - 1], g.Lm[nsO - 1],
                         g.Rm[nsO - 1], g.Rp[nsO - 1]);
                 }
-                for (const st of strips) {
-                    const A = st[0];
-                    const B = st[1];
-                    for (let s = 0; s + 1 < nsO; s++) {
-                        addQuad4(A[s], A[s + 1], B[s + 1], B[s]);
-                    }
-                }
+                addOccStrip(g.Lp, g.Rp, nsO);
+                addOccStrip(g.Lm, g.Rm, nsO);
+                addOccStrip(g.Lp, g.Lm, nsO);
+                addOccStrip(g.Rp, g.Rm, nsO);
             } else if (g.kind === 'tube') {
                 // slightly shrunk so tangential contact at junctions
                 // does not eat the ribbon's edge
@@ -1925,12 +1681,6 @@ function paintPrims(S) {
                     cv.gs0 + (s + 0.5) * cv.gsStep) ? 1 : 0;
             }
             const okAt = (s) => vis[s] && !mids[s];
-            // OFF-CANVAS segments never draw. The occlusion grid treats
-            // an off-grid query as visible, so ink from geometry kept by
-            // the interval culling's safety pad ran past the border -
-            // invisible on canvas (clipped), but real elements sticking
-            // out of the SVG export's artboard. A segment crossing the
-            // border is kept whole; only fully-outside ones drop.
             const mIn = 4 + outlineW;
             const onCanvas = (s) => {
                 const ax = pts[s][0]; const ay = pts[s][1];
@@ -1940,22 +1690,10 @@ function paintPrims(S) {
                     || (ay < -mIn && by < -mIn)
                     || (ay > displayHeight + mIn && by > displayHeight + mIn));
             };
-            // THE SLAB CUTS INK TOO. The fills are culled where the prims
-            // are built; these curves are collected earlier and are not in
-            // that list, so with a clip on the outline of everything it had
-            // cut away went on being drawn - a wire drawing floating in the
-            // space the ribbon used to fill. Asked per SEGMENT, on its own
-            // depth, through the same clipAccepts the fills use: half
-            // coverage, so a soft edge cuts the ink where it cuts them.
             const inSlab = (s) => !clipInk
                 || renderer.clipAccepts((pts[s][2] + pts[s + 1][2]) / 2);
             let open = false;
             for (let s = 0; s < nSeg; s++) {
-                // VISIBLE is the geometric question - is this piece of edge
-                // in sight - and is decided first, on its own. What each
-                // MEDIUM has reached is a separate question asked of it
-                // below, so the pencil and the pen make exactly the same
-                // lines and differ only in how far along they have got.
                 let visible = okAt(s) && onCanvas(s) && inSlab(s);
                 if (visible && (s === 0 || !okAt(s - 1)
                     || s + 1 >= nSeg || !okAt(s + 1))) {
