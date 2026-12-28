@@ -2404,6 +2404,7 @@ function _drEmit2DRibPrims(
         const pieceCol = far ? colFar : col;
         const halfSlot = far ? 2 : 1;
         const pieceOv = far ? ovN : ovI;
+        const whole = !frameProbe && a0 === 0 && e0 === nsub;
         const prim = {
             kind: 'rib',
             squareLoop,
@@ -2414,17 +2415,17 @@ function _drEmit2DRibPrims(
             seam1: seamIdx > 0 && e0 === seamIdx,
             seamA: seamIdx > 0 ? seamIdx : -1,
             st0: a0,
-            Lp: Lp.slice(a0, e0 + 1),
-            Lm: Lm.slice(a0, e0 + 1),
-            Rp: Rp.slice(a0, e0 + 1),
-            Rm: Rm.slice(a0, e0 + 1),
-            oN: oN.slice(a0, e0 + 1),
-            oB: oB.slice(a0, e0 + 1),
-            oT: oT.slice(a0, e0 + 1),
-            oK: oK.slice(a0, e0 + 1),
-            oLb: oLb.slice(a0, e0 + 1),
-            oLn: oLn.slice(a0, e0 + 1),
-            oLt: oLt.slice(a0, e0 + 1),
+            Lp: whole ? Lp : Lp.slice(a0, e0 + 1),
+            Lm: whole ? Lm : Lm.slice(a0, e0 + 1),
+            Rp: whole ? Rp : Rp.slice(a0, e0 + 1),
+            Rm: whole ? Rm : Rm.slice(a0, e0 + 1),
+            oN: whole ? oN : oN.slice(a0, e0 + 1),
+            oB: whole ? oB : oB.slice(a0, e0 + 1),
+            oT: whole ? oT : oT.slice(a0, e0 + 1),
+            oK: whole ? oK : oK.slice(a0, e0 + 1),
+            oLb: whole ? oLb : oLb.slice(a0, e0 + 1),
+            oLn: whole ? oLn : oLn.slice(a0, e0 + 1),
+            oLt: whole ? oLt : oLt.slice(a0, e0 + 1),
             ub: frameProbe ? mUb.slice(a0, e0 + 1) : undefined,
             half: frameProbe ? mHalf.slice(a0, e0 + 1) : undefined,
             wa: frameProbe ? mWa.slice(a0, e0 + 1) : undefined,

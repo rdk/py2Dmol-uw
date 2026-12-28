@@ -1135,19 +1135,61 @@ function paintPrims(S) {
                 if (grid[k]) grid[k].length = 0;
             }
         }
-        const occPool = renderer._occPool || (renderer._occPool = []);
-        let occPoolUsed = 0;
-        const allocOcc = () => {
-            let o = occPool[occPoolUsed++];
-            if (!o) {
-                o = {
-                    isSeg: false,
-                    q0: null, q1: null, q2: null, q3: null,
-                    r: 0, x0: 0, y0: 0, x1: 0, y1: 0, zM: 0,
-                };
-                occPool[occPoolUsed - 1] = o;
+        let cellGen = null;
+        let curGen = 0;
+        if (!useZBuf) {
+            grid = renderer._occGrid || (renderer._occGrid = []);
+            for (let k = 0; k < gridLen; k++) {
+                if (grid[k]) grid[k].length = 0;
             }
-            return o;
+            if (!renderer._occCellGen || renderer._occCellGen.length < gridLen) {
+                renderer._occCellGen = new Int32Array(gridLen);
+                renderer._occGen = 0;
+            }
+            cellGen = renderer._occCellGen;
+            curGen = (renderer._occGen || 0) + 1;
+            if (curGen >= 0x3fffffff) {
+                cellGen.fill(0, 0, gridLen);
+                curGen = 1;
+            }
+            renderer._occGen = curGen;
+        }
+        let soa = renderer._occSoA;
+        if (!soa) {
+            const cap = 4096;
+            soa = renderer._occSoA = {
+                cap,
+                flags: new Uint8Array(cap),
+                x0: new Float64Array(cap), y0: new Float64Array(cap),
+                x1: new Float64Array(cap), y1: new Float64Array(cap),
+                zM: new Float64Array(cap),
+                p0x: new Float64Array(cap), p0y: new Float64Array(cap), p0d: new Float64Array(cap),
+                p1x: new Float64Array(cap), p1y: new Float64Array(cap), p1d: new Float64Array(cap),
+                p2x: new Float64Array(cap), p2y: new Float64Array(cap), p2d: new Float64Array(cap),
+                p3x: new Float64Array(cap), p3y: new Float64Array(cap), p3d: new Float64Array(cap),
+            };
+        }
+        let oCap = soa.cap;
+        let oFlags = soa.flags;
+        let oX0 = soa.x0, oY0 = soa.y0, oX1 = soa.x1, oY1 = soa.y1, oZM = soa.zM;
+        let oP0x = soa.p0x, oP0y = soa.p0y, oP0d = soa.p0d;
+        let oP1x = soa.p1x, oP1y = soa.p1y, oP1d = soa.p1d;
+        let oP2x = soa.p2x, oP2y = soa.p2y, oP2d = soa.p2d;
+        let oP3x = soa.p3x, oP3y = soa.p3y, oP3d = soa.p3d;
+        let occUsed = 0;
+        const growOcc = () => {
+            const cap = oCap * 2;
+            const gF = (old) => { const next = new Float64Array(cap); next.set(old); return next; };
+            const nextFlags = new Uint8Array(cap); nextFlags.set(oFlags);
+            oCap = soa.cap = cap;
+            oFlags = soa.flags = nextFlags;
+            oX0 = soa.x0 = gF(oX0); oY0 = soa.y0 = gF(oY0);
+            oX1 = soa.x1 = gF(oX1); oY1 = soa.y1 = gF(oY1);
+            oZM = soa.zM = gF(oZM);
+            oP0x = soa.p0x = gF(oP0x); oP0y = soa.p0y = gF(oP0y); oP0d = soa.p0d = gF(oP0d);
+            oP1x = soa.p1x = gF(oP1x); oP1y = soa.p1y = gF(oP1y); oP1d = soa.p1d = gF(oP1d);
+            oP2x = soa.p2x = gF(oP2x); oP2y = soa.p2y = gF(oP2y); oP2d = soa.p2d = gF(oP2d);
+            oP3x = soa.p3x = gF(oP3x); oP3y = soa.p3y = gF(oP3y); oP3d = soa.p3d = gF(oP3d);
         };
 
         // ---- depth buffer ------------------------------------------------
@@ -1275,7 +1317,7 @@ function paintPrims(S) {
             }
         };
         const invCell = 1 / CELL;
-        const addToGrid = (o, x0, y0, x1, y1) => {
+        const addToGrid = (id, x0, y0, x1, y1) => {
             const c0 = Math.max(0, Math.floor(x0 * invCell));
             const r0 = Math.max(0, Math.floor(y0 * invCell));
             const c1 = Math.min(gw - 1, Math.floor(x1 * invCell));
@@ -1284,7 +1326,7 @@ function paintPrims(S) {
                 const rowOff = r * gw;
                 for (let c = c0; c <= c1; c++) {
                     const k = rowOff + c;
-                    (grid[k] || (grid[k] = [])).push(o);
+                    (grid[k] || (grid[k] = [])).push(id);
                 }
             }
         };
@@ -1304,17 +1346,24 @@ function paintPrims(S) {
             let y0 = q0y < q1y ? q0y : q1y; if (q2y < y0) y0 = q2y;
             let y1 = q0y > q1y ? q0y : q1y; if (q2y > y1) y1 = q2y;
             let zM = q0z > q1z ? q0z : q1z; if (q2z > zM) zM = q2z;
-            if (q3 !== q0) {
+            const hasTri2 = q3 !== q0;
+            if (hasTri2) {
                 const q3x = q3[0]; const q3y = q3[1]; const q3z = q3[2];
                 if (q3x < x0) x0 = q3x; else if (q3x > x1) x1 = q3x;
                 if (q3y < y0) y0 = q3y; else if (q3y > y1) y1 = q3y;
                 if (q3z > zM) zM = q3z;
             }
-            const o = allocOcc();
-            o.isSeg = false;
-            o.q0 = q0; o.q1 = q1; o.q2 = q2; o.q3 = q3;
-            o.x0 = x0; o.y0 = y0; o.x1 = x1; o.y1 = y1; o.zM = zM;
-            addToGrid(o, x0, y0, x1, y1);
+            if (occUsed >= oCap) growOcc();
+            const id = occUsed++;
+            oFlags[id] = hasTri2 ? 2 : 0;
+            oX0[id] = x0; oY0[id] = y0; oX1[id] = x1; oY1[id] = y1; oZM[id] = zM;
+            oP0x[id] = q0x; oP0y[id] = q0y; oP0d[id] = persp ? q0[3] : q0z;
+            oP1x[id] = q1x; oP1y[id] = q1y; oP1d[id] = persp ? q1[3] : q1z;
+            oP2x[id] = q2x; oP2y[id] = q2y; oP2d[id] = persp ? q2[3] : q2z;
+            if (hasTri2) {
+                oP3x[id] = q3[0]; oP3y[id] = q3[1]; oP3d[id] = persp ? q3[3] : q3[2];
+            }
+            addToGrid(id, x0, y0, x1, y1);
         };
         const addQuad = (q) => {
             if (q.length === 4) {
@@ -1329,16 +1378,21 @@ function paintPrims(S) {
         const addCapsule = (a, b, rr) => {
             if (rr <= 0.5) return;
             if (useZBuf) { rasterCapsule(a, b, rr); return; }
-            const x0 = Math.min(a[0], b[0]) - rr;
-            const y0 = Math.min(a[1], b[1]) - rr;
-            const x1 = Math.max(a[0], b[0]) + rr;
-            const y1 = Math.max(a[1], b[1]) + rr;
-            const o = allocOcc();
-            o.isSeg = true;
-            o.q0 = a; o.q1 = b; o.r = rr;
-            o.x0 = x0; o.y0 = y0; o.x1 = x1; o.y1 = y1;
-            o.zM = Math.max(a[2], b[2]);
-            addToGrid(o, x0, y0, x1, y1);
+            const ax = a[0], ay = a[1], az = a[2];
+            const bx = b[0], by = b[1], bz = b[2];
+            const x0 = (ax < bx ? ax : bx) - rr;
+            const y0 = (ay < by ? ay : by) - rr;
+            const x1 = (ax > bx ? ax : bx) + rr;
+            const y1 = (ay > by ? ay : by) + rr;
+            if (occUsed >= oCap) growOcc();
+            const id = occUsed++;
+            oFlags[id] = 1;
+            oX0[id] = x0; oY0[id] = y0; oX1[id] = x1; oY1[id] = y1;
+            oZM[id] = az > bz ? az : bz;
+            oP0x[id] = ax; oP0y[id] = ay; oP0d[id] = persp ? a[3] : az;
+            oP1x[id] = bx; oP1y[id] = by; oP1d[id] = persp ? b[3] : bz;
+            oP2x[id] = rr * rr;
+            addToGrid(id, x0, y0, x1, y1);
         };
         const addOccStrip = (A, B, nsO) => {
             for (let s = 0; s + 1 < nsO; s++) {
@@ -1357,17 +1411,30 @@ function paintPrims(S) {
             if (anim && chainU(g) > reached) continue;
             if (g.kind === 'rib') {
                 const nsO = g.Lp.length;
-                if (g.capStart) {
-                    addQuad4(g.Lp[0], g.Lm[0], g.Rm[0], g.Rp[0]);
+                let allFlat = true;
+                for (let s = 0; s < nsO; s++) {
+                    const lp = g.Lp[s], lm = g.Lm[s], rp = g.Rp[s], rm = g.Rm[s];
+                    if (lp[0] !== lm[0] || lp[1] !== lm[1] || lp[2] !== lm[2]
+                        || rp[0] !== rm[0] || rp[1] !== rm[1] || rp[2] !== rm[2]) {
+                        allFlat = false;
+                        break;
+                    }
                 }
-                if (g.capEnd) {
-                    addQuad4(g.Lp[nsO - 1], g.Lm[nsO - 1],
-                        g.Rm[nsO - 1], g.Rp[nsO - 1]);
+                if (!allFlat) {
+                    if (g.capStart) {
+                        addQuad4(g.Lp[0], g.Lm[0], g.Rm[0], g.Rp[0]);
+                    }
+                    if (g.capEnd) {
+                        addQuad4(g.Lp[nsO - 1], g.Lm[nsO - 1],
+                            g.Rm[nsO - 1], g.Rp[nsO - 1]);
+                    }
                 }
                 addOccStrip(g.Lp, g.Rp, nsO);
-                addOccStrip(g.Lm, g.Rm, nsO);
-                addOccStrip(g.Lp, g.Lm, nsO);
-                addOccStrip(g.Rp, g.Rm, nsO);
+                if (!allFlat) {
+                    addOccStrip(g.Lm, g.Rm, nsO);
+                    addOccStrip(g.Lp, g.Lm, nsO);
+                    addOccStrip(g.Rp, g.Rm, nsO);
+                }
             } else if (g.kind === 'tube') {
                 // slightly shrunk so tangential contact at junctions
                 // does not eat the ribbon's edge
@@ -1408,36 +1475,57 @@ function paintPrims(S) {
                 addCapsule(g.pA, g.pA, g.r + (g.noInk ? 0 : outlineW / 2) - 1);
             }
         }
-        // Depth margin: big enough to ignore surfaces that merely abut
-        // the edge (chain neighbours share its stations exactly), small
-        // enough that a winding passing in front still hides it.
-        // Each cell sorted far-to-near by max depth: a query walks
-        // only the occluders NEARER than its own point and stops at the
-        // first one that is not.
+        // Cells are sorted lazily on their first hiddenGrid query using an
+        // inlined descending sort by oZM[id] (zero comparator closure).
         if (_ph) _ph.inkGrid = _pt();
-        if (!useZBuf) {
-            const cmpOcc = (a, b) => b.zM - a.zM;
-            for (let k = 0; k < gridLen; k++) {
-                const cell = grid[k];
-                if (!cell) continue;
-                const len = cell.length;
-                if (len <= 1) continue;
-                if (len <= 16) {
-                    for (let i = 1; i < len; i++) {
+        const sortStack = [];
+        const sortCellDesc = (cell, len) => {
+            if (len <= 24) {
+                for (let i = 1; i < len; i++) {
+                    const cur = cell[i];
+                    const curZ = oZM[cur];
+                    let j = i - 1;
+                    while (j >= 0 && oZM[cell[j]] < curZ) {
+                        cell[j + 1] = cell[j];
+                        j--;
+                    }
+                    cell[j + 1] = cur;
+                }
+                return;
+            }
+            sortStack.length = 0;
+            sortStack.push(0, len - 1);
+            while (sortStack.length > 0) {
+                const hi = sortStack.pop();
+                const lo = sortStack.pop();
+                if (hi - lo <= 20) {
+                    for (let i = lo + 1; i <= hi; i++) {
                         const cur = cell[i];
-                        const curZ = cur.zM;
+                        const curZ = oZM[cur];
                         let j = i - 1;
-                        while (j >= 0 && cell[j].zM < curZ) {
+                        while (j >= lo && oZM[cell[j]] < curZ) {
                             cell[j + 1] = cell[j];
                             j--;
                         }
                         cell[j + 1] = cur;
                     }
-                } else {
-                    cell.sort(cmpOcc);
+                    continue;
                 }
+                const mid = (lo + hi) >> 1;
+                const piv = oZM[cell[mid]];
+                let i = lo, j = hi;
+                while (i <= j) {
+                    while (oZM[cell[i]] > piv) i++;
+                    while (oZM[cell[j]] < piv) j--;
+                    if (i <= j) {
+                        const tmp = cell[i]; cell[i] = cell[j]; cell[j] = tmp;
+                        i++; j--;
+                    }
+                }
+                if (lo < j) { sortStack.push(lo, j); }
+                if (i < hi) { sortStack.push(i, hi); }
             }
-        }
+        };
         if (_ph) {
             _ph.inkSorted = _pt();
             let cells = 0; let occs = 0;
@@ -1450,70 +1538,89 @@ function paintPrims(S) {
             _ph.inkQueries = 0;
         }
         const EPS_OCC = 0.15;
-        // PERSPECTIVE-CORRECT depth: raw z does NOT interpolate linearly
-        // across a projected triangle when the ortho slider adds
-        // perspective - but pe = fl/(fl - z) DOES (the projective
-        // invariant), and it is monotonic in z. Interpolate pe on
-        // screen, convert back to z, compare in world units. Under
-        // ortho pe is 1 everywhere, so z itself is the attribute.
         const dAt = (pt) => (persp ? pt[3] : pt[2]);
         const zOf = (D) => (persp ? fl - fl / D : D);
-        const triHides = (p0, p1, p2, x, y, z, eps) => {
-            const p0x = p0[0]; const p0y = p0[1];
-            const p1x = p1[0]; const p1y = p1[1];
-            const p2x = p2[0]; const p2y = p2[1];
-            const dy12 = p1y - p2y;
-            const dx21 = p2x - p1x;
-            const d = dy12 * (p0x - p2x) + dx21 * (p0y - p2y);
-            if (d > -1e-9 && d < 1e-9) return false;
-            const dx = x - p2x;
-            const dy = y - p2y;
-            const invD = 1 / d;
-            const w0 = (dy12 * dx + dx21 * dy) * invD;
-            if (w0 < 0 || w0 > 1) return false;
-            const w1 = ((p2y - p0y) * dx + (p0x - p2x) * dy) * invD;
-            if (w1 < 0 || w0 + w1 > 1) return false;
-            const w2 = 1 - w0 - w1;
-            const zo = persp
-                ? fl - fl / (w0 * p0[3] + w1 * p1[3] + w2 * p2[3])
-                : w0 * p0[2] + w1 * p1[2] + w2 * p2[2];
-            return zo > z + eps;
-        };
         let _nq = 0; let _nscan = 0;
         const hiddenGrid = (x, y, z, gs) => {
             _nq++;
             const c = Math.floor(x * invCell);
             const r = Math.floor(y * invCell);
             if (c < 0 || r < 0 || c >= gw || r >= gh) return false;
-            const list = grid[r * gw + c];
+            const cellIdx = r * gw + c;
+            const list = grid[cellIdx];
             if (!list) return false;
-            const zCut = z + EPS_OCC;
             const nList = list.length;
+            if (!nList) return false;
+            if (nList > 1 && cellGen[cellIdx] !== curGen) {
+                cellGen[cellIdx] = curGen;
+                sortCellDesc(list, nList);
+            }
+            const zCut = z + EPS_OCC;
             for (let i = 0; i < nList; i++) {
-                const o = list[i];
-                if (o.zM <= zCut) break; // sorted: nothing nearer remains
+                const id = list[i];
+                if (oZM[id] <= zCut) break; // sorted: nothing nearer remains
                 _nscan++;
-                if (x < o.x0 || x > o.x1 || y < o.y0 || y > o.y1) continue;
-                if (!o.isSeg) {
-                    const q0 = o.q0;
-                    const q2 = o.q2;
-                    if (triHides(q0, o.q1, q2, x, y, z, EPS_OCC)) return true;
-                    const q3 = o.q3;
-                    if (q3 !== q0 && triHides(q0, q2, q3, x, y, z, EPS_OCC)) return true;
+                if (x < oX0[id] || x > oX1[id] || y < oY0[id] || y > oY1[id]) continue;
+                const flg = oFlags[id];
+                if ((flg & 1) === 0) {
+                    const p0x = oP0x[id], p0y = oP0y[id], p0d = oP0d[id];
+                    const p1x = oP1x[id], p1y = oP1y[id], p1d = oP1d[id];
+                    const p2x = oP2x[id], p2y = oP2y[id], p2d = oP2d[id];
+                    let dy12 = p1y - p2y;
+                    let dx21 = p2x - p1x;
+                    let d = dy12 * (p0x - p2x) + dx21 * (p0y - p2y);
+                    if (d <= -1e-9 || d >= 1e-9) {
+                        const dx = x - p2x;
+                        const dy = y - p2y;
+                        const invD = 1 / d;
+                        const w0 = (dy12 * dx + dx21 * dy) * invD;
+                        if (w0 >= 0 && w0 <= 1) {
+                            const w1 = ((p2y - p0y) * dx + (p0x - p2x) * dy) * invD;
+                            if (w1 >= 0 && w0 + w1 <= 1) {
+                                const w2 = 1 - w0 - w1;
+                                const zo = persp
+                                    ? fl - fl / (w0 * p0d + w1 * p1d + w2 * p2d)
+                                    : w0 * p0d + w1 * p1d + w2 * p2d;
+                                if (zo > zCut) return true;
+                            }
+                        }
+                    }
+                    if ((flg & 2) !== 0) {
+                        const p3x = oP3x[id], p3y = oP3y[id], p3d = oP3d[id];
+                        dy12 = p2y - p3y;
+                        dx21 = p3x - p2x;
+                        d = dy12 * (p0x - p3x) + dx21 * (p0y - p3y);
+                        if (d <= -1e-9 || d >= 1e-9) {
+                            const dx = x - p3x;
+                            const dy = y - p3y;
+                            const invD = 1 / d;
+                            const w0 = (dy12 * dx + dx21 * dy) * invD;
+                            if (w0 >= 0 && w0 <= 1) {
+                                const w1 = ((p3y - p0y) * dx + (p0x - p3x) * dy) * invD;
+                                if (w1 >= 0 && w0 + w1 <= 1) {
+                                    const w2 = 1 - w0 - w1;
+                                    const zo = persp
+                                        ? fl - fl / (w0 * p0d + w1 * p2d + w2 * p3d)
+                                        : w0 * p0d + w1 * p2d + w2 * p3d;
+                                    if (zo > zCut) return true;
+                                }
+                            }
+                        }
+                    }
                 } else {
-                    const a = o.q0;
-                    const b = o.q1;
-                    const dx = b[0] - a[0];
-                    const dy = b[1] - a[1];
+                    const ax = oP0x[id], ay = oP0y[id];
+                    const dx = oP1x[id] - ax;
+                    const dy = oP1y[id] - ay;
                     const L2 = dx * dx + dy * dy;
                     let t = L2 > 1e-9
-                        ? ((x - a[0]) * dx + (y - a[1]) * dy) / L2 : 0;
+                        ? ((x - ax) * dx + (y - ay) * dy) / L2 : 0;
                     if (t < 0) t = 0;
                     else if (t > 1) t = 1;
-                    const ex = a[0] + t * dx - x;
-                    const ey = a[1] + t * dy - y;
-                    if (ex * ex + ey * ey < o.r * o.r) {
-                        const zo = zOf(dAt(a) + t * (dAt(b) - dAt(a)));
+                    const ex = ax + t * dx - x;
+                    const ey = ay + t * dy - y;
+                    if (ex * ex + ey * ey < oP2x[id]) {
+                        const dd = oP0d[id] + t * (oP1d[id] - oP0d[id]);
+                        const zo = persp ? fl - fl / dd : dd;
                         if (zo > zCut) return true;
                     }
                 }

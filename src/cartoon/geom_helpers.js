@@ -306,111 +306,140 @@ const _v1 = new Float64Array(4);
 
 function _rdEmitSlabInk(inkCurves, pxScale, Lp, Lm, Rp, Rm, oN, oB, oK, col, selFlag, gs0In, outerOnly, isBackbone) {
     const nsF = Lp.length;
+    const nSeg = Math.max(0, nsF - 1);
     const curves = [Lp, Lm, Rp, Rm];
-    const visC = [[], [], [], []];
+    const v0Arr = new Array(nSeg);
+    const v1Arr = new Array(nSeg);
+    const v2Arr = new Array(nSeg);
+    const v3Arr = new Array(nSeg);
+    const visC = [v0Arr, v1Arr, v2Arr, v3Arr];
     const hx = _hx, hy = _hy;
     const TOL2 = (1.5 * pxScale) * (1.5 * pxScale);
-    for (let s = 0; s + 1 < nsF; s++) {
-        for (let c = 0; c < 4; c++) {
-            hx[c * 2] = curves[c][s][0];
-            hy[c * 2] = curves[c][s][1];
-            hx[c * 2 + 1] = curves[c][s + 1][0];
-            hy[c * 2 + 1] = curves[c][s + 1][1];
-            visC[c].push(false);
-        }
-        const idx = _idx8;
-        for (let i = 1; i < 8; i++) {
-            const key = idx[i], kx = hx[key], ky = hy[key];
-            let j = i - 1;
-            while (j >= 0) {
-                const ik = idx[j], dx = hx[ik] - kx;
-                if (dx > 0 || (dx === 0 && hy[ik] > ky)) { idx[j + 1] = ik; j--; }
-                else break;
-            }
-            idx[j + 1] = key;
-        }
-        const hull = _hull;
-        hull.length = 0;
-        for (let ii = 0; ii < 8; ii++) {
-            const iP = idx[ii];
-            while (hull.length >= 2) {
-                const a = hull[hull.length - 2], b = hull[hull.length - 1];
-                if ((hx[b] - hx[a]) * (hy[iP] - hy[a]) - (hy[b] - hy[a]) * (hx[iP] - hx[a]) <= 0) hull.pop();
-                else break;
-            }
-            hull.push(iP);
-        }
-        const lower = hull.length + 1;
-        for (let k = 6; k >= 0; k--) {
-            const iP = idx[k];
-            while (hull.length >= lower) {
-                const a = hull[hull.length - 2], b = hull[hull.length - 1];
-                if ((hx[b] - hx[a]) * (hy[iP] - hy[a]) - (hy[b] - hy[a]) * (hx[iP] - hx[a]) <= 0) hull.pop();
-                else break;
-            }
-            hull.push(iP);
-        }
-        hull.pop();
-        const hLen = hull.length;
-        for (let c8 = 0; c8 < 8; c8++) {
-            let on = false;
-            for (let h = 0; h < hLen && !on; h++) {
-                const a = hull[h];
-                if (a === c8) { on = true; break; }
-                const b = hull[(h + 1) % hLen];
-                const abx = hx[b] - hx[a], aby = hy[b] - hy[a];
-                const L2 = abx * abx + aby * aby;
-                let t = L2 > 1e-9 ? ((hx[c8] - hx[a]) * abx + (hy[c8] - hy[a]) * aby) / L2 : 0;
-                if (t < 0) t = 0; else if (t > 1) t = 1;
-                const ex = hx[a] + t * abx - hx[c8], ey = hy[a] + t * aby - hy[c8];
-                if (ex * ex + ey * ey <= TOL2) on = true;
-            }
-            if (on) visC[c8 >> 1][s] = true;
-        }
+    const CE = 0.25;
+    let any0 = false, any1 = false, any2 = false, any3 = false;
+    for (let s = 0; s < nSeg; s++) {
         const nMid = (oN[s] + oN[s + 1]) / 2;
         const bMid2 = (oB[s] + oB[s + 1]) / 2;
         const kMid = (oK[s] + oK[s + 1]) / 2;
-        const CE = 0.25;
         const topOuter = bMid2 > CE && kMid <= 0.15;
         const botOuter = bMid2 < -CE && kMid >= -0.15;
-        if (nMid > CE || topOuter) visC[0][s] = true;
-        if (nMid > CE || botOuter) visC[1][s] = true;
-        if (nMid < -CE || topOuter) visC[2][s] = true;
-        if (nMid < -CE || botOuter) visC[3][s] = true;
+        let vis0 = nMid > CE || topOuter;
+        let vis1 = nMid > CE || botOuter;
+        let vis2 = nMid < -CE || topOuter;
+        let vis3 = nMid < -CE || botOuter;
+        const p0x = Lp[s][0], p0y = Lp[s][1], p1x = Lp[s + 1][0], p1y = Lp[s + 1][1];
+        const p2x = Lm[s][0], p2y = Lm[s][1], p3x = Lm[s + 1][0], p3y = Lm[s + 1][1];
+        const p4x = Rp[s][0], p4y = Rp[s][1], p5x = Rp[s + 1][0], p5y = Rp[s + 1][1];
+        const p6x = Rm[s][0], p6y = Rm[s][1], p7x = Rm[s + 1][0], p7y = Rm[s + 1][1];
+        let allow0 = true, allow1 = true, allow2 = true, allow3 = true;
         if (outerOnly) {
-            let mx0 = 0, my0 = 0, mx1 = 0, my1 = 0;
-            for (let c = 0; c < 4; c++) {
-                mx0 += curves[c][s][0]; my0 += curves[c][s][1];
-                mx1 += curves[c][s + 1][0]; my1 += curves[c][s + 1][1];
-            }
-            const perpX = (my0 - my1) / 4, perpY = (mx1 - mx0) / 4;
+            const perpX = ((p0y + p2y + p4y + p6y) - (p1y + p3y + p5y + p7y)) / 4;
+            const perpY = ((p1x + p3x + p5x + p7x) - (p0x + p2x + p4x + p6x)) / 4;
             if (perpX * perpX + perpY * perpY > 1e-4) {
-                const v0 = _v0, v1 = _v1;
-                let hi0 = -Infinity, lo0 = Infinity, hi1 = -Infinity, lo1 = Infinity;
-                for (let c = 0; c < 4; c++) {
-                    const a = curves[c][s][0] * perpX + curves[c][s][1] * perpY;
-                    const b = curves[c][s + 1][0] * perpX + curves[c][s + 1][1] * perpY;
-                    v0[c] = a; v1[c] = b;
-                    if (a > hi0) hi0 = a; if (a < lo0) lo0 = a;
-                    if (b > hi1) hi1 = b; if (b < lo1) lo1 = b;
+                const a0 = p0x * perpX + p0y * perpY, b0 = p1x * perpX + p1y * perpY;
+                const a1 = p2x * perpX + p2y * perpY, b1 = p3x * perpX + p3y * perpY;
+                const a2 = p4x * perpX + p4y * perpY, b2 = p5x * perpX + p5y * perpY;
+                const a3 = p6x * perpX + p6y * perpY, b3 = p7x * perpX + p7y * perpY;
+                let hi0 = a0, lo0 = a0;
+                if (a1 > hi0) hi0 = a1; if (a1 < lo0) lo0 = a1;
+                if (a2 > hi0) hi0 = a2; if (a2 < lo0) lo0 = a2;
+                if (a3 > hi0) hi0 = a3; if (a3 < lo0) lo0 = a3;
+                let hi1 = b0, lo1 = b0;
+                if (b1 > hi1) hi1 = b1; if (b1 < lo1) lo1 = b1;
+                if (b2 > hi1) hi1 = b2; if (b2 < lo1) lo1 = b2;
+                if (b3 > hi1) hi1 = b3; if (b3 < lo1) lo1 = b3;
+                allow0 = (a0 >= hi0 || b0 >= hi1 || a0 <= lo0 || b0 <= lo1);
+                allow1 = (a1 >= hi0 || b1 >= hi1 || a1 <= lo0 || b1 <= lo1);
+                allow2 = (a2 >= hi0 || b2 >= hi1 || a2 <= lo0 || b2 <= lo1);
+                allow3 = (a3 >= hi0 || b3 >= hi1 || a3 <= lo0 || b3 <= lo1);
+                if (!allow0) vis0 = false;
+                if (!allow1) vis1 = false;
+                if (!allow2) vis2 = false;
+                if (!allow3) vis3 = false;
+            }
+        }
+        const needHull = (allow0 && !vis0) || (allow1 && !vis1) || (allow2 && !vis2) || (allow3 && !vis3);
+        if (needHull) {
+            hx[0] = p0x; hy[0] = p0y; hx[1] = p1x; hy[1] = p1y;
+            hx[2] = p2x; hy[2] = p2y; hx[3] = p3x; hy[3] = p3y;
+            hx[4] = p4x; hy[4] = p4y; hx[5] = p5x; hy[5] = p5y;
+            hx[6] = p6x; hy[6] = p6y; hx[7] = p7x; hy[7] = p7y;
+            const idx = _idx8;
+            for (let i = 1; i < 8; i++) {
+                const key = idx[i], kx = hx[key], ky = hy[key];
+                let j = i - 1;
+                while (j >= 0) {
+                    const ik = idx[j], dx = hx[ik] - kx;
+                    if (dx > 0 || (dx === 0 && hy[ik] > ky)) { idx[j + 1] = ik; j--; }
+                    else break;
                 }
-                for (let c = 0; c < 4; c++) {
-                    if (!(v0[c] >= hi0 || v1[c] >= hi1 || v0[c] <= lo0 || v1[c] <= lo1)) visC[c][s] = false;
+                idx[j + 1] = key;
+            }
+            const hull = _hull;
+            hull.length = 0;
+            for (let ii = 0; ii < 8; ii++) {
+                const iP = idx[ii];
+                while (hull.length >= 2) {
+                    const a = hull[hull.length - 2], b = hull[hull.length - 1];
+                    if ((hx[b] - hx[a]) * (hy[iP] - hy[a]) - (hy[b] - hy[a]) * (hx[iP] - hx[a]) <= 0) hull.pop();
+                    else break;
+                }
+                hull.push(iP);
+            }
+            const lower = hull.length + 1;
+            for (let k = 6; k >= 0; k--) {
+                const iP = idx[k];
+                while (hull.length >= lower) {
+                    const a = hull[hull.length - 2], b = hull[hull.length - 1];
+                    if ((hx[b] - hx[a]) * (hy[iP] - hy[a]) - (hy[b] - hy[a]) * (hx[iP] - hx[a]) <= 0) hull.pop();
+                    else break;
+                }
+                hull.push(iP);
+            }
+            hull.pop();
+            const hLen = hull.length;
+            for (let c8 = 0; c8 < 8; c8++) {
+                const ci = c8 >> 1;
+                if (ci === 0 ? (!allow0 || vis0) : (ci === 1 ? (!allow1 || vis1) : (ci === 2 ? (!allow2 || vis2) : (!allow3 || vis3)))) {
+                    continue;
+                }
+                const px = hx[c8], py = hy[c8];
+                let on = false;
+                for (let h = 0; h < hLen && !on; h++) {
+                    const a = hull[h];
+                    if (a === c8) { on = true; break; }
+                    const b = hull[(h + 1) % hLen];
+                    const abx = hx[b] - hx[a], aby = hy[b] - hy[a];
+                    const L2 = abx * abx + aby * aby;
+                    let t = L2 > 1e-9 ? ((px - hx[a]) * abx + (py - hy[a]) * aby) / L2 : 0;
+                    if (t < 0) t = 0; else if (t > 1) t = 1;
+                    const ex = hx[a] + t * abx - px, ey = hy[a] + t * aby - py;
+                    if (ex * ex + ey * ey <= TOL2) on = true;
+                }
+                if (on) {
+                    if (ci === 0) vis0 = true;
+                    else if (ci === 1) vis1 = true;
+                    else if (ci === 2) vis2 = true;
+                    else vis3 = true;
                 }
             }
         }
+        v0Arr[s] = vis0; if (vis0) any0 = true;
+        v1Arr[s] = vis1; if (vis1) any1 = true;
+        v2Arr[s] = vis2; if (vis2) any2 = true;
+        v3Arr[s] = vis3; if (vis3) any3 = true;
     }
+    const anyFlags = [any0, any1, any2, any3];
+    const gsStep = 1 / Math.max(1, nsF - 1);
     for (let c = 0; c < 4; c++) {
-        let any = false;
-        for (let s = 0; s < visC[c].length; s++) if (visC[c][s]) { any = true; break; }
-        if (any) {
+        if (anyFlags[c]) {
             inkCurves.push({
                 id: inkCurves.length,
                 pts: curves[c],
                 vis: visC[c],
                 sel: selFlag,
                 gs0: gs0In,
-                gsStep: 1 / Math.max(1, nsF - 1),
+                gsStep,
                 bb: isBackbone ? 1 : 0,
                 c: col,
             });
