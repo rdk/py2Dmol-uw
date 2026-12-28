@@ -1,0 +1,10 @@
+py2Dmol/resources/bundles/
+py2Dmol_demo.ipynb
+py2Dmol_demo_v2.ipynb
+docs/archive/
+results/
+scratchpad/
+tests/baselines/
+*.min.js
+*.gz
+*.npz

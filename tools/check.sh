@@ -57,7 +57,7 @@ HISTORICAL_EM_DASH_ALLOWLIST = {
     "docs/PAINT_ORDER.md",
     "docs/SELECTION_MARK.md",
     "docs/STATION_MESH_PAIRING.md",
-    "docs/technical_readme.md",
+    "docs/archive/technical_readme.md",
     "src/align/align.js",
     "docs/archive/GPU3D_HANDOFF.md",
     "docs/archive/GPU3D_NOTES.md",

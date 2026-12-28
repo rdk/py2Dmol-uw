@@ -2,9 +2,10 @@
 // Deterministic navigation CLI for py2Dmol-uw (Acorn + bundle.py + inventory.py).
 //
 //   node tools/where.js symbol <name> [--json]
-//   node tools/where.js file <path> [--json]
+//   node tools/where.js file <path> [--top <N>] [--json]
 //   node tools/where.js test <id-or-owner> [--json]
 //   node tools/where.js bundle <target> [--json]
+//   node tools/where.js changed [--json]
 'use strict';
 
 const fs = require('fs');
@@ -107,6 +108,20 @@ function keyName(node) {
     return null;
 }
 
+function isFnExpr(node) {
+    return node && (node.type === 'FunctionExpression'
+        || node.type === 'ArrowFunctionExpression'
+        || node.type === 'ClassExpression');
+}
+
+function unwrapIifeCall(node) {
+    if (!node) return null;
+    if (node.type === 'CallExpression' && isFnExpr(node.callee) && node.callee.body && node.callee.body.type === 'BlockStatement') {
+        return node.callee.body;
+    }
+    return null;
+}
+
 function collectJsSymbols(rel) {
     const abs = path.join(ROOT, rel);
     if (!fs.existsSync(abs)) return [];
@@ -136,6 +151,13 @@ function collectJsSymbols(rel) {
             for (const c of node) walk(c, depth, ctxClass);
             return;
         }
+        if (depth === 0 && node.type === 'ExpressionStatement') {
+            const body = unwrapIifeCall(node.expression);
+            if (body) {
+                walk(body.body, 0, ctxClass);
+                return;
+            }
+        }
         switch (node.type) {
             case 'FunctionDeclaration':
                 if (node.id) {
@@ -157,15 +179,25 @@ function collectJsSymbols(rel) {
                 return;
             }
             case 'VariableDeclaration':
-                if (depth <= 1) {
-                    for (const d of node.declarations) {
-                        if (d.id && d.id.type === 'Identifier') {
+                for (const d of node.declarations) {
+                    if (d.id && d.id.type === 'Identifier') {
+                        if (depth === 0 && isFnExpr(d.init)) {
+                            const k = d.init.type === 'ClassExpression' ? 'class' : 'function';
+                            push(d.id.name, k, d);
+                            if (d.init.body) walk(d.init.body, depth + 1, d.init.type === 'ClassExpression' ? d.id.name : ctxClass);
+                            continue;
+                        }
+                        const iifeBody = depth === 0 ? unwrapIifeCall(d.init) : null;
+                        if (iifeBody) {
+                            push(d.id.name, node.kind, d);
+                            walk(iifeBody.body, 0, ctxClass);
+                            continue;
+                        }
+                        if (depth <= 1) {
                             const kind = depth === 0 ? node.kind : `local-${node.kind}`;
                             push(d.id.name, kind, d);
                         }
                     }
-                }
-                for (const d of node.declarations) {
                     if (d.init) walk(d.init, depth + 1, ctxClass);
                 }
                 return;
@@ -249,23 +281,89 @@ function listAllSourceFiles(meta) {
     return [...new Set(files)];
 }
 
+function changedFiles() {
+    const out = new Set();
+    try {
+        const st = execFileSync('git', ['-C', ROOT, 'status', '--porcelain'], { encoding: 'utf8' });
+        for (const line of st.split('\n')) {
+            if (!line || line.length < 4) continue;
+            const pathPart = line.slice(3).split(' -> ').pop().trim();
+            if (pathPart) out.add(pathPart);
+        }
+    } catch (e) { /* fall through */ }
+    if (!out.size) {
+        try {
+            const dt = execFileSync('git', ['-C', ROOT, 'diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD'], { encoding: 'utf8' });
+            for (const line of dt.split('\n')) {
+                const p = line.trim();
+                if (p) out.add(p);
+            }
+        } catch (e) { /* empty */ }
+    }
+    return [...out].sort();
+}
+
 function usage() {
     console.error('usage:');
     console.error('  node tools/where.js symbol <name> [--json]');
-    console.error('  node tools/where.js file <path> [--json]');
+    console.error('  node tools/where.js file <path> [--top <N>] [--json]');
     console.error('  node tools/where.js test <id-or-owner> [--json]');
     console.error('  node tools/where.js bundle <target> [--json]');
+    console.error('  node tools/where.js changed [--json]');
     process.exit(2);
 }
 
-const args = process.argv.slice(2);
-const asJson = args.includes('--json');
-const pos = args.filter((a) => a !== '--json');
-if (pos.length < 2) usage();
+const rawArgs = process.argv.slice(2);
+const asJson = rawArgs.includes('--json');
+let topN = 0;
+const pos = [];
+for (let i = 0; i < rawArgs.length; i++) {
+    if (rawArgs[i] === '--json') continue;
+    if (rawArgs[i] === '--top' && i + 1 < rawArgs.length) {
+        topN = Math.max(0, parseInt(rawArgs[++i], 10) || 0);
+        continue;
+    }
+    pos.push(rawArgs[i]);
+}
+if (pos.length < 1 || (pos[0] !== 'changed' && pos.length < 2)) usage();
 const [cmd, arg] = pos;
 const meta = loadMeta();
 
-if (cmd === 'bundle') {
+if (cmd === 'changed') {
+    const files = changedFiles();
+    const bundleSet = new Set();
+    const testMap = new Map();
+    let fullGate = false;
+    for (const rel of files) {
+        if (rel.startsWith('tools/') || rel === 'tests/run.py' || rel === 'tests/inventory.py'
+            || rel === 'src/core/mol.js') {
+            fullGate = true;
+        }
+        for (const b of bundlesForFile(meta, rel)) bundleSet.add(b);
+        for (const t of testsForFile(meta, rel)) {
+            if (!testMap.has(t.id)) testMap.set(t.id, t);
+        }
+    }
+    const gateTests = [...testMap.values()].filter((t) => t.gate || t.gate_fast).map((t) => t.id);
+    const allTests = [...testMap.values()].map((t) => t.id);
+    const payload = {
+        files,
+        bundles: [...bundleSet],
+        owners: [...new Set(files.map(ownerHintForFile).filter(Boolean))],
+        fullGate,
+        gateTests,
+        tests: allTests,
+    };
+    if (asJson) {
+        console.log(JSON.stringify(payload, null, 2));
+    } else {
+        console.log(`changed (${files.length}): ${files.join(', ') || '(none)'}`);
+        console.log(`bundles: ${payload.bundles.join(', ') || '(none)'}`);
+        console.log(`owners:  ${payload.owners.join(', ') || '(none)'}`);
+        console.log(`fullGate: ${payload.fullGate}`);
+        console.log(`gateTests (${gateTests.length}): ${gateTests.join(', ') || '(none)'}`);
+    }
+} else if (cmd === 'bundle') {
     const paths = meta.bundles[arg];
     if (!paths) {
         console.error(`unknown bundle target: ${arg} (expected one of: ${Object.keys(meta.bundles).join(', ')})`);
@@ -309,12 +407,15 @@ if (cmd === 'bundle') {
     }
     const syms = rel.endsWith('.py') ? collectPySymbols(rel)
         : (rel.endsWith('.js') ? collectJsSymbols(rel) : []);
-    const outline = syms.filter((s) =>
+    const outlineAll = syms.filter((s) =>
         ['method', 'static-get', 'static-method', 'proto-method', 'getter', 'setter',
          'function', 'class', 'def', 'export'].includes(s.kind));
+    const outline = topN > 0
+        ? [...outlineAll].sort((a, b) => (b.endLine - b.startLine) - (a.endLine - a.startLine)).slice(0, topN)
+        : outlineAll;
     const bundles = bundlesForFile(meta, rel);
     const tests = testsForFile(meta, rel);
-    const payload = { file: rel, bundles, tests: tests.map((t) => t.id), symbols: outline };
+    const payload = { file: rel, bundles, tests: tests.map((t) => t.id), totalSymbols: outlineAll.length, symbols: outline };
     if (asJson) {
         console.log(JSON.stringify(payload, null, 2));
     } else {
@@ -322,10 +423,12 @@ if (cmd === 'bundle') {
         console.log(`${rel} (${lines} lines)`);
         console.log(`  bundles: ${bundles.length ? bundles.join(', ') : '(none)'}`);
         console.log(`  tests:   ${tests.length ? tests.map((t) => t.id).join(', ') : '(none)'}`);
-        console.log(`  symbols (${outline.length}):`);
+        const label = topN > 0 ? `${outline.length} of ${outlineAll.length}, largest first` : String(outline.length);
+        console.log(`  symbols (${label}):`);
         for (const s of outline) {
             const cls = s.cls ? `${s.cls}.` : '';
-            console.log(`    ${String(s.startLine).padStart(5)}-${String(s.endLine).padEnd(5)} ${s.kind.padEnd(13)} ${cls}${s.name}`);
+            const span = s.endLine - s.startLine + 1;
+            console.log(`    ${String(s.startLine).padStart(5)}-${String(s.endLine).padEnd(5)} (${String(span).padStart(4)}L) ${s.kind.padEnd(13)} ${cls}${s.name}`);
         }
     }
 } else if (cmd === 'symbol') {
