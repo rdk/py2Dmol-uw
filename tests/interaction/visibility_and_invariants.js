@@ -2224,6 +2224,71 @@ t('4-leg ligand junctions cache topology per _topologyKey and clamp collar setba
         throw new Error('geom.js must clamp collar setback t4 to 0.35 * len4 instead of abandoning the collar');
     }
 });
+
+t('secForColor populates shared SS cache so renderCartoon builds once', () => {
+    const vm = require('vm');
+    const sb = {
+        window: { addEventListener() {}, dispatchEvent() {} },
+        document: { createElement: () => ({ getContext: () => null }) },
+        console, performance: { now: () => 0 }, Event: function Event() {},
+    };
+    sb.window.window = sb.window;
+    vm.createContext(sb);
+    for (const f of ['geom_ss.js', 'geom_nucleic.js', 'geom_helpers.js', 'geom_sticks.js', 'geom.js', 'paint2d.js']) {
+        vm.runInContext(L.read('src/cartoon/' + f), sb, { filename: f });
+    }
+    const C = sb.window.py2dmolCartoon;
+    const coords = [];
+    const types = [];
+    const names = [];
+    const segs = [];
+    for (let i = 0; i < 12; i++) {
+        const t = i * 1.7453;
+        coords.push({ x: 2.3 * Math.cos(t), y: 2.3 * Math.sin(t), z: i * 1.5 });
+        types.push('P');
+        names.push('ALA');
+        if (i > 0) segs.push({ idx1: i - 1, idx2: i, type: 'P' });
+    }
+    const ctx = new Proxy(
+        { canvas: { width: 320, height: 240 } },
+        { get: (t, k) => (k in t ? t[k] : k === 'createLinearGradient' ? () => ({ addColorStop() {} }) : k === 'measureText' ? () => ({ width: 5 }) : () => {}) }
+    );
+    const r = {
+        coords,
+        rotatedCoords: coords,
+        positionTypes: types,
+        positionNames: names,
+        segmentIndices: segs,
+        objectsData: { helix: { maxExtent: 30, frames: [{ coords }] } },
+        currentObjectName: 'helix',
+        currentFrame: 0,
+        style: 'cartoon',
+        viewerState: { extent: 30, zoom: 1, ortho: 1, focalLength: 100 },
+        lineWidth: 3.0,
+        visibilityMask: null,
+        outlineMode: 'on',
+        relativeOutlineWidth: 3,
+        shadowEnabled: true,
+        cartoonShade: 1,
+        colorMode: 'chain',
+        screenFrameId: 0,
+        screenX: new Float64Array(12),
+        screenY: new Float64Array(12),
+        screenRadius: new Float64Array(12),
+        screenValid: new Uint8Array(12),
+        _viewportScale: () => 10,
+        _calculateSegmentWidthMultiplier: () => 1,
+        _coordsKey: () => 'helix|0|12',
+    };
+    const cols = segs.map(() => ({ r: 90, g: 150, b: 220 }));
+    sb.window.__py2dmolDebug.ssBuilds = 0;
+    const secC = C.secForColor(r);
+    if (sb.window.__py2dmolDebug.ssBuilds !== 1) throw new Error('expected 1 ssBuild after secForColor, got ' + sb.window.__py2dmolDebug.ssBuilds);
+    C.render(r, ctx, 320, 240, cols);
+    if (sb.window.__py2dmolDebug.ssBuilds !== 1) throw new Error('renderCartoon rebuilt SS after secForColor: ' + sb.window.__py2dmolDebug.ssBuilds);
+    if (r._cartoonSec !== secC) throw new Error('renderCartoon did not adopt _ssColorSec');
+    if (r._cartoonLadder !== r._ssColorLadders) throw new Error('renderCartoon did not adopt _ssColorLadders');
+});
 };
 
 if (require.main === module) {

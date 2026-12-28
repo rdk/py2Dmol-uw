@@ -1203,43 +1203,54 @@ const emitSlabInk = (Lp, Lm, Rp, Rm, oN, oB, oK, col, selFlag, gs0In, outerOnly,
         renderer._cartoonLadderKey = secKey;
     }
     if (!sec || renderer._cartoonSecKey !== secKey) {
-        if (renderer._cartoonSecKey !== secKey) cacheRebuilt = true;
-        // HOW OFTEN THE ASSIGNMENT IS ACTUALLY RECOMPUTED, and what it costs.
-        // This is the expensive half of what _invalidateSegmentCache throws
-        // away - the segment list beside it is 0.7-2.3 ms even at 2,267
-        // positions - so it is the number that decides whether a cache is
-        // worth arguing about. Counted beside _DBG.faceBuilds and
-        // _DBG.segmentBuilds.
-        const secT0 = (typeof window !== 'undefined') ? performance.now() : 0;
-        if (typeof window !== 'undefined') {
-            _DBG.ssBuilds = (_DBG.ssBuilds || 0) + 1;
-        }
-        // A merged view has more than one structure in `coords` at once -
-        // every frame of a trajectory in overlay mode, or several objects
-        // side by side - so the source each position came from is handed
-        // over as a bonding group: a residue may only bond within its own.
-        const groupSrc = renderer.sourceGroups ? renderer.sourceGroups() : null;
-        const ovMap = (groupSrc && groupSrc.length === n) ? groupSrc : null;
-        // Which residues are actually one polymer, taken from the segments
-        // the file gave us rather than guessed from distance. Runs are
-        // already this: bbSeg[i] connects i to i+1.
-        const linkId = new Int32Array(n).fill(-1);
-        for (let r = 0; r < runs.length; r++) {
-            for (let i = runs[r][0]; i <= runs[r][1]; i++) linkId[i] = r;
-        }
-        const assigned = assignSecondary(renderer.coords, n, positionTypes,
-            { names: renderer.positionNames, rings: ringRuns,
-                groups: ovMap, links: linkId });
-        sec = applySse(assigned.sec, renderer);
-        ladders = assigned.ladders;
-        renderer._cartoonSec = sec;
-        renderer._cartoonSecKey = secKey;
-        renderer._cartoonLadder = ladders;
-        renderer._cartoonLadderKey = secKey;
-        renderer._cartoonSecStable = secStable;
-        renderer._cartoonSecAge = 0;
-        if (typeof window !== 'undefined') {
-            _DBG.ssMs = (_DBG.ssMs || 0) + (performance.now() - secT0);
+        if (renderer._ssColorKey === secKey && renderer._ssColorSec && renderer._ssColorLadders) {
+            sec = renderer._ssColorSec;
+            ladders = renderer._ssColorLadders;
+            renderer._cartoonSec = sec;
+            renderer._cartoonSecKey = secKey;
+            renderer._cartoonLadder = ladders;
+            renderer._cartoonLadderKey = secKey;
+            renderer._cartoonSecStable = secStable;
+            renderer._cartoonSecAge = 0;
+        } else {
+            if (renderer._cartoonSecKey !== secKey) cacheRebuilt = true;
+            // HOW OFTEN THE ASSIGNMENT IS ACTUALLY RECOMPUTED, and what it costs.
+            // This is the expensive half of what _invalidateSegmentCache throws
+            // away - the segment list beside it is 0.7-2.3 ms even at 2,267
+            // positions - so it is the number that decides whether a cache is
+            // worth arguing about. Counted beside _DBG.faceBuilds and
+            // _DBG.segmentBuilds.
+            const secT0 = (typeof window !== 'undefined') ? performance.now() : 0;
+            if (typeof window !== 'undefined') {
+                _DBG.ssBuilds = (_DBG.ssBuilds || 0) + 1;
+            }
+            // A merged view has more than one structure in `coords` at once -
+            // every frame of a trajectory in overlay mode, or several objects
+            // side by side - so the source each position came from is handed
+            // over as a bonding group: a residue may only bond within its own.
+            const groupSrc = renderer.sourceGroups ? renderer.sourceGroups() : null;
+            const ovMap = (groupSrc && groupSrc.length === n) ? groupSrc : null;
+            // Which residues are actually one polymer, taken from the segments
+            // the file gave us rather than guessed from distance. Runs are
+            // already this: bbSeg[i] connects i to i+1.
+            const linkId = new Int32Array(n).fill(-1);
+            for (let r = 0; r < runs.length; r++) {
+                for (let i = runs[r][0]; i <= runs[r][1]; i++) linkId[i] = r;
+            }
+            const assigned = assignSecondary(renderer.coords, n, positionTypes,
+                { names: renderer.positionNames, rings: ringRuns,
+                    groups: ovMap, links: linkId });
+            sec = applySse(assigned.sec, renderer);
+            ladders = assigned.ladders;
+            renderer._cartoonSec = sec;
+            renderer._cartoonSecKey = secKey;
+            renderer._cartoonLadder = ladders;
+            renderer._cartoonLadderKey = secKey;
+            renderer._cartoonSecStable = secStable;
+            renderer._cartoonSecAge = 0;
+            if (typeof window !== 'undefined') {
+                _DBG.ssMs = (_DBG.ssMs || 0) + (performance.now() - secT0);
+            }
         }
     }
     if (!ladders || renderer._cartoonLadderKey !== secKey) ladders = [];
@@ -3314,6 +3325,10 @@ const secForColor = (renderer) => {
     // Same call the draw stage makes, so the colours cannot disagree with
     // the geometry: colouring from a different pipeline used to tint the
     // last residue of every helix as coil while the ribbon drew it as helix.
+    const secT0 = (typeof window !== 'undefined') ? performance.now() : 0;
+    if (typeof window !== 'undefined') {
+        _DBG.ssBuilds = (_DBG.ssBuilds || 0) + 1;
+    }
     const groupSrcC = renderer.sourceGroups ? renderer.sourceGroups() : null;
     const assigned = assignSecondary(renderer.coords, n, renderer.positionTypes,
         { names: renderer.positionNames,
@@ -3322,7 +3337,11 @@ const secForColor = (renderer) => {
             links: linksOf(renderer.segmentIndices, n) });
     const sec = applySse(assigned.sec, renderer);
     renderer._ssColorSec = sec;
+    renderer._ssColorLadders = assigned.ladders;
     renderer._ssColorKey = key;
+    if (typeof window !== 'undefined') {
+        _DBG.ssMs = (_DBG.ssMs || 0) + (performance.now() - secT0);
+    }
     return sec;
 };
 // 🔴 ATTACHED HERE AND NOT IN THE EXPORT BLOCK ABOVE, which runs before this

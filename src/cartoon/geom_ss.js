@@ -9,7 +9,8 @@
 'use strict';
 
 function createCartoonSS(host) {
-const { SS, _DBG, len3 } = host;
+const { SS, _DBG } = host;
+function _len3(x, y, z) { return Math.sqrt(x * x + y * y + z * z); }
 
 const SHEET_SMOOTH = 3;   // half-window for averaging strand side vectors
 // ---- NUCLEIC BASE FRAME, PREDICTED FROM THE C4' TRACE -------------------
@@ -160,12 +161,12 @@ const NA_BASE_TABLE = [
  * Identity when either vector vanishes or the two are collinear.
  */
 function turnLike(v1, v2, w) {
-    const l1 = len3(v1[0], v1[1], v1[2]), l2 = len3(v2[0], v2[1], v2[2]);
+    const l1 = _len3(v1[0], v1[1], v1[2]), l2 = _len3(v2[0], v2[1], v2[2]);
     if (l1 < 1e-6 || l2 < 1e-6) return w;
     let kx = v1[1] * v2[2] - v1[2] * v2[1];
     let ky = v1[2] * v2[0] - v1[0] * v2[2];
     let kz = v1[0] * v2[1] - v1[1] * v2[0];
-    const kl = len3(kx, ky, kz);
+    const kl = _len3(kx, ky, kz);
     if (kl < 1e-9) return w;
     kx /= kl; ky /= kl; kz /= kl;
     const cs = Math.max(-1, Math.min(1, (v1[0] * v2[0] + v1[1] * v2[1] + v1[2] * v2[2]) / (l1 * l2)));
@@ -235,7 +236,7 @@ function smoothNucleicTrace(rotated, n, types, runs, scMap) {
                 if (!nuc(i) || !nuc(j) || !nuc(k)) return;
                 const mv = [out[j].x - src[j].x, out[j].y - src[j].y,
                     out[j].z - src[j].z];
-                if (len3(mv[0], mv[1], mv[2]) < 1e-9) return;
+                if (_len3(mv[0], mv[1], mv[2]) < 1e-9) return;
                 // ONE STEP BACK ALONG THE SCREW. This must be the turn
                 // about the HELIX AXIS, not the shortest turn carrying one
                 // chord onto the next: both map chord to chord, but they
@@ -258,7 +259,7 @@ function smoothNucleicTrace(rotated, n, types, runs, scMap) {
                     let ux = d1[1] * d2[2] - d1[2] * d2[1];
                     let uy = d1[2] * d2[0] - d1[0] * d2[2];
                     let uz = d1[0] * d2[1] - d1[1] * d2[0];
-                    const ul = len3(ux, uy, uz);
+                    const ul = _len3(ux, uy, uz);
                     if (ul > 1e-9) {
                         ux /= ul; uy /= ul; uz /= ul;
                         // the turn from B to A, measured in the plane
@@ -667,7 +668,7 @@ function planeNormal(pts, count) {
         const vx = r1[1] * r2[2] - r1[2] * r2[1];
         const vy = r1[2] * r2[0] - r1[0] * r2[2];
         const vz = r1[0] * r2[1] - r1[1] * r2[0];
-        const l = len3(vx, vy, vz);
+        const l = _len3(vx, vy, vz);
         if (l > bestLen) { bestLen = l; best = [vx / l, vy / l, vz / l]; }
     }
     return bestLen > 1e-9 ? best : null;
@@ -797,6 +798,8 @@ const LADDER_EXTEND_DEFAULT = 1;   // rungs to walk past the end of a ladder
 const LADDER_EXTEND_GATE = 'allow';
 const LADDER_CA_MIN = 4.0;  // A, C-alpha separation across a plausible rung
 const LADDER_CA_MAX = 6.2;
+const LADDER_CA_MIN_SQ = LADDER_CA_MIN * LADDER_CA_MIN;
+const LADDER_CA_MAX_SQ = LADDER_CA_MAX * LADDER_CA_MAX;
 // PHI/PSI BANDS, PyMOL's ss_helix_* / ss_strand_* defaults. PyMOL's `dss`
 // uses the dihedrals as a GATE on hydrogen-bond evidence rather than as
 // evidence themselves - a residue is excluded from a class when its
@@ -1234,17 +1237,22 @@ function _ssAddHBondPair(
     const jnx = bb[jo + 6], jny = bb[jo + 7], jnz = bb[jo + 8];
     const ox = oox - jnx, oy = ooy - jny, oz = ooz - jnz;
     const dON2 = ox * ox + oy * oy + oz * oz;
-    if (dON2 > 30.25) return edgeCount;
-    const dON = Math.sqrt(dON2);
+    if (dON2 > 30.25 || dON2 < 0.25) return edgeCount;
     const hq = j * 3;
     const hjx = H[hq], hjy = H[hq + 1], hjz = H[hq + 2];
     const dx1 = ocx - hjx, dy1 = ocy - hjy, dz1 = ocz - hjz;
-    const dCH = Math.sqrt(dx1 * dx1 + dy1 * dy1 + dz1 * dz1);
+    const dCH2 = dx1 * dx1 + dy1 * dy1 + dz1 * dz1;
+    if (dCH2 < 0.25) return edgeCount;
     const dx2 = oox - hjx, dy2 = ooy - hjy, dz2 = ooz - hjz;
-    const dOH = Math.sqrt(dx2 * dx2 + dy2 * dy2 + dz2 * dz2);
+    const dOH2 = dx2 * dx2 + dy2 * dy2 + dz2 * dz2;
+    if (dOH2 < 0.25) return edgeCount;
     const dx3 = ocx - jnx, dy3 = ocy - jny, dz3 = ocz - jnz;
-    const dCN = Math.sqrt(dx3 * dx3 + dy3 * dy3 + dz3 * dz3);
-    if (dON < 0.5 || dCH < 0.5 || dOH < 0.5 || dCN < 0.5) return edgeCount;
+    const dCN2 = dx3 * dx3 + dy3 * dy3 + dz3 * dz3;
+    if (dCN2 < 0.25) return edgeCount;
+    const dON = Math.sqrt(dON2);
+    const dCH = Math.sqrt(dCH2);
+    const dOH = Math.sqrt(dOH2);
+    const dCN = Math.sqrt(dCN2);
     const e = HB_COUPLING * (1 / dON + 1 / dCH - 1 / dOH - 1 / dCN);
     if (e < cutoff) {
         if (edgeCount >= _ssEdgeCap) _ssGrowEdges();
@@ -1422,8 +1430,9 @@ function _ssExtendLadder(
         if (helix[a] || helix[b]) return;
         if (Math.abs(a - b) < 3) return;
         const pa = coords[a], pb = coords[b];
-        const d = len3(pa.x - pb.x, pa.y - pb.y, pa.z - pb.z);
-        if (d < LADDER_CA_MIN || d > LADDER_CA_MAX) return;
+        const dx = pa.x - pb.x, dy = pa.y - pb.y, dz = pa.z - pb.z;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < LADDER_CA_MIN_SQ || d2 > LADDER_CA_MAX_SQ) return;
         if (extendGate === 'support') {
             if (phiE[a] !== 1 || phiE[b] !== 1) return;
         } else if (phiE[a] === -1 || phiE[b] === -1) {
@@ -1771,14 +1780,14 @@ function buildSheetFramesOpen(coords, n, sec, positionTypes, ladders, opts) {
         if ((!cx && !cy && !cz) || (!nx && !ny && !nz)) continue;
         let ax = nx - cx, ay = ny - cy, az = nz - cz;      // N <- C
         let bx = nx - ox, by = ny - oy, bz = nz - oz;      // N <- O
-        const la = len3(ax, ay, az), lb = len3(bx, by, bz);
+        const la = _len3(ax, ay, az), lb = _len3(bx, by, bz);
         if (la < 1e-6 || lb < 1e-6) continue;
         ax /= la; ay /= la; az /= la;
         bx /= lb; by /= lb; bz /= lb;
         const vx = ay * bz - az * by;
         const vy = az * bx - ax * bz;
         const vz = ax * by - ay * bx;
-        const lv = len3(vx, vy, vz);
+        const lv = _len3(vx, vy, vz);
         if (lv < 1e-6) continue;
         const sgn = parity ? -1 / lv : 1 / lv;
         nrm[i] = [vx * sgn, vy * sgn, vz * sgn];
@@ -1862,7 +1871,7 @@ function buildSheetFramesOpen(coords, n, sec, positionTypes, ladders, opts) {
             const mx = v[0] + (cand[0] * sgn - v[0]) * mix;
             const my = v[1] + (cand[1] * sgn - v[1]) * mix;
             const mz = v[2] + (cand[2] * sgn - v[2]) * mix;
-            const ml = len3(mx, my, mz);
+            const ml = _len3(mx, my, mz);
             if (ml > 1e-9) nrm[i] = [mx / ml, my / ml, mz / ml];
         }
     }
@@ -1969,7 +1978,7 @@ function buildSheetFramesOpen(coords, n, sec, positionTypes, ladders, opts) {
                 // tangent wobble, which undoes the agreement the sweep just
                 // reached (measured: 21 deg partner faces instead of 5).
                 // The projection happens once, at the hand-over below.
-                const l = len3(ax, ay, az);
+                const l = _len3(ax, ay, az);
                 if (l > 1e-9) nrm[i] = [ax / l, ay / l, az / l];
             }
         }
@@ -1991,7 +2000,7 @@ function buildSheetFramesOpen(coords, n, sec, positionTypes, ladders, opts) {
             let sx = v[1] * t[2] - v[2] * t[1];
             let sy = v[2] * t[0] - v[0] * t[2];
             let sz = v[0] * t[1] - v[1] * t[0];
-            const sl = len3(sx, sy, sz);
+            const sl = _len3(sx, sy, sz);
             if (sl < 1e-9) continue;
             sx /= sl; sy /= sl; sz /= sl;
             const o = i * 3;

@@ -1982,6 +1982,7 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 this._cartoonSheet = null;
                 this._cartoonSheetKey = null;
                 this._ssColorSec = null;
+                this._ssColorLadders = null;
                 this._ssColorKey = null;
             }
         }
