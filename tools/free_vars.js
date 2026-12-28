@@ -320,58 +320,37 @@ function collectWindowExports(node, exportsSet) {
     }
 }
 
-function scanBundle(acorn, targetName, relPaths, fileCache) {
-    const fileRanges = [];
-    let curLine = 1;
-    const chunks = [];
-    for (const rel of relPaths) {
-        let text = fileCache.get(rel);
-        if (text === undefined) {
-            text = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-            fileCache.set(rel, text);
-        }
-        const lineCount = text.split('\n').length;
-        fileRanges.push({ file: rel, startLine: curLine, endLine: curLine + lineCount - 1 });
-        chunks.push(text);
-        curLine += lineCount;
-    }
-    const ast = acorn.parse(chunks.join('\n'), {
+function analyzeFileForBundle(acorn, rel) {
+    const text = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    const ast = acorn.parse(text, {
         ecmaVersion: 'latest',
         sourceType: 'script',
         locations: true,
     });
+    const rootDecls = new Set();
+    collectVarDecls(ast.body, rootDecls);
+    collectLexDecls(ast.body, rootDecls);
 
-    function locate(line, column) {
-        let lo = 0;
-        let hi = fileRanges.length - 1;
-        while (lo <= hi) {
-            const mid = (lo + hi) >> 1;
-            const r = fileRanges[mid];
-            if (line < r.startLine) hi = mid - 1;
-            else if (line > r.endLine) lo = mid + 1;
-            else return { file: r.file, line: line - r.startLine + 1, column: column + 1 };
+    const topLex = new Set();
+    for (const s of ast.body) {
+        if (!s) continue;
+        if (s.type === 'VariableDeclaration' && s.kind !== 'var') {
+            for (const d of s.declarations) collectPattern(d.id, topLex);
+        } else if (s.type === 'ClassDeclaration' && s.id) {
+            topLex.add(s.id.name);
         }
-        return { file: '?', line, column: column + 1 };
     }
 
-    const rootScope = new Set();
-    collectVarDecls(ast.body, rootScope);
-    collectLexDecls(ast.body, rootScope);
     const windowExports = new Set();
     collectWindowExports(ast, windowExports);
 
-    const issues = [];
-
-    function isBound(name, scopeChain) {
-        if (BUILTINS.has(name) || EXTERNAL_GLOBALS.has(name) || windowExports.has(name)) {
-            return true;
-        }
+    const freeRefs = [];
+    function isLocalBound(name, scopeChain) {
         for (let i = scopeChain.length - 1; i >= 0; i--) {
             if (scopeChain[i].has(name)) return true;
         }
         return false;
     }
-
     function walkParamDefaults(pat, scopeChain, guarded) {
         if (!pat) return;
         switch (pat.type) {
@@ -397,7 +376,6 @@ function scanBundle(acorn, targetName, relPaths, fileCache) {
                 return;
         }
     }
-
     function walk(node, scopeChain, guarded) {
         if (!node || typeof node !== 'object') return;
         if (Array.isArray(node)) {
@@ -405,18 +383,19 @@ function scanBundle(acorn, targetName, relPaths, fileCache) {
             return;
         }
         switch (node.type) {
-            case 'Identifier':
-                if (!guarded.has(node.name) && !isBound(node.name, scopeChain)) {
-                    const pos = locate(node.loc.start.line, node.loc.start.column);
-                    issues.push({
-                        target: targetName,
-                        file: pos.file,
-                        line: pos.line,
-                        column: pos.column,
-                        name: node.name,
+            case 'Identifier': {
+                const nm = node.name;
+                if (!guarded.has(nm) && !BUILTINS.has(nm) && !EXTERNAL_GLOBALS.has(nm)
+                    && !isLocalBound(nm, scopeChain)) {
+                    freeRefs.push({
+                        file: rel,
+                        line: node.loc.start.line,
+                        column: node.loc.start.column + 1,
+                        name: nm,
                     });
                 }
                 return;
+            }
             case 'UnaryExpression':
                 if (node.operator === 'typeof' && node.argument.type === 'Identifier') {
                     guarded.add(node.argument.name);
@@ -463,8 +442,8 @@ function scanBundle(acorn, targetName, relPaths, fileCache) {
                 const fnGuarded = new Set(guarded);
                 for (const p of node.params) walkParamDefaults(p, nextChain, fnGuarded);
                 collectVarDecls(node.body, fnScope);
-                if (node.body.type === 'BlockStatement') collectLexDecls(node.body.body, fnScope);
                 if (node.body.type === 'BlockStatement') {
+                    collectLexDecls(node.body.body, fnScope);
                     for (const stmt of node.body.body) walk(stmt, nextChain, fnGuarded);
                 } else {
                     walk(node.body, nextChain, fnGuarded);
@@ -547,18 +526,52 @@ function scanBundle(acorn, targetName, relPaths, fileCache) {
                 }
         }
     }
-
-    // Walk top-level statements per source file so a `typeof` guard in one
-    // module cannot carry over into subsequent top-level modules.
-    let currentFile = null;
     const topGuarded = new Set();
-    for (const stmt of ast.body) {
-        const f = locate(stmt.loc.start.line, stmt.loc.start.column).file;
-        if (f !== currentFile) {
-            currentFile = f;
-            topGuarded.clear();
+    for (const stmt of ast.body) walk(stmt, [rootDecls], topGuarded);
+    return { rootDecls, topLex, windowExports, freeRefs };
+}
+
+function scanBundle(acorn, targetName, relPaths, fileCache) {
+    const entries = [];
+    const bundleDecls = new Set();
+    const bundleExports = new Set();
+    const seenLex = new Map();
+    const issues = [];
+    for (const rel of relPaths) {
+        let entry = fileCache.get(rel);
+        if (!entry) {
+            entry = analyzeFileForBundle(acorn, rel);
+            fileCache.set(rel, entry);
         }
-        walk(stmt, [rootScope], topGuarded);
+        entries.push(entry);
+        for (const nm of entry.topLex) {
+            if (seenLex.has(nm)) {
+                issues.push({
+                    target: targetName,
+                    file: rel,
+                    line: 1,
+                    column: 1,
+                    name: `${nm} (redeclares top-level binding from ${seenLex.get(nm)})`,
+                });
+            } else {
+                seenLex.set(nm, rel);
+            }
+        }
+        for (const nm of entry.rootDecls) bundleDecls.add(nm);
+        for (const nm of entry.windowExports) bundleExports.add(nm);
+    }
+    for (const entry of entries) {
+        for (const ref of entry.freeRefs) {
+            if (!bundleDecls.has(ref.name) && !bundleExports.has(ref.name)) {
+                issues.push({
+                    target: targetName,
+                    file: ref.file,
+                    line: ref.line,
+                    column: ref.column,
+                    name: ref.name,
+                });
+            }
+        }
     }
     return issues;
 }

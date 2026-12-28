@@ -606,6 +606,28 @@ function _py2dmolInitSurfaceMesher() {
     const _snVal = new Float64Array(8);
     const _snQ = new Int32Array(8);
     const _aoScratch = new Float64Array(3);
+    const _snScratch = {
+        cellVert: new Int32Array(0),
+        actI: new Int32Array(0),
+        actJ: new Int32Array(0),
+        actK: new Int32Array(0),
+        actC: new Int32Array(0),
+        actQ: new Int32Array(0),
+        ensureCellVert(n) {
+            if (this.cellVert.length < n) this.cellVert = new Int32Array(Math.max(n, this.cellVert.length * 2 || 4096));
+            return this.cellVert;
+        },
+        ensureAct(need, copyLen = 0) {
+            if (this.actI.length >= need) return this.actI.length;
+            const cap = Math.max(need, this.actI.length * 2 || 4096);
+            for (const k of ['actI', 'actJ', 'actK', 'actC', 'actQ']) {
+                const next = new Int32Array(cap);
+                if (copyLen > 0) next.set(this[k].subarray(0, copyLen));
+                this[k] = next;
+            }
+            return cap;
+        },
+    };
 
     function _fillGaussianAxis1D(expOut, d2Out, coord, org, h, inv2s2, idx0, idx1) {
         let len = 0;
@@ -673,8 +695,23 @@ function _py2dmolInitSurfaceMesher() {
                     if (dyz2 >= cut2) continue;
                     const eyz = ez * eyBuf[j - j0];
                     const rx = Math.sqrt(cut2 - dyz2);
-                    let iStart = Math.max(i0, Math.floor((x - rx - orgX) * invH));
-                    let iEnd = Math.min(i1, Math.ceil((x + rx - orgX) * invH));
+                    const invHMin = (x - rx - orgX) * invH;
+                    const invHMax = (x + rx - orgX) * invH;
+                    let iStart = Math.ceil(invHMin);
+                    if (iStart < i0) iStart = i0;
+                    let iEnd = Math.floor(invHMax);
+                    if (iEnd > i1) iEnd = i1;
+                    // Guard against FP rounding right at the spherical cutoff boundary.
+                    while (iStart > i0) {
+                        const dx = orgX + (iStart - 1) * h - x;
+                        if (dx * dx + dyz2 < cut2) iStart--;
+                        else break;
+                    }
+                    while (iEnd < i1) {
+                        const dx = orgX + (iEnd + 1) * h - x;
+                        if (dx * dx + dyz2 < cut2) iEnd++;
+                        else break;
+                    }
                     while (iStart <= iEnd) {
                         const dx = orgX + iStart * h - x;
                         if (dx * dx + dyz2 < cut2) break;
@@ -685,22 +722,24 @@ function _py2dmolInitSurfaceMesher() {
                         if (dx * dx + dyz2 < cut2) break;
                         iEnd--;
                     }
+                    if (iStart > iEnd) continue;
                     let q = iStart + nx * j + kOff;
-                    let eIdx = iStart - i0;
+                    const eStart = iStart - i0;
+                    const eEnd = iEnd - i0;
                     if (mode === 1) {
-                        for (let i = iStart; i <= iEnd; i++, q++, eIdx++) {
+                        for (let eIdx = eStart; eIdx <= eEnd; eIdx++, q++) {
                             const w = exBuf[eIdx] * eyz;
                             V[q] += w;
                             if (w > W[q]) { W[q] = w; O[q] = own; }
                         }
                     } else if (mode === 2) {
-                        for (let i = iStart; i <= iEnd; i++, q++, eIdx++) {
+                        for (let eIdx = eStart; eIdx <= eEnd; eIdx++, q++) {
                             const w = exBuf[eIdx] * eyz;
                             V[q] += w * val;
                             W[q] += w;
                         }
                     } else {
-                        for (let i = iStart; i <= iEnd; i++, q++, eIdx++) {
+                        for (let eIdx = eStart; eIdx <= eEnd; eIdx++, q++) {
                             V[q] += exBuf[eIdx] * eyz;
                         }
                     }
@@ -811,51 +850,72 @@ function _py2dmolInitSurfaceMesher() {
         const maxX = nx - 1.001, maxY = ny - 1.001, maxZ = nz - 1.001;
         const sampleScalar = (x, y, z) => _trilinearSample(V, nx, nxy, maxX, maxY, maxZ, orgX, orgY, orgZ, invHx, invHy, invHz, x, y, z);
 
-        const cellVert = new Int32Array((nx - 1) * (ny - 1) * (nz - 1));
-        cellVert.fill(-1);
-        const cnx1 = nx - 1, cny1 = ny - 1;
+        const cnx1 = nx - 1, cny1 = ny - 1, cnz1 = nz - 1;
         const cnxy1 = cnx1 * cny1;
+        const totalCells = cnxy1 * cnz1;
+        const cellVert = _snScratch.ensureCellVert(totalCells);
+        cellVert.fill(-1, 0, totalCells);
         const passBase = ob.vCount;
-        let actCap = Math.max(256, (nx * ny + ny * nz + nx * nz));
+        let actCap = _snScratch.ensureAct(Math.max(256, (nx * ny + ny * nz + nx * nz)));
         let actN = 0;
-        let actI = new Int32Array(actCap);
-        let actJ = new Int32Array(actCap);
-        let actK = new Int32Array(actCap);
-        let actC = new Int32Array(actCap);
-        let actQ = new Int32Array(actCap);
+        let actI = _snScratch.actI;
+        let actJ = _snScratch.actJ;
+        let actK = _snScratch.actK;
+        let actC = _snScratch.actC;
+        let actQ = _snScratch.actQ;
         const posSign = signMul > 0;
 
-        for (let k = 0; k < nz - 1; k++) {
+        for (let k = 0; k < cnz1; k++) {
             const kOff = k * nxy;
             const ckOff = k * cnxy1;
-            for (let j = 0; j < ny - 1; j++) {
+            for (let j = 0; j < cny1; j++) {
                 const rowOff = j * nx + kOff;
                 const cjOff = j * cnx1 + ckOff;
-                for (let i = 0; i < nx - 1; i++) {
+                // Carry right-face scalar values across i so each grid point is loaded half as often.
+                let s0 = V[rowOff];
+                let s2 = V[rowOff + nx];
+                let s4 = V[rowOff + nxy];
+                let s6 = V[rowOff + nxy + nx];
+                let b0, b2, b4, b6;
+                if (posSign) {
+                    b0 = s0 > iso ? 1 : 0; b2 = s2 > iso ? 4 : 0;
+                    b4 = s4 > iso ? 16 : 0; b6 = s6 > iso ? 64 : 0;
+                } else {
+                    b0 = s0 < iso ? 1 : 0; b2 = s2 < iso ? 4 : 0;
+                    b4 = s4 < iso ? 16 : 0; b6 = s6 < iso ? 64 : 0;
+                }
+                for (let i = 0; i < cnx1; i++) {
                     const q0 = i + rowOff;
                     const q1 = q0 + 1;
-                    const q2 = q0 + nx;
-                    const q3 = q2 + 1;
-                    const q4 = q0 + nxy;
-                    const q5 = q4 + 1;
-                    const q6 = q4 + nx;
-                    const q7 = q6 + 1;
-                    const s0 = V[q0], s1 = V[q1], s2 = V[q2], s3 = V[q3];
-                    const s4 = V[q4], s5 = V[q5], s6 = V[q6], s7 = V[q7];
-                    let mask;
+                    const q3 = q1 + nx;
+                    const q5 = q1 + nxy;
+                    const q7 = q5 + nx;
+                    const s1 = V[q1], s3 = V[q3], s5 = V[q5], s7 = V[q7];
+                    let b1, b3, b5, b7;
                     if (posSign) {
-                        mask = (s0 > iso ? 1 : 0) | (s1 > iso ? 2 : 0) | (s2 > iso ? 4 : 0) | (s3 > iso ? 8 : 0)
-                             | (s4 > iso ? 16 : 0) | (s5 > iso ? 32 : 0) | (s6 > iso ? 64 : 0) | (s7 > iso ? 128 : 0);
+                        b1 = s1 > iso ? 2 : 0; b3 = s3 > iso ? 8 : 0;
+                        b5 = s5 > iso ? 32 : 0; b7 = s7 > iso ? 128 : 0;
                     } else {
-                        mask = (s0 < iso ? 1 : 0) | (s1 < iso ? 2 : 0) | (s2 < iso ? 4 : 0) | (s3 < iso ? 8 : 0)
-                             | (s4 < iso ? 16 : 0) | (s5 < iso ? 32 : 0) | (s6 < iso ? 64 : 0) | (s7 < iso ? 128 : 0);
+                        b1 = s1 < iso ? 2 : 0; b3 = s3 < iso ? 8 : 0;
+                        b5 = s5 < iso ? 32 : 0; b7 = s7 < iso ? 128 : 0;
                     }
-                    if (mask === 0 || mask === 255) continue;
+                    const mask = b0 | b1 | b2 | b3 | b4 | b5 | b6 | b7;
+                    if (mask === 0 || mask === 255) {
+                        s0 = s1; s2 = s3; s4 = s5; s6 = s7;
+                        b0 = b1 >> 1; b2 = b3 >> 1; b4 = b5 >> 1; b6 = b7 >> 1;
+                        continue;
+                    }
 
                     _snVal[0] = (s0 - iso) * signMul; _snVal[1] = (s1 - iso) * signMul;
                     _snVal[2] = (s2 - iso) * signMul; _snVal[3] = (s3 - iso) * signMul;
                     _snVal[4] = (s4 - iso) * signMul; _snVal[5] = (s5 - iso) * signMul;
                     _snVal[6] = (s6 - iso) * signMul; _snVal[7] = (s7 - iso) * signMul;
+
+                    const q2 = q0 + nx;
+                    const q4 = q0 + nxy;
+                    const q6 = q4 + nx;
+                    s0 = s1; s2 = s3; s4 = s5; s6 = s7;
+                    b0 = b1 >> 1; b2 = b3 >> 1; b4 = b5 >> 1; b6 = b7 >> 1;
 
                     let bestRes = fixedOwner;
                     if (O && W) {
@@ -894,7 +954,7 @@ function _py2dmolInitSurfaceMesher() {
                     let gx = (sampleScalar(vx - gradEx, vy, vz) - sampleScalar(vx + gradEx, vy, vz)) * signMul;
                     let gy = (sampleScalar(vx, vy - gradEy, vz) - sampleScalar(vx, vy + gradEy, vz)) * signMul;
                     let gz = (sampleScalar(vx, vy, vz - gradEz) - sampleScalar(vx, vy, vz + gradEz)) * signMul;
-                    const gl = Math.hypot(gx, gy, gz) || 1;
+                    const gl = Math.sqrt(gx * gx + gy * gy + gz * gz) || 1;
                     const invGl = 1 / gl;
                     gx *= invGl; gy *= invGl; gz *= invGl;
 
@@ -909,12 +969,9 @@ function _py2dmolInitSurfaceMesher() {
                     const cIdx = i + cjOff;
                     cellVert[cIdx] = vi - passBase;
                     if (actN >= actCap) {
-                        actCap *= 2;
-                        const aI = new Int32Array(actCap); aI.set(actI); actI = aI;
-                        const aJ = new Int32Array(actCap); aJ.set(actJ); actJ = aJ;
-                        const aK = new Int32Array(actCap); aK.set(actK); actK = aK;
-                        const aC = new Int32Array(actCap); aC.set(actC); actC = aC;
-                        const aQ = new Int32Array(actCap); aQ.set(actQ); actQ = aQ;
+                        actCap = _snScratch.ensureAct(actCap * 2, actN);
+                        actI = _snScratch.actI; actJ = _snScratch.actJ; actK = _snScratch.actK;
+                        actC = _snScratch.actC; actQ = _snScratch.actQ;
                     }
                     actI[actN] = i; actJ[actN] = j; actK[actN] = k; actC[actN] = cIdx; actQ[actN] = q0;
                     actN++;
