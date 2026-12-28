@@ -273,7 +273,7 @@ const destroyLikeUniWeave = (v, el) => {
 # resize, while a second viewer spins on the same page. Four steps, with a
 # collection between each (see run_page).
 from lib.lifetime_cases import (
-    RETENTION, LISTENERS, MOUNTS, ALL_PANELS,
+    RETENTION, LISTENERS, MOUNTS, NOTEBOOK_25, ALL_PANELS,
     OBJECT_LIFECYCLE, MULTI_VIEWER_HIGHLIGHT,
     PREWARM_AND_BUCKET, DIRECT_GROUP_HOT_PATH, UPDATE_FRAME_IN_PLACE,
     check_retention, check_listeners, check_mounts, check_notebook_25,
