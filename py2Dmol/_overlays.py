@@ -326,7 +326,7 @@ def process_scatter(scatter):
                 print(f"Warning: Skipping invalid scatter point at index {i}: {point} (must be [x, y] pair)")
 
         if len(validated) == 0:
-            print(f"Error: No valid scatter points found in provided data")
+            print("Error: No valid scatter points found in provided data")
             return None
 
         return validated

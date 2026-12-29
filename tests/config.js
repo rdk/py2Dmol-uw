@@ -495,7 +495,7 @@ for (const [key, value] of [['shown_objects', ['a', 'b']],
 // on where nothing can be asked costs a viewer, forced off costs a bigger
 // notebook and nothing else. It was a bool, then "auto"|bool, and is now
 // neither - the decision reads _can_ask_the_page and nothing else.
-const viewSig = (/class view:[\s\S]*?\n    \):/.exec(py) || [''])[0];
+const viewSig = (/class view:[\s\S]*?\n    \)(?:\s*->\s*None)?:/.exec(py) || [''])[0];
 if (/share_library\s*=/.test(viewSig)) {
     bad('view() takes a share_library argument again - the decision belongs to'
         + ' _can_ask_the_page, because either forced answer is a way to be'
@@ -551,7 +551,7 @@ if (/detect_cyclic\s*[=:]|["']detect_cyclic["']|detectCyclic/.test(py)) {
     bad('viewer.py still uses detect_cyclic as an argument or a key - it is'
         + ' `cyclic` now, in the argument, the config key and the checkbox id');
 }
-if (!/\bcyclic=True\b/.test(py)) {
+if (!/\bcyclic(?:\s*:\s*bool)?\s*=\s*True\b/.test(py)) {
     bad('view() no longer takes cyclic=');
 }
 if (!/def focus\(/.test(py)) {
@@ -612,10 +612,10 @@ if (sb.normalizeConfig({ style: 'wibble' }).rendering.style !== 'tube') {
 // ONE bundle with both painters and the renderer decides at runtime - which is
 // what core/mol.js does when both are loaded, taking config.rendering.gpu.
 // The website has always worked this way.
-const sig = /class view:[\s\S]*?\n    \):/.exec(py);
+const sig = /class view:[\s\S]*?\n    \)(?:\s*->\s*None)?:/.exec(py);
 if (!sig) {
     bad('could not find class view\'s __init__ signature in viewer.py');
-} else if (!/\bgpu\s*=\s*True\b/.test(sig[0])) {
+} else if (!/\bgpu(?:\s*:\s*bool)?\s*=\s*True\b/.test(sig[0])) {
     bad('viewer.py has no gpu argument');
 }
 if (!/config\["rendering"\]\["gpu"\]/.test(py)) {

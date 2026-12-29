@@ -621,13 +621,13 @@ def normalize_frame_input(
                 "Did you pass `paes=data['pae']` instead of `paes=[data['pae']]`? Ignoring PAE."
             )
 
-    normalized_maps = None
+    normalized_maps: Optional[Dict[Any, Tuple[np.ndarray, Dict[str, Any]]]] = None
     if maps:
         normalized_maps = {}
         for key, entry in maps.items():
             if entry is None:
                 continue
-            opts = {}
+            opts: Dict[str, Any] = {}
             raw_m = entry
             if isinstance(entry, dict):
                 opts = {
@@ -675,10 +675,12 @@ def normalize_frame_input(
         packed_maps: Dict[str, Any] = {}
         for key, (m_arr, opts) in normalized_maps.items():
             lo, hi = MAP_LIMITS.get(key, MAP_LIMITS_DEFAULT)
-            if opts.get("vmin") is not None:
-                lo = float(opts["vmin"])
-            if opts.get("vmax") is not None:
-                hi = float(opts["vmax"])
+            vmin_opt = opts.get("vmin")
+            if vmin_opt is not None:
+                lo = float(vmin_opt)
+            vmax_opt = opts.get("vmax")
+            if vmax_opt is not None:
+                hi = float(vmax_opt)
             encoded_data, n = encode_map(m_arr, lo, hi, cap)
             m_entry: Dict[str, Any] = {"data": encoded_data, "n": n, "vmin": lo, "vmax": hi}
             if opts.get("colors"):
@@ -686,8 +688,9 @@ def normalize_frame_input(
             for ax in ("xlabel", "ylabel"):
                 if opts.get(ax) is not None:
                     m_entry[ax] = str(opts[ax])
-            if opts.get("chains"):
-                m_entry["chains"] = [str(c) for c in opts["chains"]]
+            chains_opt = opts.get("chains")
+            if chains_opt is not None:
+                m_entry["chains"] = [str(c) for c in chains_opt]
             packed_maps[key] = m_entry
         if packed_maps:
             frame["maps"] = packed_maps

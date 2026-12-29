@@ -9,8 +9,9 @@ Provides three usage patterns:
 3. Function-based: py2Dmol.show_grid([viewers], cols=2)
 """
 
+from typing import Any, List, Optional, Tuple
+
 from IPython.display import display, HTML
-import re
 
 
 class Grid:
@@ -32,8 +33,18 @@ class Grid:
         grid.show()
     """
 
-    def __init__(self, cols=2, rows=None, gap=5, size=None, controls=False, box=False,
-                 bg=None, auto_dispose=None, auto_dispose_grace_ms=None):
+    def __init__(
+        self,
+        cols: int = 2,
+        rows: Optional[int] = None,
+        gap: int = 5,
+        size: Optional[Tuple[int, int]] = None,
+        controls: bool = False,
+        box: bool = False,
+        bg: Optional[str] = None,
+        auto_dispose: Optional[bool] = None,
+        auto_dispose_grace_ms: Optional[float] = None,
+    ) -> None:
         """
         Create a grid layout for multiple viewers.
 
@@ -68,7 +79,7 @@ class Grid:
         self.default_bg = bg
         self.default_auto_dispose = auto_dispose
         self.default_auto_dispose_grace_ms = auto_dispose_grace_ms
-        self.viewers = []
+        self.viewers: List[Any] = []
         self._auto_show = False  # Track if we should auto-show on __exit__
 
     def __enter__(self):
@@ -81,7 +92,7 @@ class Grid:
         if self._auto_show:
             self.show()
 
-    def view(self, **kwargs):
+    def view(self, **kwargs: Any) -> Any:
         """
         Create a new viewer with grid defaults and add it to the grid.
 
@@ -141,7 +152,7 @@ class Grid:
         self.viewers.append(viewer)
         return viewer
 
-    def add_viewer(self, viewer):
+    def add_viewer(self, viewer: Any) -> "Grid":
         """
         Add an existing viewer instance to the grid.
 
@@ -157,7 +168,7 @@ class Grid:
         self.viewers.append(viewer)
         return self
 
-    def show(self):
+    def show(self) -> None:
         """
         Display all viewers in the grid layout.
 
@@ -173,9 +184,6 @@ class Grid:
         if not self.viewers:
             print("Warning: No viewers to display in grid.")
             return
-
-        # Calculate rows if not specified
-        rows = self.rows or ((len(self.viewers) + self.cols - 1) // self.cols)
 
         # Generate HTML for each viewer
         viewer_htmls = []
@@ -237,8 +245,17 @@ class Grid:
             viewer._mark_published()
 
 
-def grid(cols=2, rows=None, gap=5, size=None, controls=False, box=False, bg=None,
-         auto_dispose=None, auto_dispose_grace_ms=None):
+def grid(
+    cols: int = 2,
+    rows: Optional[int] = None,
+    gap: int = 5,
+    size: Optional[Tuple[int, int]] = None,
+    controls: bool = False,
+    box: bool = False,
+    bg: Optional[str] = None,
+    auto_dispose: Optional[bool] = None,
+    auto_dispose_grace_ms: Optional[float] = None,
+) -> Grid:
     """
     Create a grid context manager for displaying multiple viewers.
 
@@ -280,7 +297,7 @@ def grid(cols=2, rows=None, gap=5, size=None, controls=False, box=False, bg=None
                 auto_dispose_grace_ms=auto_dispose_grace_ms)
 
 
-def show_grid(viewers, cols=2, gap=5):
+def show_grid(viewers: List[Any], cols: int = 2, gap: int = 5) -> None:
     """
     Display a list of viewers in a grid layout.
 

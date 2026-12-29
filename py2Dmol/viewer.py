@@ -15,11 +15,11 @@ import urllib.error  # noqa: F401
 import urllib.request  # noqa: F401
 import uuid
 import importlib.resources
-from typing import Optional, Dict, Any, Union
+from typing import Any, Dict, FrozenSet, Optional, Sequence, Tuple, Union
 
 import gemmi
 import numpy as np
-from IPython.display import display, HTML, Javascript, update_display
+from IPython.display import display, HTML, Javascript, update_display  # noqa: F401
 
 from . import resources as py2dmol_resources
 from ._html_builder import build_viewer_html as _build_viewer_html
@@ -54,7 +54,7 @@ from ._overlays import (
 from ._display import (
     borrow_js as _borrow_js_impl,
     bundle_filename_for as _bundle_filename_for,
-    html_escape as _html_escape,
+    html_escape as _html_escape,  # noqa: F401
     js_single_quoted as _js_single_quoted_impl,
     lend_js as _lend_js_impl,
     lender_on_page as _lender_on_page_impl,
@@ -74,30 +74,30 @@ from ._viewer_ops import (
     validate_viewer_scalars as _validate_viewer_scalars,
 )
 from ._frame_codec import (
-    FRAME_ALWAYS,
-    FRAME_FIELD_TABLE,
-    FRAME_INHERITED,
-    FRAME_SEND_NONE,
-    MAP_LIMITS,
-    MAP_LIMITS_DEFAULT,
-    VALID_COLOR_MODES,
-    _to_json_key,
+    FRAME_ALWAYS,  # noqa: F401
+    FRAME_FIELD_TABLE,  # noqa: F401
+    FRAME_INHERITED,  # noqa: F401
+    FRAME_SEND_NONE,  # noqa: F401
+    MAP_LIMITS,  # noqa: F401
+    MAP_LIMITS_DEFAULT,  # noqa: F401
+    VALID_COLOR_MODES,  # noqa: F401
+    _to_json_key,  # noqa: F401
     _to_json_native,
-    downsample_square as _downsample_square,
-    encode_map as _encode_map,
-    flat_bytes_to_base64 as _flat_bytes,
-    is_flat_number_list as _is_flat,
-    map_cap as _map_cap,
+    downsample_square as _downsample_square,  # noqa: F401
+    encode_map as _encode_map,  # noqa: F401
+    flat_bytes_to_base64 as _flat_bytes,  # noqa: F401
+    is_flat_number_list as _is_flat,  # noqa: F401
+    map_cap as _map_cap,  # noqa: F401
     merge_advanced_color as _merge_advanced_color,
     normalize_color as _normalize_color,
     normalize_frame_input as _normalize_frame_input,
     strip_advanced_color as _strip_advanced_color,
-    validate_saved_count as _saved_count,
-    validate_saved_matrix as _saved_matrix,
+    validate_saved_count as _saved_count,  # noqa: F401
+    validate_saved_matrix as _saved_matrix,  # noqa: F401
 )
 from ._scene_snapshot import (
     RENDER_STATE_KEYS as _RENDER_STATE_KEYS,
-    STATE_VERSIONS as _STATE_VERSIONS,
+    STATE_VERSIONS as _STATE_VERSIONS,  # noqa: F401
     any_frame_has_map as _snapshot_any_frame_has_map,
     decode_state_snapshot as _decode_state_snapshot,
     detect_redundant_fields as _snapshot_detect_redundant_fields,
@@ -109,12 +109,12 @@ from ._scene_snapshot import (
 )
 from ._notebook_publisher import (
     NotebookPublisher,
-    OP_APPEND,
-    OP_METADATA_PATCH,
-    OP_REPLACE_ALL,
-    OP_REPLACE_LAST,
-    WIRE_OP_INCREMENTAL as OP_INCREMENTAL_UPDATE,
-    WIRE_OP_REPLACE_FRAME as OP_REPLACE_FRAME,
+    OP_APPEND,  # noqa: F401
+    OP_METADATA_PATCH,  # noqa: F401
+    OP_REPLACE_ALL,  # noqa: F401
+    OP_REPLACE_LAST,  # noqa: F401
+    WIRE_OP_INCREMENTAL as OP_INCREMENTAL_UPDATE,  # noqa: F401
+    WIRE_OP_REPLACE_FRAME as OP_REPLACE_FRAME,  # noqa: F401
     collect_object_metadata as _collect_object_metadata,
     encode_script_json as _encode_script_json,
     page_shows_start_of as _snapshot_page_shows_start_of,
@@ -213,32 +213,56 @@ def _nest_config(**flat):
     config = json.loads(json.dumps(DEFAULT_CONFIG))  # Deep copy
     
     # Display
-    if "size" in flat: config["display"]["size"] = flat["size"]
-    if "rotate" in flat: config["display"]["rotate"] = flat["rotate"]
-    if "autoplay" in flat: config["display"]["autoplay"] = flat["autoplay"]
-    if "controls" in flat: config["display"]["controls"] = flat["controls"]
-    if "box" in flat: config["display"]["box"] = flat["box"]
-    if "bg" in flat: config["display"]["background"] = flat["bg"]
+    if "size" in flat:
+        config["display"]["size"] = flat["size"]
+    if "rotate" in flat:
+        config["display"]["rotate"] = flat["rotate"]
+    if "autoplay" in flat:
+        config["display"]["autoplay"] = flat["autoplay"]
+    if "controls" in flat:
+        config["display"]["controls"] = flat["controls"]
+    if "box" in flat:
+        config["display"]["box"] = flat["box"]
+    if "bg" in flat:
+        config["display"]["background"] = flat["bg"]
     
     # Rendering
-    if "style" in flat: config["rendering"]["style"] = flat["style"]
-    if "thickness" in flat: config["rendering"]["thickness"] = flat["thickness"]
-    if "sheet_flat" in flat: config["rendering"]["sheet_flat"] = flat["sheet_flat"]
-    if "arrows" in flat: config["rendering"]["arrows"] = flat["arrows"]
-    if "pencil" in flat: config["rendering"]["pencil"] = flat["pencil"]
-    if "detail" in flat: config["rendering"]["detail"] = flat["detail"]
-    if "fade" in flat: config["rendering"]["fade"] = flat["fade"]
-    if flat.get("smooth") is not None: config["rendering"]["smooth"] = flat["smooth"]
-    if "highlight" in flat: config["rendering"]["highlight"] = flat["highlight"]
-    if "outline_tint" in flat: config["rendering"]["outline_tint"] = flat["outline_tint"]
-    if "shadow" in flat: config["rendering"]["shadow"] = flat["shadow"]
-    if flat.get("shade") is not None: config["rendering"]["shade"] = flat["shade"]
-    if "shadow_strength" in flat: config["rendering"]["shadow_strength"] = flat["shadow_strength"]
-    if "outline" in flat: config["rendering"]["outline"] = flat["outline"]
-    if "width" in flat: config["rendering"]["width"] = flat["width"]
-    if "ortho" in flat: config["rendering"]["ortho"] = flat["ortho"]
-    if "gpu" in flat: config["rendering"]["gpu"] = flat["gpu"]
-    if "cyclic" in flat: config["rendering"]["cyclic"] = flat["cyclic"]
+    if "style" in flat:
+        config["rendering"]["style"] = flat["style"]
+    if "thickness" in flat:
+        config["rendering"]["thickness"] = flat["thickness"]
+    if "sheet_flat" in flat:
+        config["rendering"]["sheet_flat"] = flat["sheet_flat"]
+    if "arrows" in flat:
+        config["rendering"]["arrows"] = flat["arrows"]
+    if "pencil" in flat:
+        config["rendering"]["pencil"] = flat["pencil"]
+    if "detail" in flat:
+        config["rendering"]["detail"] = flat["detail"]
+    if "fade" in flat:
+        config["rendering"]["fade"] = flat["fade"]
+    if flat.get("smooth") is not None:
+        config["rendering"]["smooth"] = flat["smooth"]
+    if "highlight" in flat:
+        config["rendering"]["highlight"] = flat["highlight"]
+    if "outline_tint" in flat:
+        config["rendering"]["outline_tint"] = flat["outline_tint"]
+    if "shadow" in flat:
+        config["rendering"]["shadow"] = flat["shadow"]
+    if flat.get("shade") is not None:
+        config["rendering"]["shade"] = flat["shade"]
+    if "shadow_strength" in flat:
+        config["rendering"]["shadow_strength"] = flat["shadow_strength"]
+    if "outline" in flat:
+        config["rendering"]["outline"] = flat["outline"]
+    if "width" in flat:
+        config["rendering"]["width"] = flat["width"]
+    if "ortho" in flat:
+        config["rendering"]["ortho"] = flat["ortho"]
+    if "gpu" in flat:
+        config["rendering"]["gpu"] = flat["gpu"]
+    if "cyclic" in flat:
+        config["rendering"]["cyclic"] = flat["cyclic"]
     # None = leave the key out so the renderer's default (plates on) applies
     if flat.get("base_plates") is not None:
         config["rendering"]["base_plates"] = flat["base_plates"]
@@ -248,8 +272,10 @@ def _nest_config(**flat):
         config["rendering"]["preset"] = flat["preset"]
 
     # Color
-    if "color" in flat: config["color"]["mode"] = flat["color"]
-    if "colorblind" in flat: config["color"]["colorblind"] = flat["colorblind"]
+    if "color" in flat:
+        config["color"]["mode"] = flat["color"]
+    if "colorblind" in flat:
+        config["color"]["colorblind"] = flat["colorblind"]
     # None = leave the key out so the renderer's default palette applies
     if flat.get("ss_palette") is not None:
         config["color"]["ss_palette"] = flat["ss_palette"]
@@ -257,8 +283,10 @@ def _nest_config(**flat):
     # The heatmap panel, under either name. `pae=` came first and is what
     # every notebook that exists passes, so it is accepted and NOT warned
     # about - a rename whose old spelling still works is the whole point.
-    if "pae" in flat: config["heatmap"]["enabled"] = flat["pae"]
-    if "pae_size" in flat: config["heatmap"]["size"] = flat["pae_size"]
+    if "pae" in flat:
+        config["heatmap"]["enabled"] = flat["pae"]
+    if "pae_size" in flat:
+        config["heatmap"]["size"] = flat["pae_size"]
     if flat.get("heatmap") is not None:
         config["heatmap"]["enabled"] = flat["heatmap"]
     if flat.get("heatmap_size") is not None:
@@ -279,18 +307,22 @@ def _nest_config(**flat):
             config["scatter"]["enabled"] = True
         elif flat["scatter"] is False:
             config["scatter"]["enabled"] = False
-    if "scatter_size" in flat: config["scatter"]["size"] = flat["scatter_size"]
+    if "scatter_size" in flat:
+        config["scatter"]["size"] = flat["scatter_size"]
 
     # Overlay
-    if "overlay" in flat: config["overlay"]["enabled"] = flat["overlay"]
+    if "overlay" in flat:
+        config["overlay"]["enabled"] = flat["overlay"]
 
     # Selection: the panel and the click, one key
-    if "selection" in flat: config["selection"]["enabled"] = flat["selection"]
+    if "selection" in flat:
+        config["selection"]["enabled"] = flat["selection"]
 
     # ...AND SEVERAL OBJECTS, which is a different question. Carried as a plain
     # top-level flag and resolved to a list of names in _display_viewer, where
     # the objects it would name actually exist.
-    if flat.get("multi"): config["multi"] = True
+    if flat.get("multi"):
+        config["multi"] = True
 
     # Cutoffs
     if "cutoffs" in flat and isinstance(flat["cutoffs"], dict):
@@ -331,10 +363,10 @@ def _resource_text(relpath):
 
 # Plugins that ship inside py2Dmol itself, so load_state does not call their
 # payloads "unknown". None yet.
-_BUILTIN_PLUGINS = frozenset()
+_BUILTIN_PLUGINS: FrozenSet[str] = frozenset()
 
 # name -> (JavaScript source, version), for plugins registered in THIS process.
-_PLUGIN_SOURCES = {}
+_PLUGIN_SOURCES: Dict[str, Tuple[str, Optional[str]]] = {}
 
 _PLUGIN_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}$')
 
@@ -520,9 +552,9 @@ def _lender_on_page(key):
 
 
 # WHICH LIBRARY THIS KERNEL HAS ALREADY WRITTEN INTO A CELL.
-_LENT_BUNDLE = None
-_LENT_WHERE = None
-_BUNDLE_KEYS = {}
+_LENT_BUNDLE: Optional[str] = None
+_LENT_WHERE: Optional[Tuple[Any, Any]] = None
+_BUNDLE_KEYS: Dict[str, str] = {}
 
 
 def _missing_library_js(head):
@@ -650,17 +682,56 @@ def _publisher_prop(attr, cast=None):
 
 
 class view:
-    def __init__(self, size=(400,400), controls=True, box=True,
-        color="auto", colorblind=False, ss_palette=None, style="tube", preset=None, smooth=None, thickness=None, sheet_flat=None, pencil=None, arrows=True, base_plates=None, detail=4, fade=0, highlight=None, outline_tint=None,
-        shadow=True, shade=None, shadow_strength=0.5,
-        outline=None, width=None, ortho=0.5, gpu=True, bg=None, rotate=False, autoplay=False,
-        heatmap=None, heatmap_size=300, pae=None, pae_size=None,
-        plddt=None, plddt_size=300,
-        scatter=None, scatter_size=300, overlay=False, multi=False, cyclic=True,
-        sidechains=False, selection=False,
-        persistence=True, id=None, cutoffs=None, slots=None,
-        auto_dispose=None, auto_dispose_grace_ms=None,
-    ):
+    def __init__(
+        self,
+        size: Tuple[int, int] = (400, 400),
+        controls: bool = True,
+        box: bool = True,
+        color: str = "auto",
+        colorblind: bool = False,
+        ss_palette: Optional[str] = None,
+        style: str = "tube",
+        preset: Optional[str] = None,
+        smooth: Optional[bool] = None,
+        thickness: Optional[float] = None,
+        sheet_flat: Optional[float] = None,
+        pencil: Optional[float] = None,
+        arrows: bool = True,
+        base_plates: Optional[bool] = None,
+        detail: int = 4,
+        fade: float = 0,
+        highlight: Optional[float] = None,
+        outline_tint: Optional[float] = None,
+        shadow: bool = True,
+        shade: Optional[float] = None,
+        shadow_strength: float = 0.5,
+        outline: Optional[str] = None,
+        width: Optional[float] = None,
+        ortho: float = 0.5,
+        gpu: bool = True,
+        bg: Optional[str] = None,
+        rotate: bool = False,
+        autoplay: bool = False,
+        heatmap: Union[bool, str, None] = None,
+        heatmap_size: Union[int, Sequence[int]] = 300,
+        pae: Union[bool, str, None] = None,
+        pae_size: Union[int, Sequence[int], None] = None,
+        plddt: Optional[bool] = None,
+        plddt_size: int = 300,
+        scatter: Union[bool, Dict[str, Any], None] = None,
+        scatter_size: Union[int, Sequence[int]] = 300,
+        overlay: bool = False,
+        multi: bool = False,
+        cyclic: bool = True,
+        sidechains: bool = False,
+        selection: bool = False,
+        persistence: bool = True,
+        id: Optional[str] = None,
+        cutoffs: Optional[Dict[str, float]] = None,
+        slots: Optional[int] = None,
+        auto_dispose: Optional[bool] = None,
+        auto_dispose_grace_ms: Optional[float] = None,
+    ) -> None:
         """
         Initialize a py2Dmol viewer.
 
@@ -934,50 +1005,49 @@ class view:
         )
         
         # Add viewer_id to root level
-        import uuid
         if id is not None:
             self.config["viewer_id"] = str(id)
         else:
             self.config["viewer_id"] = str(uuid.uuid4())
         
         # The viewer's mode is determined by when .show() is called.
-        self.objects = []                 # Store all data
-        self._current_object_data = None  # List to hold frames for current object
+        self.objects: list[Dict[str, Any]] = []  # Store all data
+        self._current_object_data: Optional[list[Dict[str, Any]]] = None  # List to hold frames for current object
         self._publisher = NotebookPublisher(persistence=bool(persistence))
-        self._data_display_id = None      # For updating data cell only (not viewer)
-        self._coords = None
-        self._center = None
-        self._overlay_center_acc = None
+        self._data_display_id: Optional[str] = None  # For updating data cell only (not viewer)
+        self._coords: Any = None
+        self._center: Any = None
+        self._overlay_center_acc: Any = None
         self._align = True
         self._allow_reflection = False
-        self._plddts = None
-        self._chains = None
-        self._position_types = None
-        self._pae = None
-        self._maps = None
-        self._scatter = None
-        self._position_names = None
-        self._position_residue_numbers = None
-        self._position_elements = None
-        self._sidechain_atoms = None
+        self._plddts: Any = None
+        self._chains: Any = None
+        self._position_types: Any = None
+        self._pae: Any = None
+        self._maps: Any = None
+        self._scatter: Any = None
+        self._position_names: Any = None
+        self._position_residue_numbers: Any = None
+        self._position_elements: Any = None
+        self._sidechain_atoms: Any = None
         # Share the library across notebook cells unless patched off (e.g. tests/colab.py).
         self._share_library = True
         self._display_nonce = 0
         # Durable viewer-level camera/selection/panel settings.
-        self._clip = None
-        self._shown_objects = None
-        self._focus = None
+        self._clip: Optional[Dict[str, Any]] = None
+        self._shown_objects: Optional[list[str]] = None
+        self._focus: Optional[Dict[str, Any]] = None
         if not isinstance(slots, int) or isinstance(slots, bool) or slots < 1:
             raise ValueError(f"slots is how many boxes you want, 1 or more"
                              f" - not {slots!r}")
         if slots > 2:
             raise ValueError(f"slots must be 1 or 2: the shells ship two boxes"
                              f" (the canvas and the panel), not {slots}")
-        self._slots = None if slots == 2 else {"views": [], "count": slots}
-        self._sidechains = []
-        self._plugins = {}
+        self._slots: Optional[Dict[str, Any]] = None if slots == 2 else {"views": [], "count": slots}
+        self._sidechains: list[Dict[str, Any]] = []
+        self._plugins: Dict[str, Any] = {}
         self._capture_sidechains = bool(sidechains)
-        self._orient_request = None
+        self._orient_request: Optional[Dict[str, Any]] = None
 
     _is_live = _publisher_prop("is_live", bool)
     _managed = _publisher_prop("managed", bool)
@@ -1231,7 +1301,7 @@ class view:
         """Process bonds input (list of [idx1, idx2] bond pairs)."""
         return _process_bonds_impl(bonds)
 
-    def new_obj(self, name=None, scatter_config=None):
+    def new_obj(self, name: Optional[str] = None, scatter_config: Optional[Dict[str, Any]] = None) -> None:
         """Starts a new object for subsequent 'add' calls.
 
         Args:
@@ -1273,8 +1343,28 @@ class view:
         if self._is_live:
             self._send_incremental_update()
     
-    def add(self, coords, plddts=None, chains=None, position_types=None, pae=None, scatter=None,
-            name=None, align=True, position_names=None, residue_numbers=None, atom_types=None, contacts=None, bonds=None, color=None, scatter_config=None, allow_reflection=False, position_elements=None, sidechain_atoms=None, maps=None):
+    def add(
+        self,
+        coords: Any,
+        plddts: Any = None,
+        chains: Optional[Sequence[str]] = None,
+        position_types: Optional[Sequence[str]] = None,
+        pae: Any = None,
+        scatter: Any = None,
+        name: Optional[str] = None,
+        align: bool = True,
+        position_names: Optional[Sequence[str]] = None,
+        residue_numbers: Optional[Sequence[int]] = None,
+        atom_types: Optional[Sequence[str]] = None,
+        contacts: Any = None,
+        bonds: Any = None,
+        color: Any = None,
+        scatter_config: Optional[Dict[str, Any]] = None,
+        allow_reflection: bool = False,
+        position_elements: Optional[Sequence[str]] = None,
+        sidechain_atoms: Any = None,
+        maps: Optional[Dict[str, Any]] = None,
+    ) -> None:
         """
         Adds a new *frame* of data to the viewer.
 
@@ -1358,8 +1448,28 @@ class view:
             resolve_current_object_fn=_resolve_current_object,
         )
 
-    def replace(self, coords, plddts=None, chains=None, position_types=None, pae=None, scatter=None,
-                name=None, align=True, position_names=None, residue_numbers=None, atom_types=None, contacts=None, bonds=None, color=None, scatter_config=None, allow_reflection=False, position_elements=None, sidechain_atoms=None, maps=None):
+    def replace(
+        self,
+        coords: Any,
+        plddts: Any = None,
+        chains: Optional[Sequence[str]] = None,
+        position_types: Optional[Sequence[str]] = None,
+        pae: Any = None,
+        scatter: Any = None,
+        name: Optional[str] = None,
+        align: bool = True,
+        position_names: Optional[Sequence[str]] = None,
+        residue_numbers: Optional[Sequence[int]] = None,
+        atom_types: Optional[Sequence[str]] = None,
+        contacts: Any = None,
+        bonds: Any = None,
+        color: Any = None,
+        scatter_config: Optional[Dict[str, Any]] = None,
+        allow_reflection: bool = False,
+        position_elements: Optional[Sequence[str]] = None,
+        sidechain_atoms: Any = None,
+        maps: Optional[Dict[str, Any]] = None,
+    ) -> None:
         """
         Replace the last frame of an object in streaming mode (appending if empty).
 
@@ -1448,7 +1558,7 @@ class view:
                     " tuple.")
         return sel
 
-    def clip(self, name=None, chain=None, position=None):
+    def clip(self, name: Optional[str] = None, chain: Optional[str] = None, position: Any = None) -> None:
         """
         Cut a slab as deep as a selection, and keep it over that selection.
 
@@ -1478,7 +1588,7 @@ class view:
         if self._is_live:
             self._send_incremental_update()
 
-    def show_sidechains(self, name=None, chain=None, position=None):
+    def show_sidechains(self, name: Optional[str] = None, chain: Optional[str] = None, position: Any = None) -> "view":
         """
         Draw these residues' side chains.
 
@@ -1512,7 +1622,7 @@ class view:
         """
         return self._request_sidechains(True, name, chain, position)
 
-    def hide_sidechains(self, name=None, chain=None, position=None):
+    def hide_sidechains(self, name: Optional[str] = None, chain: Optional[str] = None, position: Any = None) -> "view":
         """
         Take these residues' side chains away again.
 
@@ -1537,7 +1647,7 @@ class view:
             self._send_incremental_update()
         return self
 
-    def focus(self, name=None, chain=None, position=None, cutoff=None):
+    def focus(self, name: Optional[str] = None, chain: Optional[str] = None, position: Any = None, cutoff: Optional[float] = None) -> None:
         """
         Look at one residue or ligand and what it is doing.
 
@@ -1577,7 +1687,7 @@ class view:
         if self._is_live:
             self._send_incremental_update()
 
-    def set_slots(self, *views, count=None, big=None, small=None):
+    def set_slots(self, *views: Optional[str], count: Optional[int] = None, big: Union[str, bool, None] = None, small: Union[str, bool, None] = None) -> Any:
         """
         Choose what each slot shows.
 
@@ -1622,7 +1732,7 @@ class view:
         """
         return _set_slots_impl(self, *views, count=count, big=big, small=small, normalize_slots_fn=_normalize_slots)
 
-    def show_objects(self, names=None):
+    def show_objects(self, names: Union[str, Sequence[str], None] = None) -> None:
         """
         Draw several objects at once, or go back to one at a time.
 
@@ -1664,7 +1774,7 @@ class view:
         if self._is_live:
             self._send_incremental_update()
 
-    def orient(self, name=None, chain=None, position=None, animate=True):
+    def orient(self, name: Optional[str] = None, chain: Optional[str] = None, position: Any = None, animate: bool = True) -> None:
         """
         Turn the structure to face the reader.
 
@@ -1773,7 +1883,7 @@ class view:
         """
         return _set_sse_impl(self, sse, name=name, chain=chain, position=position)
 
-    def set_basepairs(self, pairs, name=None):
+    def set_basepairs(self, pairs: Any, name: Optional[str] = None) -> None:
         """
         Override the base pairing of nucleic acid residues (DNA/RNA).
 
@@ -1829,7 +1939,7 @@ class view:
         """
         return _set_opacity_impl(self, opacity, name=name, chain=chain, position=position)
 
-    def set_color(self, color, name=None, chain=None, position=None, frame=None):
+    def set_color(self, color: Any, name: Optional[str] = None, chain: Optional[str] = None, position: Any = None, frame: Optional[int] = None) -> Any:
         """
         Set or override color for an object, chain, position, or frame.
 
@@ -1897,7 +2007,23 @@ class view:
         return _set_color_impl(self, color, name, chain, position, frame, normalize_color_fn=_normalize_color, strip_advanced_color_fn=_strip_advanced_color, merge_advanced_color_fn=_merge_advanced_color)
 
 
-    def add_pdb(self, filepath, chains=None, name=None, paes=None, align=True, use_biounit=True, biounit_name="1", load_ligands=True, filter_additives=True, contacts=None, scatter=None, color=None, scatter_config=None, maps=None):
+    def add_pdb(
+        self,
+        filepath: Union[str, os.PathLike[str]],
+        chains: Optional[Sequence[str]] = None,
+        name: Optional[str] = None,
+        paes: Any = None,
+        align: bool = True,
+        use_biounit: bool = True,
+        biounit_name: str = "1",
+        load_ligands: bool = True,
+        filter_additives: bool = True,
+        contacts: Any = None,
+        scatter: Any = None,
+        color: Any = None,
+        scatter_config: Optional[Dict[str, Any]] = None,
+        maps: Optional[Dict[str, Any]] = None,
+    ) -> Any:
         """
         Loads a structure from a local PDB or CIF file and adds it to the viewer
         as a new frame (or object).
@@ -1975,7 +2101,7 @@ class view:
             water_names=WATER_NAMES,
         )
 
-    def add_contacts(self, contacts, name=None):
+    def add_contacts(self, contacts: Any, name: Optional[str] = None) -> Any:
         """
         Add contact restraints to an object.
         
@@ -2010,7 +2136,7 @@ class view:
         """
         return _add_contacts_impl(self, contacts, name)
 
-    def add_bonds(self, bonds, name=None):
+    def add_bonds(self, bonds: Any, name: Optional[str] = None) -> Any:
         """
         Define explicit bonds between atoms.
 
@@ -2053,7 +2179,23 @@ class view:
         """Download an AlphaFold DB structure (and optional PAE) by UniProt ID."""
         return _get_filepath_from_afdb_id_impl(uniprot_id, download_pae=download_pae)
 
-    def from_pdb(self, pdb_id, chains=None, name=None, align=True, use_biounit=True, biounit_name="1", load_ligands=True, filter_additives=True, contacts=None, scatter=None, color=None, ignore_ligands=None, show=None, scatter_config=None):
+    def from_pdb(
+        self,
+        pdb_id: str,
+        chains: Optional[Sequence[str]] = None,
+        name: Optional[str] = None,
+        align: bool = True,
+        use_biounit: bool = True,
+        biounit_name: str = "1",
+        load_ligands: bool = True,
+        filter_additives: bool = True,
+        contacts: Any = None,
+        scatter: Any = None,
+        color: Any = None,
+        ignore_ligands: Optional[bool] = None,
+        show: Optional[bool] = None,
+        scatter_config: Optional[Dict[str, Any]] = None,
+    ) -> Any:
         """
         Loads a structure from a PDB code (downloads from RCSB if not found locally)
         and adds it to the viewer.
@@ -2107,7 +2249,19 @@ class view:
             scatter_config=scatter_config,
         )
 
-    def from_afdb(self, uniprot_id, chains=None, name=None, align=True, use_biounit=True, biounit_name="1", load_ligands=True, scatter=None, color=None, show=None):
+    def from_afdb(
+        self,
+        uniprot_id: str,
+        chains: Optional[Sequence[str]] = None,
+        name: Optional[str] = None,
+        align: bool = True,
+        use_biounit: bool = True,
+        biounit_name: str = "1",
+        load_ligands: bool = True,
+        scatter: Any = None,
+        color: Any = None,
+        show: Optional[bool] = None,
+    ) -> Any:
         """
         Loads a structure from an AlphaFold DB UniProt ID (downloads from EBI)
         and adds it to the viewer.
@@ -2197,8 +2351,16 @@ class view:
         """Detect fields that are identical across all frames."""
         return _snapshot_detect_redundant_fields(frames)
 
-    def add_plugin(self, name, payload, object=None, frame=None, options=None,
-                   version=None, api_version=None):
+    def add_plugin(
+        self,
+        name: str,
+        payload: Any,
+        object: Optional[str] = None,
+        frame: Optional[int] = None,
+        options: Optional[Dict[str, Any]] = None,
+        version: Optional[str] = None,
+        api_version: Optional[int] = None,
+    ) -> Any:
         """Give plugin ``name`` a JSON payload to draw from.
 
         The plugin defines the payload's schema; py2Dmol only carries it - in
@@ -2224,7 +2386,7 @@ class view:
         """
         return _add_plugin_impl(self, name, payload, object, frame, options, version, api_version, check_plugin_name_fn=_check_plugin_name, to_json_native_fn=_to_json_native)
 
-    def set_plugin_option(self, name, key, value):
+    def set_plugin_option(self, name: str, key: str, value: Any) -> "view":
         """Set one option of plugin ``name`` (it must have a payload already).
         On a viewer already on the page the option is sent at once, without
         re-sending the payloads."""
@@ -2252,7 +2414,7 @@ class view:
             self._sent_plugin_sources[name] = src
         return out
 
-    def save_state(self, filepath, indent=None):
+    def save_state(self, filepath: Union[str, os.PathLike[str]], indent: Optional[int] = None) -> None:
         """
         Saves the current viewer state (objects, frames, viewer settings, selection) to a JSON file.
 
@@ -2296,7 +2458,7 @@ class view:
             self._sent_metadata,
         )
 
-    def load_state(self, filepath):
+    def load_state(self, filepath: Union[str, os.PathLike[str]]) -> Any:
         """
         Loads a saved viewer state from a JSON file.
 

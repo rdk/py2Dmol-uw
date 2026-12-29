@@ -47,7 +47,6 @@ def build_viewer_html(
     viewer_id = self.config["viewer_id"]
     vid_attr = html.escape(str(viewer_id), quote=True)
     vid_sq = _js_single_quoted(viewer_id)
-    vid_dq = _encode_script_json(str(viewer_id), separators=None)
     self._display_nonce += 1
     container_id = (
         str(viewer_id)

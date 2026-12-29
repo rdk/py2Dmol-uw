@@ -5,3 +5,5 @@ __version__ = "3.3.8"
 
 from .viewer import view, register_plugin
 from .grid import Grid, grid, show_grid
+
+__all__ = ["__version__", "view", "register_plugin", "Grid", "grid", "show_grid"]

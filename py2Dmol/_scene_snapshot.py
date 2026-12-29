@@ -10,7 +10,6 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from ._frame_codec import (
-    REDUNDANT_OBJECT_FIELDS,
     decode_saved_frame,
     map_cap,
     project_saved_frame,
