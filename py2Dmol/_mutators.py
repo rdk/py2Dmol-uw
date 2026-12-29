@@ -1,6 +1,8 @@
 """Viewer scene mutator helpers extracted from py2Dmol/viewer.py."""
 import copy
 import json
+import re
+from typing import Dict, FrozenSet, Optional, Tuple
 
 import numpy as np
 
@@ -340,6 +342,84 @@ def add_bonds_impl(self, bonds, name=None):
     # Send update if in live mode
     if self._is_live:
         self._send_incremental_update()
+
+
+# --- PLUGINS (docs/PLUGINS.md) ---------------------------------------------
+#
+# A plugin is JavaScript that draws things that are not residues, and a payload
+# Python hands it. The payload lives on the VIEWER (view._plugins), never on an
+# object: save_state writes objects through a whitelist, so a per-object key is
+# dropped on the way out - tests/plugin_state.py keeps that as a control.
+#
+# TRUST. A plugin's source is INLINE SCRIPT in the HTML the reader opens, which
+# is exactly what the core is. There is no sandbox and no sandbox is promised:
+# open a page with a plugin only as you would open one with any other script.
+
+# Plugins that ship inside py2Dmol itself, so load_state does not call their
+# payloads "unknown". None yet.
+_BUILTIN_PLUGINS: FrozenSet[str] = frozenset()
+
+# name -> (JavaScript source, version), for plugins registered in THIS process.
+_PLUGIN_SOURCES: Dict[str, Tuple[str, Optional[str]]] = {}
+
+_PLUGIN_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}$')
+
+
+def _check_plugin_name(name):
+    if not isinstance(name, str) or not _PLUGIN_NAME.match(name):
+        raise ValueError(
+            "plugin name %r: use letters, digits, '.', '_' or '-' (at most 64,"
+            " starting with a letter or digit) - it becomes an HTML attribute"
+            " and a key in the state file" % (name,))
+    return name
+
+
+def register_plugin(name: str, js_source: str, version: Optional[str] = None) -> None:
+    """Register an external plugin's JavaScript, to be inlined into every page
+    whose viewer carries a payload for ``name`` (see ``view.add_plugin``).
+
+    The source must register itself with ``window.py2dmolPlugins``, in a way
+    that works whether it runs before or after the viewer library (the
+    notebook loads them in either order)::
+
+        (function () {
+          var P = window.py2dmolPlugins = window.py2dmolPlugins || {list: [], pending: []};
+          var def = {name: "mine", version: "1", apiVersion: 1, prims: function (ctx) { ... }};
+          if (P.register) P.register(def); else P.pending.push(def);
+        })();
+
+    THE SOURCE IS INLINED INTO A ``<script>`` ELEMENT, so two sequences cannot
+    appear in it and are REFUSED with ValueError rather than escaped: escaping
+    ``</script`` or ``<!--`` is only safe inside a string, and this function
+    cannot know where in your code it is. Write ``"<\\/script>"`` or
+    ``"<" + "!--"`` if you need the text.
+
+    Trust model: plugin JavaScript is inline script in an HTML page the reader
+    opens, exactly like the core - there is no sandbox.
+
+    Args:
+        name (str): the plugin's name; the key payloads are stored under.
+        js_source (str): the JavaScript.
+        version (str, optional): recorded with the source, for your own use.
+    """
+    _check_plugin_name(name)
+    if not isinstance(js_source, str):
+        raise TypeError("register_plugin: js_source must be str, not %s"
+                        % type(js_source).__name__)
+    low = js_source.lower()
+    for bad in ('</script', '<!--'):
+        if bad in low:
+            raise ValueError(
+                "register_plugin(%r): the source contains %r, which would end or"
+                " confuse the <script> element it is inlined into. It cannot be"
+                " escaped safely without knowing where in the code it is - write"
+                " it so it does not appear literally (\"<\\/script>\","
+                " \"<\" + \"!--\")." % (name, bad))
+    _PLUGIN_SOURCES[name] = (js_source, version)
+
+
+def _known_plugin_names():
+    return set(_PLUGIN_SOURCES) | set(_BUILTIN_PLUGINS)
 
 
 def add_plugin_impl(self, name, payload, object=None, frame=None, options=None, version=None, api_version=None, *, check_plugin_name_fn, to_json_native_fn):

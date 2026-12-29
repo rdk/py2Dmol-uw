@@ -744,3 +744,30 @@ def from_afdb_into(
             viewer.show()
         elif show is None and not viewer._is_live and not viewer._managed:
             viewer.show()
+
+
+def extract_sidechain_atoms(residue, is_nucleic=False, *, protein_backbone, nucleic_backbone):
+    """Extract raw heavy side-chain atoms in the coordinate frame of ``residue``.
+
+    ``buildSidechainTable`` (src/io/sidechains.js) stores each atom in the
+    residue's own backbone frame; dropping backbone here removes three quarters
+    of the atoms of a small residue while keeping N on PRO and HYP so the ring
+    closes.
+    """
+    if is_nucleic:
+        backbone = nucleic_backbone
+        keep = None
+    else:
+        backbone = protein_backbone
+        keep = 'N' if residue.name in ('PRO', 'HYP') else None
+    out = []
+    for a in residue:
+        nm = a.name
+        if nm in backbone and nm != keep:
+            continue
+        if a.element.name.upper() in ('H', 'D'):
+            continue
+        p = a.pos
+        out.append([nm, round(p.x, 2), round(p.y, 2), round(p.z, 2),
+                    a.element.name.upper()])
+    return out

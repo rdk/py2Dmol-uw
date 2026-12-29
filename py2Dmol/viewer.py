@@ -10,12 +10,11 @@ AI Context: MAIN PYTHON INTERFACE
 """
 import json
 import os
-import re
 import urllib.error  # noqa: F401
 import urllib.request  # noqa: F401
 import uuid
 import importlib.resources
-from typing import Any, Dict, FrozenSet, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, Optional, Sequence, Tuple, Union
 
 import gemmi
 import numpy as np
@@ -24,9 +23,14 @@ from IPython.display import display, HTML, Javascript, update_display  # noqa: F
 from . import resources as py2dmol_resources
 from ._html_builder import build_viewer_html as _build_viewer_html
 from ._mutators import (
+    _BUILTIN_PLUGINS,  # noqa: F401
+    _PLUGIN_SOURCES,
+    _check_plugin_name,
+    _known_plugin_names,
     add_bonds_impl as _add_bonds_impl,
     add_contacts_impl as _add_contacts_impl,
     add_plugin_impl as _add_plugin_impl,
+    register_plugin,  # noqa: F401
     set_color_impl as _set_color_impl,
     set_slots_impl as _set_slots_impl,
 )
@@ -35,6 +39,7 @@ from ._loaders import (
     _DEFAULT_WATER_NAMES as WATER_NAMES,
     add_pdb_into as _add_pdb_into,
     crowded_ions as _crowded_ions_impl,
+    extract_sidechain_atoms as _extract_sidechain_atoms,
     from_afdb_into as _from_afdb_into,
     from_pdb_into as _from_pdb_into,
     get_filepath_from_afdb_id as _get_filepath_from_afdb_id_impl,
@@ -350,83 +355,8 @@ def _resource_text(relpath):
     return importlib.resources.files(py2dmol_resources).joinpath(relpath).read_text(encoding='utf-8')
 
 
-# --- PLUGINS (docs/PLUGINS.md) ---------------------------------------------
-#
-# A plugin is JavaScript that draws things that are not residues, and a payload
-# Python hands it. The payload lives on the VIEWER (view._plugins), never on an
-# object: save_state writes objects through a whitelist, so a per-object key is
-# dropped on the way out - tests/plugin_state.py keeps that as a control.
-#
-# TRUST. A plugin's source is INLINE SCRIPT in the HTML the reader opens, which
-# is exactly what the core is. There is no sandbox and no sandbox is promised:
-# open a page with a plugin only as you would open one with any other script.
-
-# Plugins that ship inside py2Dmol itself, so load_state does not call their
-# payloads "unknown". None yet.
-_BUILTIN_PLUGINS: FrozenSet[str] = frozenset()
-
-# name -> (JavaScript source, version), for plugins registered in THIS process.
-_PLUGIN_SOURCES: Dict[str, Tuple[str, Optional[str]]] = {}
-
-_PLUGIN_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}$')
-
-
-def _check_plugin_name(name):
-    if not isinstance(name, str) or not _PLUGIN_NAME.match(name):
-        raise ValueError(
-            "plugin name %r: use letters, digits, '.', '_' or '-' (at most 64,"
-            " starting with a letter or digit) - it becomes an HTML attribute"
-            " and a key in the state file" % (name,))
-    return name
-
-
-def register_plugin(name: str, js_source: str, version: Optional[str] = None) -> None:
-    """Register an external plugin's JavaScript, to be inlined into every page
-    whose viewer carries a payload for ``name`` (see ``view.add_plugin``).
-
-    The source must register itself with ``window.py2dmolPlugins``, in a way
-    that works whether it runs before or after the viewer library (the
-    notebook loads them in either order)::
-
-        (function () {
-          var P = window.py2dmolPlugins = window.py2dmolPlugins || {list: [], pending: []};
-          var def = {name: "mine", version: "1", apiVersion: 1, prims: function (ctx) { ... }};
-          if (P.register) P.register(def); else P.pending.push(def);
-        })();
-
-    THE SOURCE IS INLINED INTO A ``<script>`` ELEMENT, so two sequences cannot
-    appear in it and are REFUSED with ValueError rather than escaped: escaping
-    ``</script`` or ``<!--`` is only safe inside a string, and this function
-    cannot know where in your code it is. Write ``"<\\/script>"`` or
-    ``"<" + "!--"`` if you need the text.
-
-    Trust model: plugin JavaScript is inline script in an HTML page the reader
-    opens, exactly like the core - there is no sandbox.
-
-    Args:
-        name (str): the plugin's name; the key payloads are stored under.
-        js_source (str): the JavaScript.
-        version (str, optional): recorded with the source, for your own use.
-    """
-    _check_plugin_name(name)
-    if not isinstance(js_source, str):
-        raise TypeError("register_plugin: js_source must be str, not %s"
-                        % type(js_source).__name__)
-    low = js_source.lower()
-    for bad in ('</script', '<!--'):
-        if bad in low:
-            raise ValueError(
-                "register_plugin(%r): the source contains %r, which would end or"
-                " confuse the <script> element it is inlined into. It cannot be"
-                " escaped safely without knowing where in the code it is - write"
-                " it so it does not appear literally (\"<\\/script>\","
-                " \"<\" + \"!--\")." % (name, bad))
-    _PLUGIN_SOURCES[name] = (js_source, version)
-
-
-def _known_plugin_names():
-    return set(_PLUGIN_SOURCES) | set(_BUILTIN_PLUGINS)
-
+# Plugin registry (_BUILTIN_PLUGINS, _PLUGIN_SOURCES, register_plugin, ...)
+# lives in ._mutators and is re-exported at module top.
 
 # NO best_view HERE ANY MORE. It ran an SVD with numpy on every first frame and
 # shipped the resulting rotation in the payload, because the JavaScript side had
@@ -634,36 +564,13 @@ _NUCLEIC_SIDECHAIN_BACKBONE = frozenset((
 
 
 def _sidechain_atoms(residue, is_nucleic=False):
-    """One residue's side chain, as the browser's table builder wants it.
-
-    RAW ATOMS, not a table. buildSidechainTable (src/io/sidechains.js) stores
-    each atom in the residue's OWN BACKBONE FRAME, using localFrame from the
-    cartoon - so the coefficients follow the backbone through a trajectory, an
-    alignment and a re-centring. Porting that to Python would be a second copy
-    of the geometry, which is how the SAM cofactor came to draw as one sphere.
-
-    The backbone is dropped here rather than there: it is three quarters of the
-    atoms of a small residue, and the table has no use for it. PRO and HYP keep
-    their N, which the builder needs to close the ring - it asks for it by name
-    through SIDECHAIN_KEEP_BACKBONE, so this cannot drop it.
-    """
-    if is_nucleic:
-        backbone = _NUCLEIC_SIDECHAIN_BACKBONE
-        keep = None
-    else:
-        backbone = _SIDECHAIN_BACKBONE
-        keep = 'N' if residue.name in ('PRO', 'HYP') else None
-    out = []
-    for a in residue:
-        nm = a.name
-        if nm in backbone and nm != keep:
-            continue
-        if a.element.name.upper() in ('H', 'D'):
-            continue
-        p = a.pos
-        out.append([nm, round(p.x, 2), round(p.y, 2), round(p.z, 2),
-                    a.element.name.upper()])
-    return out
+    """One residue's raw heavy side-chain atoms (delegates to ``._loaders``)."""
+    return _extract_sidechain_atoms(
+        residue,
+        is_nucleic=is_nucleic,
+        protein_backbone=_SIDECHAIN_BACKBONE,
+        nucleic_backbone=_NUCLEIC_SIDECHAIN_BACKBONE,
+    )
 
 
 def _publisher_prop(attr, cast=None):
