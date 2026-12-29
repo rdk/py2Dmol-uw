@@ -219,6 +219,7 @@ scripts and the by-hand demonstrations; on anything else it is a question.
 | `plugin_browser.py` | gpu | A plugin's wireframe in a REAL browser: both painters, capture, rotation, the key. |
 | `plugin_seam.js` | node | THE PLUGIN SEAM on the 2D painter: registry, render(), paint2d - no browser. |
 | `plugin_state.py` | node | Plugin payloads through the Python side: add, save_state, load_state, the page. |
+| `py_js_parity.py` | node | Strict Python <-> JS parity checks for shared chemistry/filtering constants. |
 | `python_core.py` | node | Regression checks for Python packaging, downloads, locale encoding, and HTML/JS escaping. |
 | `python_multi.py` | ui | WHAT PYTHON ASKS FOR, AND WHETHER THE PAGE DOES IT. |
 | `python_opacity.py` | gpu | set_opacity from Python: does it reach the picture, and survive a session? |

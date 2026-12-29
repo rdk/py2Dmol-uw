@@ -605,17 +605,16 @@ t('an object nobody has touched is drawn whole, an emptied one is not', () => {
 t('an empty canvas retires the screen positions it no longer has', () => {
     const src = L.src;
 
-    const inv = src.indexOf('_invalidateScreenProjection() {');
-    if (inv < 0) throw new Error('the projection is never invalidated');
-    const body = src.slice(inv, src.indexOf('\n        }', inv));
-    if (!/this\.screenFrameId\+\+/.test(body)) {
-        throw new Error('invalidating does not bump the stamp, so every screen'
-            + ' position stays valid');
-    }
-    // ...or _ensurePickProjection would re-stamp the coordinates being retired
-    if (!/this\._pickPending = null/.test(body)) {
-        throw new Error('the pending GPU projection outlives the coordinates');
-    }
+    // Behavioral check: _invalidateScreenProjection increments screenFrameId
+    // and clears any pending GPU projection so retired coordinates cannot answer picks.
+    const v = mk();
+    v.screenFrameId = 5;
+    v._pickPending = { coords: [] };
+    v._invalidateScreenProjection = new Function(
+        'return function ' + L.method('_invalidateScreenProjection'))();
+    v._invalidateScreenProjection();
+    eq(v.screenFrameId, 6, '_invalidateScreenProjection must bump screenFrameId');
+    eq(v._pickPending, null, '_invalidateScreenProjection must clear _pickPending');
 
     // every place the coordinate array is emptied says so
     for (const [what, at] of [

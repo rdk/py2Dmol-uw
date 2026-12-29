@@ -264,7 +264,7 @@ OWNER_GROUPS = {
     "python": {
         "config", "config_reads", "contacts_forms", "grid", "heatmap_auto",
         "live_python", "live_stream", "minimal_input", "notebook_narrow",
-        "colab", "python_multi", "python_page", "state_roundtrip",
+        "colab", "python_multi", "python_page", "py_js_parity", "state_roundtrip",
     },
     "panels": {
         "heatmap_maps", "heatmap_names", "heatmap_objects", "heatmap_resize_paint",
@@ -290,7 +290,7 @@ OWNER_GROUPS = {
 GATE_FAST = frozenset({
     "bundles", "surface_mesher", "worker_pool", "camera_state", "host_interface",
     "viewer_state", "gpu_state", "smoke", "bcif", "parsing_parity", "loaders",
-    "packaging", "python_core", "interaction", "config", "plugin_seam", "math",
+    "packaging", "python_core", "py_js_parity", "interaction", "config", "plugin_seam", "math",
     "sequence", "copy_selection", "heatmap_resolve", "msa_paired",
     "cyclic_partner", "dev_loose_load",
 })
@@ -311,7 +311,7 @@ NO_BUNDLES_IDS = frozenset({
     "surface_mesher", "camera_state", "bcif", "worker_pool",
     "gpu_state", "dev_loose_load", "paths", "index", "config_reads",
     "contacts_forms", "heatmap_auto", "plugin_state", "state_roundtrip",
-    "parse_ligand",
+    "parse_ligand", "py_js_parity",
 })
 
 NODE_JS_IDS = (
@@ -327,7 +327,7 @@ NODE_JS_IDS = (
 NODE_PY_IDS = (
     "packaging", "heatmap_auto", "grid", "config_reads", "live_python",
     "parse_ligand", "contacts_forms", "plugin_state", "index", "paths",
-    "state_roundtrip", "python_core",
+    "state_roundtrip", "python_core", "py_js_parity",
 )
 
 UI_IDS = (

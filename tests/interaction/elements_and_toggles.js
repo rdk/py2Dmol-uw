@@ -226,21 +226,8 @@ t('the drawn objects are asked for in one place, and default to the edited one',
     // that used to read currentObjectName for that reads this instead, so the
     // day it returns several names the callers need no changing - and it does
     // return several, by default.
-    const mol = L.src;
-    const at = mol.indexOf('drawnObjects() {');
-    if (at < 0) throw new Error('nothing owns the list of drawn objects');
-    const body = mol.slice(at, mol.indexOf('\n        }', at));
-    if (!/this\.shownObjects/.test(body)) {
-        throw new Error('drawnObjects does not read the shown set');
-    }
-    // an object can be deleted while the set still names it
-    if (!/names\.filter\(\(n\) => want\.has\(n\)\)/.test(body)) {
-        throw new Error('the shown set is trusted without checking the objects'
-            + ' still exist');
-    }
-
-    // EMPTY MEANS THE ONE BEING EDITED - the resting state, and what loading a
-    // second file leaves you in. Showing several is asked for, not stumbled into.
+    // Behavioral contract: drawnObjects resolves shownObjects against objectsData
+    // in load order, ignoring deleted entries and falling back to currentObjectName.
     const v = new Cls();
     v.objectsData = { A: {}, B: {}, C: {} };
     v.currentObjectName = 'B';

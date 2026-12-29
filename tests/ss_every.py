@@ -64,7 +64,15 @@ window.__go = async (text) => {
 window.__ready = true;
 </script></body></html>"""
 open(PROBE, "w").write(PAGE)
-TEXT = open(os.path.join(ROOT, "GABARAP_P3.pdb")).read()
+FIXTURE = os.path.join(ROOT, "GABARAP_P3.pdb")
+if not os.path.isfile(FIXTURE):
+    try:
+        os.remove(PROBE)
+    except OSError:
+        pass
+    print(f"SKIP ss_every.py: optional fixture missing: {FIXTURE}")
+    sys.exit(0)
+TEXT = open(FIXTURE).read()
 
 
 class H(http.server.SimpleHTTPRequestHandler):

@@ -555,11 +555,47 @@ t('the backbone hides per selection, and the side chains keep their CA', () => {
         || !/isBackbonePrim\(g\.kind\) && bbHide\.has\(resOf\(g\)\)/.test(cart)) {
         throw new Error('the 2D cartoon draws the backbone regardless');
     }
-    // ...INCLUDING THE INK, which is collected somewhere else entirely - the
-    // same trap the clip fell into: the prims went and the outline stayed.
-    if (!/bb: isBackbone \? 1 : 0/.test(cart) || !/bbHideInk && cv\.bb/.test(cart)) {
-        throw new Error('the 2D outline is not tagged by class, so hiding the '
-            + 'backbone leaves its outline drawn over empty paper');
+    // Behavioral check: hiding the entire backbone suppresses both fills and 2D outline ink.
+    const renderBBCounts = (hideSet) => {
+        const coords = [];
+        for (let i = 0; i < 12; i++) {
+            const th = i * 100 * Math.PI / 180;
+            coords.push({ x: 2.3 * Math.cos(th), y: 2.3 * Math.sin(th), z: 1.5 * i });
+        }
+        const segs = [];
+        for (let i = 0; i < 11; i++) segs.push({ type: 'P', idx1: i, idx2: i + 1 });
+        let fills = 0, strokes = 0;
+        const ctx = {
+            canvas: { width: 400, height: 400 }, lineWidth: 1, lineJoin: 'round', lineCap: 'butt',
+            miterLimit: 10, globalAlpha: 1, globalCompositeOperation: 'source-over',
+            fillStyle: '#000', strokeStyle: '#000',
+            beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, arc() {},
+            fill() { fills++; }, stroke() { strokes++; },
+            createLinearGradient() { return { addColorStop() {} }; },
+        };
+        const r = {
+            coords, rotatedCoords: coords, segmentIndices: segs,
+            positionTypes: new Array(12).fill('P'), positionNames: new Array(12).fill('ALA'),
+            _viewportScale: () => 8, _viewHalfSpan: () => 30,
+            viewerState: { extent: 30, zoom: 1, ortho: 1, focalLength: 100 },
+            objectsData: { obj: { maxExtent: 30 } }, currentObjectName: 'obj', currentFrame: 0,
+            lineWidth: 3.0, visibilityMask: null, outlineMode: 'on', relativeOutlineWidth: 3,
+            shadowEnabled: false, cartoonShade: 0, colorMode: 'chain',
+            screenFrameId: 0, screenX: new Float64Array(12), screenY: new Float64Array(12),
+            screenRadius: new Float64Array(12), screenValid: new Uint8Array(12),
+            _calculateSegmentWidthMultiplier: () => 1,
+            backboneHiddenSet: () => hideSet,
+        };
+        global.window.py2dmolCartoon.render(r, ctx, 400, 400, segs.map(() => ({ r: 100, g: 140, b: 220 })));
+        return { fills, strokes };
+    };
+    const bbShown = renderBBCounts(null);
+    const bbHidden = renderBBCounts(new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]));
+    if (!(bbShown.fills > 0 && bbShown.strokes > 0)) {
+        throw new Error('baseline helix rendered no fills or outline ink');
+    }
+    if (bbHidden.fills !== 0 || bbHidden.strokes !== 0) {
+        throw new Error(`hiding backbone left fills=${bbHidden.fills}, strokes=${bbHidden.strokes}`);
     }
     // the GPU cartoon needs no shader for it - the capture takes what the 2D
     // pass builds - but the signature has to notice

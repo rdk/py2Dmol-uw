@@ -14,7 +14,7 @@
  *  - each stick face is cut by ITS OWN prim's clipR, never by the union of
  *    every clip in the scene
  */
-const fs = require('fs'), vm = require('vm');
+const fs = require('fs'), path = require('path'), vm = require('vm');
 const SRC = process.env.CARTOON;
 const SC_ALL = !!process.env.SC_ALL;
 const W = 900, H = 620;

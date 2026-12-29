@@ -274,19 +274,25 @@ t('Within finds neighbours atom to atom, and keeps the seed', () => {
     // of coefficients, and a neighbourhood must not change when someone turns
     // it on. Two passes, or a 300,000-residue assembly rebuilds every side
     // chain to answer a question about twelve of them.
-    const mol = L.src;
-    const body = mol.slice(mol.indexOf('residuesWithin(seed, cutoff, opts) {'),
-        mol.indexOf('_atomsOfResidues(want) {'));
-    if (!/const coarse = cut \+ 2 \* REACH/.test(body)) {
-        throw new Error('the first pass does not widen by the side-chain reach, '
-            + 'so an atom reaching past its trace point is missed');
+    // Behavioral checks:
+    // 1) A side-chain atom extending past its trace cutoff IS found via the widened coarse pass.
+    const rv = clipViewer([[0, 0, 0], [8, 0, 0]]);
+    rv.positionTypes = ['P', 'P'];
+    rv.sidechains = { pos: Int32Array.from([1]), frameOf: Int32Array.from([-1]),
+        coef: Float32Array.from([-4, 0, 0]) }; // atom sits at x=4, within 5 A of residue 0
+    if (!rv.residuesWithin(new Set([0]), 5).has(1)) {
+        throw new Error('coarse pass missed a side-chain atom extending past the trace cutoff');
     }
-    if (!/this\._atomsOfResidues/.test(body)) {
-        throw new Error('the exact pass does not use the rebuilt atoms');
+    // 2) Spatial grid cache is reused when coords reference & cell size match, rebuilt if replaced.
+    const cachedGrid = rv._nearGrid;
+    rv.residuesWithin(new Set([0]), 5);
+    if (!cachedGrid || rv._nearGrid !== cachedGrid) {
+        throw new Error('distance grid was rebuilt unnecessarily for identical coordinates');
     }
-    if (!/g\.src !== co \|\| g\.cell !== cell/.test(body)) {
-        throw new Error('the grid is rebuilt on every call - 40 ms of a 48 ms '
-            + 'search on 3J3Q');
+    rv.coords = rv.coords.slice();
+    rv.residuesWithin(new Set([0]), 5);
+    if (rv._nearGrid === cachedGrid) {
+        throw new Error('distance grid was not invalidated when coords array changed');
     }
     // and there is a button for it, ON THE SELECTION PANEL: Select all /
     // Unselect / Invert make or clear a selection and take no setting, while
@@ -327,18 +333,18 @@ t('side chain to side chain is the other question, and leaves the trace out', ()
     if (!v.residuesWithin(new Set([0]), 5).has(1)) {
         throw new Error('the any-atom search stopped finding trace neighbours');
     }
-    const mol = L.src;
-    const body = mol.slice(mol.indexOf('residuesWithin(seed, cutoff, opts) {'),
-        mol.indexOf('_atomsOfResidues(want) {'));
-    // index 0 of each list IS the trace point, so the exclusion is a slice
-    if (!/return list\.length > 1 \? list\.slice\(1\) : null;/.test(body)) {
-        throw new Error('the trace atom is not being left out');
+    // Behavioral checks: trace atom excluded for sidechainsOnly on P, kept on L.
+    const scv = clipViewer([[0, 0, 0], [3, 0, 0]]);
+    scv.positionTypes = ['P', 'L'];
+    scv.sidechains = { pos: Int32Array.from([0]), frameOf: Int32Array.from([-1]),
+        coef: Float32Array.from([0, 20, 0]) }; // side-chain far from ligand, trace close
+    if (scv.residuesWithin(new Set([0]), 5, { sidechainsOnly: true }).has(1)) {
+        throw new Error('sidechainsOnly included a residue via its trace atom instead of side-chain atoms');
     }
-    // ...EXCEPT A LIGAND, which is all side chain: its heavy atoms are
-    // positions of their own, so slicing one off throws away a real atom and a
-    // single-atom ligand drops out of the search altogether
-    if (!/!scOnly \|\| ptypes\[i\] === 'L'/.test(body)) {
-        throw new Error('a ligand loses an atom to the backbone slice');
+    const ligOnly = clipViewer([[0, 0, 0], [3, 0, 0]]);
+    ligOnly.positionTypes = ['L', 'L'];
+    if (!ligOnly.residuesWithin(new Set([0]), 5, { sidechainsOnly: true }).has(1)) {
+        throw new Error('sidechainsOnly dropped a single-atom ligand position');
     }
 
     // A LIGAND IS SELECTED WHOLE. Each heavy atom is a position, so a side
@@ -380,8 +386,12 @@ t('side chain to side chain is the other question, and leaves the trace out', ()
         if (hadExpand === undefined) delete global.expandLigandSelection;
         else global.expandLigandSelection = hadExpand;
     }
-    if (!/if \(!seedAtoms\.length\) return out;/.test(body)) {
-        throw new Error('a seed with nothing to measure from is not handled');
+    // Seed with no side-chain atoms in sidechainsOnly returns just the seed set without throwing.
+    const emptySeed = clipViewer([[0, 0, 0], [2, 0, 0]]);
+    emptySeed.positionTypes = ['P', 'P'];
+    const es = emptySeed.residuesWithin(new Set([0]), 5, { sidechainsOnly: true });
+    if (es.size !== 1 || !es.has(0)) {
+        throw new Error('seed with no side-chain atoms did not return seed unchanged');
     }
     // ONE BUTTON, NO SETTINGS. The distance nobody wanted to change and the
     // choice between "any atom" and "side chain" - whose any-atom half is
@@ -716,18 +726,47 @@ t('Auto fits the slab to the selection, and uncuts without one', () => {
 });
 
 t('a clip cuts the ink with the fills, and double-click still takes the chain', () => {
-    const cart = L.cartoon;
-    // THE 2D INK IS COLLECTED SEPARATELY FROM THE FILLS. The prim cull never
-    // saw these curves, so a slab left the outline of everything it had cut
-    // away drawn over empty paper - measured on 1TIM, 53,296 drawn pixels
-    // against the GPU's 42,520, and the excess was all wire.
-    if (!/const inSlab = \(s\) =>/.test(cart)
-        || !/visible = okAt\(s\) && onCanvas\(s\) && inSlab\(s\)/.test(cart)) {
-        throw new Error('the 2D ink pass does not ask the clip');
-    }
-    if (!/clipAccepts\(\(pts\[s\]\[2\] \+ pts\[s \+ 1\]\[2\]\) \/ 2\)/.test(cart)) {
-        throw new Error('the ink is not cut on its own depth, so it cannot '
-            + 'follow a soft edge');
+    // Behavioral check: render a 2D helix with and without a tight clip slab and
+    // verify the slab actually drops stroke/fill ink calls (not just fills).
+    const renderInkCount = (clipFn) => {
+        const coords = [];
+        for (let i = 0; i < 20; i++) {
+            const th = i * 100 * Math.PI / 180;
+            coords.push({ x: 2.3 * Math.cos(th), y: 2.3 * Math.sin(th), z: 1.5 * i });
+        }
+        const segs = [];
+        for (let i = 0; i < 19; i++) segs.push({ type: 'P', idx1: i, idx2: i + 1 });
+        let strokes = 0;
+        const ctx = {
+            canvas: { width: 400, height: 400 }, lineWidth: 1, lineJoin: 'round', lineCap: 'butt',
+            miterLimit: 10, globalAlpha: 1, globalCompositeOperation: 'source-over',
+            fillStyle: '#000', strokeStyle: '#000',
+            beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, arc() {}, fill() {},
+            stroke() { strokes++; },
+            createLinearGradient() { return { addColorStop() {} }; },
+        };
+        const r = {
+            coords, rotatedCoords: coords, segmentIndices: segs,
+            positionTypes: new Array(20).fill('P'), positionNames: new Array(20).fill('ALA'),
+            _viewportScale: () => 8, _viewHalfSpan: () => 30,
+            viewerState: { extent: 30, zoom: 1, ortho: 1, focalLength: 100 },
+            objectsData: { obj: { maxExtent: 30 } }, currentObjectName: 'obj', currentFrame: 0,
+            lineWidth: 3.0, visibilityMask: null, outlineMode: 'on', relativeOutlineWidth: 3,
+            shadowEnabled: false, cartoonShade: 0, colorMode: 'chain',
+            screenFrameId: 0, screenX: new Float64Array(20), screenY: new Float64Array(20),
+            screenRadius: new Float64Array(20), screenValid: new Uint8Array(20),
+            _calculateSegmentWidthMultiplier: () => 1,
+            clipSlabOn: () => !!clipFn,
+            clipAccepts: clipFn || (() => true),
+            clipCoverage: clipFn ? ((z) => (clipFn(z) ? 1 : 0)) : (() => 1),
+        };
+        global.window.py2dmolCartoon.render(r, ctx, 400, 400, segs.map(() => ({ r: 100, g: 140, b: 220 })));
+        return strokes;
+    };
+    const fullStrokes = renderInkCount(null);
+    const clippedStrokes = renderInkCount((z) => z < 10);
+    if (!(fullStrokes > 0 && clippedStrokes < fullStrokes)) {
+        throw new Error(`2D ink pass ignored clip slab (full=${fullStrokes}, clipped=${clippedStrokes})`);
     }
     // A DOUBLE CLICK IS A BULK OPERATION ON A NAME. The pick that precedes it
     // still has to land on something visible; the chain it widens to does not
