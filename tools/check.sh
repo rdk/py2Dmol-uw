@@ -208,12 +208,31 @@ JS
   else
     echo "[7/8] Auto gate: gate-fast suite"
     "$PY_BIN" tests/run.py gate-fast --strict
-    if [ -n "$AUTO_IDS" ]; then
-      echo "[8/8] Auto gate: owner-matched gate tests ($AUTO_IDS)"
-      "$PY_BIN" tools/ensure_fixtures.py --traj --dest "$ROOT"
-      "$PY_BIN" tests/run.py --only "$AUTO_IDS" --strict --allow-missing-optional gemmi
+    AUTO_EXTRA="$(python3 - "$AUTO_IDS" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(os.getcwd(), "tests"))
+import inventory
+ids = [x.strip() for x in sys.argv[1].split(",") if x.strip()]
+extra = [tid for tid in ids if tid not in inventory.GATE_FAST]
+by_id = {t["id"]: t for t in inventory.TESTS}
+need_traj = any(
+    any(f.startswith("_traj") for f in by_id.get(tid, {}).get("fixtures", ()))
+    for tid in extra
+)
+print(",".join(extra))
+print("1" if need_traj else "0")
+PY
+)"
+    AUTO_EXTRA_IDS="$(printf '%s\n' "$AUTO_EXTRA" | sed -n '1p')"
+    AUTO_NEED_TRAJ="$(printf '%s\n' "$AUTO_EXTRA" | sed -n '2p')"
+    if [ -n "$AUTO_EXTRA_IDS" ]; then
+      echo "[8/8] Auto gate: owner-matched gate tests ($AUTO_EXTRA_IDS)"
+      if [ "$AUTO_NEED_TRAJ" = "1" ]; then
+        "$PY_BIN" tools/ensure_fixtures.py --traj --dest "$ROOT"
+      fi
+      "$PY_BIN" tests/run.py --only "$AUTO_EXTRA_IDS" --strict --allow-missing-optional gemmi
     else
-      echo "[8/8] Auto gate: no extra owner-matched gate tests"
+      echo "[8/8] Auto gate: no extra owner-matched gate tests (already covered by gate-fast)"
     fi
   fi
 else
