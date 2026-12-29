@@ -233,20 +233,8 @@ if (renderer.selectionEnabled
     && window.py2dmolPanel.buildSelectionPanel) {
     const mount = containerElement.querySelector('#selectionPanelMount');
     if (mount) {
-        // THE SKIN TRAVELS WITH THE ROWS, and it is scoped to this container.
-        // Forty-six rules lived in src/app/style.css and nowhere else, so a
-        // notebook mounting this panel got working verbs under browser-default
-        // buttons. Scoping by the container's id is what stops them reaching a
-        // host page's own controls - the same reason SHELL_CSS does it - and
-        // two viewers sharing an id share one identical stylesheet, which is
-        // the right answer rather than a collision.
-        // 🔴 AND THE ID IS ESCAPED, BECAUSE A NOTEBOOK'S IS A UUID.
-        // viewer.py wraps each viewer in `<div id="{uuid4}">`, and a uuid4
-        // begins with a digit about six times in ten - `#3f2b1c...` is not a
-        // valid CSS selector at all, so EVERY rule under it is dropped and the
-        // panel comes up in browser defaults. Flaky by construction: the same
-        // code drew a correct panel or a bare one depending on a random id, and
-        // it took three runs of tests/selection_shells.py to see a second face.
+        // INVARIANT: THE SKIN TRAVELS WITH THE ROWS, and it is scoped to this container.
+        // Full note: docs/INCIDENT_HISTORIES.md#ui-l236-the-skin-travels-with-the-rows-and-it-is-scoped-
         const id = containerElement.id;
         const releaseSelectionCss = window.py2dmolPanel.installSelectionPanelCSS(
             id ? '#' + (window.CSS && CSS.escape ? CSS.escape(id) : id) : '');
@@ -257,31 +245,11 @@ if (renderer.selectionEnabled
     }
 }
 
-// 🔴 AND NOW THE CANVAS IS MEASURED AGAINST THE FINISHED SHELL.
-//
-// setupViewport sized it above, before either panel existed - and the panels
-// are most of the shell's width, so that measurement was of a DOM that was
-// still being built. Nothing had drawn yet, so nothing was wrong to look at;
-// what it cost was the first draw happening at one size and everything being
-// thrown away and built again when the ResizeObserver noticed the real one.
-// Measured on 1UBQ, two mesh builds a page load, at 100x600 and then 706x706.
-//
-// This is the same measurement the observer makes, called once here where the
-// DOM it measures is complete. It is silent - no render - because the first
-// draw has not happened yet, so there is nothing to correct, only something to
-// avoid. The observer stays for what it is actually for: the window changing
-// afterwards.
+// INVARIANT: AND NOW THE CANVAS IS MEASURED AGAINST THE FINISHED SHELL.
+// Full note: docs/INCIDENT_HISTORIES.md#ui-l260-and-now-the-canvas-is-measured-against-the-finis
 viewport.settle(renderer);
-// The listeners, once the panel is somewhere - whether this built it or the
-// page shipped its own. A shell that mounted neither wires nothing.
-//
-// AND THIS IS WHERE THE HOST LEARNS WHICH VIEWER. py2dmolSelectionHost MERGES,
-// so naming the renderer here leaves a status bar or an afterChange the shell
-// set at load time alone - and being called once per viewer is exactly right:
-// the newest viewer is the one the panel edits. Without it the wiring's own
-// closing updateSelectionToolsState() runs against no renderer at all, which
-// is the throw-halfway-through-the-wiring that reads from outside as a panel
-// that never opens.
+// INVARIANT: The listeners, once the panel is somewhere - whether this built it or the
+// Full note: docs/INCIDENT_HISTORIES.md#ui-l275-the-listeners-once-the-panel-is-somewhere-whethe
 if (typeof wireSelectionPanel === 'function'
     && containerElement.querySelector('#selectionPanel')) {
     // ...AND WHICH PANEL IS THIS VIEWER'S. Two viewers with chrome on one
@@ -293,16 +261,8 @@ if (typeof wireSelectionPanel === 'function'
     _bindSelectionHost(renderer, containerElement, wireSelectionPanel);
 }
 
-// 4. Setup the heatmap panel (if enabled).
-//
-// `config.heatmap.enabled` is the switch, and `config.pae.enabled` is the
-// same object under its old name - normalizeConfig aliases them, so a host
-// page or a saved session written before the rename still turns the panel
-// ...and the confidence trace, which is the same decision one panel along: the
-// module is in every bundle and does nothing at all until a container exists,
-// so what turns it on is the switch AND the markup. `panels/plddt.js` finds
-// its own box (#plddtContainer), scoped to this viewer and falling back to the
-// page, because an embed's host puts it BESIDE the viewer.
+// INVARIANT: 4. Setup the heatmap panel (if enabled).
+// Full note: docs/INCIDENT_HISTORIES.md#ui-l296-4-setup-the-heatmap-panel-if-enabled
 if (config.plddt?.enabled && window.Plddt && window.Plddt.initialize) {
     window.Plddt.initialize(renderer);
 }
@@ -513,14 +473,8 @@ if (config.scatter && config.scatter.enabled) {
                 if (window.ScatterPlotViewer) {
                     initializeScatterRenderer();
                 } else {
-                    // Wait for scatter script to load (online mode).
-                    // ON `document`, WHICH IS WHERE IT IS SENT. panels/scatter.js
-                    // does document.dispatchEvent(new Event(...)) and a bare
-                    // Event does not bubble, so a window listener never heard
-                    // it. Load order has masked this: the panel is in the
-                    // bundle, so ScatterPlotViewer is already there and the
-                    // branch above is the one that runs. It stops being masked
-                    // the moment the panel arrives any other way.
+                    // INVARIANT: Wait for scatter script to load (online mode).
+                    // Full note: docs/INCIDENT_HISTORIES.md#ui-l516-wait-for-scatter-script-to-load-online-mode
                     document.addEventListener('py2dmol_scatter_loaded', initializeScatterRenderer, { once: true });
                 }
             });
@@ -569,15 +523,8 @@ let validModes = getAllValidColorModes();
 if (!renderer.colorMode || !validModes.includes(renderer.colorMode)) {
     renderer.colorMode = (config.color?.mode && validModes.includes(config.color.mode)) ? config.color.mode : 'auto';
 }
-// ONE OPTION PER SSE PALETTE, from the cartoon's own table rather than a
-// second list here: 'SSE (PyMOL)', 'SSE (Jmol)'. The dropdown's value is
-// `ss:<palette>` for those, which is the only composite value it carries - so
-// everything that reads or writes it goes through the two helpers below.
-//
-// This replaces a whole second control: a custom dropdown under Color that
-// drew each palette as five colour chips, because a native <select> cannot
-// colour its options. Ninety lines, the only thing in the panel that was
-// neither a select nor a toggle, and it never did look like its neighbours.
+// INVARIANT: ONE OPTION PER SSE PALETTE, from the cartoon's own table rather than a
+// Full note: docs/INCIDENT_HISTORIES.md#ui-l572-one-option-per-sse-palette-from-the-cartoon-s-ow
 const SS_PALETTE_LABELS = { pymol: 'PyMOL', jmol: 'Jmol' };
 if (colorSelect) {
     const seed = colorSelect.querySelector('#ssColorOption')
@@ -656,17 +603,8 @@ colorSelect.addEventListener('change', (e) => {
 // Store reference to colorSelect in renderer for syncing
 renderer.colorSelect = colorSelect;
 
-// NO SSE PALETTE WIDGET ANY MORE. It was a custom dropdown in the Style panel
-// that drew each palette as five colour chips - C H E N L, each letter on its
-// own palette colour - because a native <select> cannot colour its options.
-// Ninety lines, the only control in the panel that was neither a select nor a
-// toggle, and it never looked like its neighbours: it needed the sibling
-// select's border, radius, height, font and padding copied onto it at runtime,
-// a `flex: none` so the panel's own flex rule would stop overriding its
-// height, and its own caret. The Color dropdown carries one option per palette
-// instead - see the expansion above. `renderer._syncSsPaletteChip` went with
-// it; core/mol.js calls _colorSelectValue() now, which covers every palette
-// change from any source.
+// INVARIANT: NO SSE PALETTE WIDGET ANY MORE. It was a custom dropdown in the Style panel
+// Full note: docs/INCIDENT_HISTORIES.md#ui-l659-no-sse-palette-widget-any-more-it-was-a-custom-d
 
 // ONE STYLE DROPDOWN: tube, and the three cartoons by name.
 //
@@ -870,15 +808,8 @@ const onSliderRelease = () => {
 sliderDoc.addEventListener('pointerup', onSliderRelease);
 renderer._onDispose(() => sliderDoc.removeEventListener('pointerup', onSliderRelease));
 
-// CYCLIC, THE FOURTH CONTROL THE SHARED PANEL SHOWED AND ONLY THE WEBSITE
-// WIRED. parts/panel.js is one table and every shell mounts it, so the box was
-// there in the notebook and in the embed - unchecked whatever the config said,
-// and inert when clicked. Same shape as Orient and Clip before them: a control
-// that exists, looks like the website's, and does nothing.
-//
-// The ring is closed in setCoords, not in render, so a repaint alone changes
-// nothing: the frame has to be reloaded. reloadDrawn does whatever is on
-// screen, which may be several objects.
+// INVARIANT: CYCLIC, THE FOURTH CONTROL THE SHARED PANEL SHOWED AND ONLY THE WEBSITE
+// Full note: docs/INCIDENT_HISTORIES.md#ui-l873-cyclic-the-fourth-control-the-shared-panel-showe
 const cyclicCheckbox = containerElement.querySelector('#cyclicCheckbox');
 if (cyclicCheckbox) {
     const asked = renderer.config.rendering
@@ -899,19 +830,8 @@ if (cyclicCheckbox) {
     });
 }
 
-// FOCUS, AS A MODE - and a top-level BUTTON, because what it changes is what a
-// CLICK does and a reader looking for that does not open a style panel. It
-// LATCHES, so it says aria-pressed and wears the same lit skin as Clip.
-//
-// WRAPPED, NOT SUBSCRIBED. setResidueSelection dispatches
-// py2dmol-residue-selection-change on DOCUMENT, so two viewers on one page
-// would each act on the other's clicks - parts/embed.js wraps for the same
-// reason and says so. The guard is not optional either: focusOn calls
-// setResidueSelection itself, to put the halo on what was clicked.
-//
-// CLICKING THE BACKGROUND COMES BACK OUT. A click on nothing is an empty
-// selection, which is the same signal the mode reads to focus - so the way
-// back needs no second control and no second gesture.
+// INVARIANT: FOCUS, AS A MODE - and a top-level BUTTON, because what it changes is what a
+// Full note: docs/INCIDENT_HISTORIES.md#ui-l902-focus-as-a-mode-and-a-top-level-button-because-w
 const focusButton = containerElement.querySelector('#focusButton');
 if (focusButton) {
     if (typeof renderer.focusOn !== 'function') {
@@ -956,15 +876,8 @@ if (focusButton) {
             unfocus();
         };
         focusButton.addEventListener('click', () => {
-            // A MODE WITH A DOOR AT EACH END. Entering remembers everything -
-            // the selection, every object's side chains, the slab, and the
-            // whole camera including its angle - and then clears the
-            // decorations so the session starts from the structure and not
-            // from the reader's leftovers. Leaving puts all of it back.
-            //
-            // The CAMERA is not reset on the way in: the mode's promise is
-            // that it does not rotate, so the first click moves in from
-            // wherever the reader was standing.
+            // INVARIANT: A MODE WITH A DOOR AT EACH END. Entering remembers everything -
+            // Full note: docs/INCIDENT_HISTORIES.md#ui-l959-a-mode-with-a-door-at-each-end-entering-remember
             if (renderer._focusMode) {
                 renderer._focusBusy = true;
                 try { renderer.exitFocusMode(); } finally { renderer._focusBusy = false; }
@@ -1028,14 +941,8 @@ if (outlineModeButton) {
 const colorblindCheckbox = containerElement.querySelector('#colorblindCheckbox');
 colorblindCheckbox.checked = renderer.colorblindMode; // Set default from renderer
 
-// 6. Setup animation and object controls
-// ...DECLARED, at last. This was the one control never fetched here: it was
-// passed to setUIControls as a bare `controlsContainer`, which nothing in the
-// repo declares, and resolved through the browser's legacy named access on
-// window - <div id="controlsContainer"> quietly becomes window.controlsContainer.
-// It therefore ignored containerElement entirely, so two viewers on one page
-// both drove the FIRST one's strip, and a page without the id killed
-// wireViewerUI with a ReferenceError from a line that reads like a local.
+// INVARIANT: 6. Setup animation and object controls
+// Full note: docs/INCIDENT_HISTORIES.md#ui-l1031-6-setup-animation-and-object-controls
 const controlsContainer = containerElement.querySelector('#controlsContainer');
 const playButton = containerElement.querySelector('#playButton');
 const overlayButton = containerElement.querySelector('#overlayButton');
@@ -1047,16 +954,8 @@ const saveImageButton = containerElement.querySelector('#saveImageButton')
     || containerElement.querySelector('#saveSvgButton');
 const frameSlider = containerElement.querySelector('#frameSlider');
 const frameCounter = containerElement.querySelector('#frameCounter');
-// WHICH OBJECT IS BEING EDITED - the picker beside the sequence strip. It
-// sits in the sequence panel, which is a sibling of the viewer container
-// rather than inside it, so the container query comes back empty and the
-// renderer would have no picker at all: no options, no change listener,
-// and no way to switch objects. Falls back to the document, and stays
-// container-first so two viewers on one page keep their own.
-// ...and only when there is EXACTLY ONE on the page. Several viewers can
-// share a document - see the grid - and a fallback that takes the first
-// match would hand this renderer another viewer's picker, so both would
-// drive the same one.
+// INVARIANT: WHICH OBJECT IS BEING EDITED - the picker beside the sequence strip. It
+// Full note: docs/INCIDENT_HISTORIES.md#ui-l1050-which-object-is-being-edited-the-picker-beside-t
 const objectSelect = containerElement.querySelector('#objectSelect')
     || (function () {
         const doc = containerElement.ownerDocument || document;
@@ -1091,14 +990,8 @@ if (thicknessSlider) {
     thicknessSlider.addEventListener('input', (e) => {
         renderer.cartoonThickness = parseFloat(e.target.value);
         wantStationTable();
-        // Same rule as the Width slider: only a real gesture takes the
-        // control over. Nothing dispatches a synthetic 'input' at this
-        // slider today, but the two latches are siblings and drifted once
-        // already - the guard makes that impossible rather than lucky.
-        // NOTHING TO RECORD. cartoon/geom.js asks whether the value differs
-        // from the look's own default, which a drag makes true by itself -
-        // where the Width slider beside this one has a real per-style memory
-        // to keep. See thicknessIsChosen in cartoon/geom.js.
+        // INVARIANT: Same rule as the Width slider: only a real gesture takes the
+        // Full note: docs/INCIDENT_HISTORIES.md#ui-l1094-same-rule-as-the-width-slider-only-a-real-gestur
         renderer.renderSoon('thicknessSlider');
     });
 }
@@ -1114,20 +1007,8 @@ if (sheetFlatSlider) {
     sheetFlatSlider.addEventListener('input', (e) => {
         wantStationTable();
         renderer.cartoonSheetFlat = parseFloat(e.target.value);
-        // 🔴 NO CACHE INVALIDATION HERE, AND THE COMMENT THAT WAS SAID "strand
-        // geometry changes, so cached segment geometry is stale". The first
-        // half is true and the second does not follow: _invalidateSegmentCache
-        // drops which residues form segments, the cyclic chains, the secondary
-        // structure assignment and the nucleic base pairing, and not one of
-        // those depends on how flat a strand is drawn. Its key does not even
-        // mention it - object, frame, count, overlay - so keeping the cache is
-        // correct by construction rather than by luck.
-        //
-        // It cost a third of a drag. On 1AOI, 1103 positions, eight steps, with
-        // the station path taking every one of them and no mesh rebuilt either
-        // way: 173.9 ms against 117.7, medians of six interleaved runs in both
-        // orders. The picture is identical - 0.0000% of pixels, worst channel
-        // 0 - which is what makes this a removal rather than a trade.
+        // INVARIANT: NO CACHE INVALIDATION HERE, AND THE COMMENT THAT WAS SAID "strand
+        // Full note: docs/INCIDENT_HISTORIES.md#ui-l1117-no-cache-invalidation-here-and-the-comment-that-
         renderer.renderSoon('sheetFlatSlider');
     });
 }
@@ -1155,14 +1036,8 @@ if (arrowsCheckbox) {
     arrowsCheckbox.checked = renderer.cartoonArrows !== false;
     arrowsCheckbox.addEventListener('change', (e) => {
         renderer.cartoonArrows = e.target.checked;
-        // NO CACHE INVALIDATION, for the reason the sheet-flat slider above
-        // gives: an arrowhead is ribbon geometry and this cache holds which
-        // residues form segments, the cyclic chains, the SS assignment and the
-        // base pairing. Arrows change the mesh - they are topology, 196 pieces
-        // against 186 on 1UBQ, so a rebuild happens either way - but the
-        // rebuild can start from the assignment it already has. 418.6 ms
-        // against 377.8 on 1AOI over eight toggles, same eight rebuilds, and
-        // the same picture to the last channel.
+        // INVARIANT: NO CACHE INVALIDATION, for the reason the sheet-flat slider above
+        // Full note: docs/INCIDENT_HISTORIES.md#ui-l1158-no-cache-invalidation-for-the-reason-the-sheet-f
         renderer.render('arrowsCheckbox');
     });
 }
@@ -1276,15 +1151,8 @@ const applySidechainRequests = (list) => {
     }
 };
 
-// WHICH OBJECTS ARE ON SCREEN, asked for from Python - the renderer's own
-// setter and nothing else. setShownObjects is what keeps _framedObjects, the
-// record of which objects the camera has already accommodated; assigning
-// shownObjects and rebuilding by hand skips it and the view never widens onto
-// the second structure. parts/embed.js's showObjects() calls the same setter.
-//
-// Python sends an EXPLICIT LIST - show_objects() resolves "all of them" in
-// Python, at the moment of the call - so there is no second spelling of "all"
-// for the two sides to disagree about.
+// INVARIANT: WHICH OBJECTS ARE ON SCREEN, asked for from Python - the renderer's own
+// Full note: docs/INCIDENT_HISTORIES.md#ui-l1279-which-objects-are-on-screen-asked-for-from-pytho
 const applyShownObjects = (names) => {
     if (typeof renderer.setShownObjects === 'function') {
         renderer.setShownObjects(names);
@@ -1413,18 +1281,8 @@ if (!config.display?.controls) {
     // controlsContainer is handled by updateUIControls
 }
 
-// Handle box
-//
-// 🔴 THE BOX IS THE FRAME; bg IS THE PAPER, and turning the frame off used to
-// repaint the paper. `canvas.style.background = 'transparent'` ran AFTER the
-// seeding above and threw the requested colour away, and setClearColor(true)
-// stopped the renderer painting one either way - so `bg` did nothing whenever
-// `box` was false. py2Dmol.grid defaults box to FALSE, which is why this read
-// as "bg does not work in a grid".
-//
-// White is the default and cannot be told apart from "not asked for", so it
-// keeps the old behaviour: no box and no colour means a viewer that floats on
-// whatever the page is. Any other colour is a request, and is honoured.
+// INVARIANT: Handle box
+// Full note: docs/INCIDENT_HISTORIES.md#ui-l1416-handle-box
 const bgWanted = (renderer.backgroundColor || '#ffffff').toLowerCase();
 const paperAsked = bgWanted !== '#ffffff' && bgWanted !== 'white';
 if (!config.display?.box) {
@@ -1784,16 +1642,8 @@ const applyMetadataToObject = (obj, meta, impactFlags) => {
         needsRerender = true;
     }
 
-    // A FRAME'S OWN COLOUR, set after that frame was already delivered.
-    // `color` above is the object's; set_color(..., frame=N) writes the
-    // frame's, and the frame is only ever sent once - _sent_frame_count sees
-    // to that - so there was no way for the change to travel and the call did
-    // nothing at all on a live viewer. Keyed by frame index, as Python's map
-    // is; JSON makes the key a string.
-    //
-    // The map is AUTHORITATIVE rather than a patch: Python sends every frame
-    // that has a colour, so a frame missing from it is a frame whose colour
-    // was taken off, and merging would make that one uncleared.
+    // INVARIANT: A FRAME'S OWN COLOUR, set after that frame was already delivered.
+    // Full note: docs/INCIDENT_HISTORIES.md#ui-l1787-a-frame-s-own-colour-set-after-that-frame-was-al
     if ('frame_colors' in meta) {
         const want = meta.frame_colors || {};
         (obj.frames || []).forEach((f, i) => {

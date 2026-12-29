@@ -122,19 +122,8 @@ function positionsFor(renderer, sel) {
             if (!want.has((renderer.positionTypes || [])[i])) out.delete(i);
         }
     }
-    // ...AND WHAT IS NEAR IT. residuesWithin is the renderer's own search, on
-    // a spatial grid it keeps between calls, and it already backs the web app's
-    // Find-interactions button. {near: sel} is that search as a selector, so
-    // "the residues lining this pocket" is one expression rather than a script.
-    //
-    // TWO FLAT KEYS, not one nested object. This was
-    // {within: {of: sel, angstroms: 5}} - a selector inside a wrapper inside a
-    // selector, three levels deep to say one thing - and `angstroms` is nearly
-    // always left at its default anyway.
-    //
-    // ATOM TO ATOM, not centre to centre: a residue counts if any of its atoms
-    // is within the cutoff, side chains included, which is what makes 5 A a
-    // contact shell rather than a rough sphere.
+    // INVARIANT: AND WHAT IS NEAR IT. residuesWithin is the renderer's own search, on
+    // Full note: docs/INCIDENT_HISTORIES.md#mol_config-l125-and-what-is-near-it-residueswithin-is-the-render
     if (sel.near !== undefined) {
         const seed = positionsFor(renderer, sel.near);
         const cut = Number(sel.angstroms !== undefined ? sel.angstroms : 5);
@@ -145,16 +134,8 @@ function positionsFor(renderer, sel) {
         // because "within 5 A of the ligand" that excludes the ligand is a
         // different question and the caller can say {not: ...} for it.
     }
-    // ...AND THE COMPLEMENT, LAST. {not: x} is everything the rest of this
-    // selector matched, minus what x matches - so {not: 'B'} on its own is
-    // every position except chain B's, and {chain: 'A', not: {residues: [1]}}
-    // is chain A without its first residue.
-    //
-    // It composes with the verbs rather than replacing them: hide and show are
-    // OPERATIONS on the visible set and this is an OPERAND. Inverting one is
-    // not the same as inverting the other - resetVisibility() then
-    // hide({not: x}) draws only x, while hide(x) alone leaves whatever else
-    // was already off the screen where it was.
+    // INVARIANT: AND THE COMPLEMENT, LAST. {not: x} is everything the rest of this
+    // Full note: docs/INCIDENT_HISTORIES.md#mol_config-l148-and-the-complement-last-not-x-is-everything-the-
     if (sel.not !== undefined) {
         for (const i of positionsFor(renderer, sel.not)) out.delete(i);
     }
@@ -359,15 +340,8 @@ const isPerspective = (vs) => (vs && typeof vs.ortho === 'number')
 
 const LIGHTEN_FACTOR = 0.25;
 
-// Named color map for common color names
-// Selection indicator. The cartoon plugin has its own copy of the colour
-// (cartoon/geom.js, SELECTION_INK_CSS) because it is a separate file
-// loaded independently; keep the two in step. The WIDTHS differ by design:
-// this style adds to its line width, the cartoon sets an absolute stroke,
-// hence EXTRA here and WIDTH there.
-// Click targets are sized from the tube stroke, but the cartoon draws a
-// ribbon several times wider; without this the fat parts of a helix are
-// not clickable. Kept modest so background clicks still deselect.
+// INVARIANT: Named color map for common color names
+// Full note: docs/INCIDENT_HISTORIES.md#mol_config-l362-named-color-map-for-common-color-names
 const PICK_WIDTH_SCALE = 2.2;
 
 const SELECTION_INK_CSS = 'rgb(255, 190, 0)';
@@ -547,14 +521,8 @@ function lightenColor(color) { return lightenRgb(color, LIGHTEN_FACTOR); }
 function getRainbowColor(value, min, max, colorblind = false, cyclic = false) {
     if (max - min < 1e-6) return lightenColor(hsvToRgb(240, 1.0, 1.0)); // Default to blue
     if (cyclic && !colorblind) {
-        // A ring has no first or last residue, but the ramp does: it runs
-        // out of hue at the C-term and puts blue hard against red exactly
-        // where the backbone closes, drawing a seam the structure does not
-        // have. Going the full circle - blue, cyan, green, yellow, red,
-        // magenta, back to blue - makes the colour as continuous as the
-        // chain. The span is one residue LONGER than the chain so the step
-        // from the last residue round to the first is the same size as
-        // every other step, instead of landing on the same hue twice.
+        // INVARIANT: A ring has no first or last residue, but the ramp does: it runs
+        // Full note: docs/INCIDENT_HISTORIES.md#mol_config-l550-a-ring-has-no-first-or-last-residue-but-the-ramp
         let t = (value - min) / (max - min + 1);
         t = Math.max(0, Math.min(1, t));
         const hue = (240 - 360 * t + 360) % 360;
@@ -648,14 +616,8 @@ const KYTE_DOOLITTLE = {
     HSP: -3.2, CYX: 2.5, CYM: 2.5,
 };
 
-// FIVE BUCKETS, NOT A RAMP. A gradient over twenty residues reads as twenty
-// slightly different colours, which is a picture you cannot name anything in.
-// Buckets you can point at - "the orange ones are the core" - and that is the
-// whole reason to colour by hydropathy rather than by anything else.
-//
-// The ramp is orange to blue, so it survives every kind of colour blindness
-// and there is no second table for it - unlike the chain and rainbow palettes,
-// which are hue wheels and need one.
+// INVARIANT: FIVE BUCKETS, NOT A RAMP. A gradient over twenty residues reads as twenty
+// Full note: docs/INCIDENT_HISTORIES.md#mol_config-l651-five-buckets-not-a-ramp-a-gradient-over-twenty-r
 const HYDROPHOBICITY_BANDS = [
     { min: 3.0, hex: '#f2994a', label: 'very hydrophobic' },
     { min: 1.0, hex: '#f2c94c', label: 'hydrophobic' },
@@ -981,17 +943,8 @@ function normalizeConfig(rawConfig = {}) {
             // renderer's default palette (owned by cartoon/geom.js)
             ss_palette: cfg.color?.ss_palette ?? cfg.ss_palette
         },
-        // 🔴 ONE SWITCH, TWO SPELLINGS, AND THE SAME OBJECT UNDER BOTH.
-        // The panel draws the PAE and whatever else a frame carries, so the
-        // key is `heatmap` - but `pae` is what Python's `view(pae=True)`
-        // sends, what every config a host page has written says, and what a
-        // saved session holds. An unrecognised key here is not an error, it
-        // is a panel that never mounts with nothing thrown, which is the
-        // same reason the markup ids kept their old spellings.
-        //
-        // ALIASED BELOW TO THE SAME OBJECT rather than copied: two fields
-        // that must agree are two fields that can disagree, and this file
-        // has half a dozen entries about exactly that.
+        // INVARIANT: ONE SWITCH, TWO SPELLINGS, AND THE SAME OBJECT UNDER BOTH.
+        // Full note: docs/INCIDENT_HISTORIES.md#mol_config-l984-one-switch-two-spellings-and-the-same-object-und
         heatmap: {
             enabled: cfg.heatmap?.enabled ?? cfg.heatmap
                 ?? cfg.pae?.enabled ?? cfg.pae ?? DEFAULT_CONFIG.heatmap.enabled,
@@ -1015,15 +968,8 @@ function normalizeConfig(rawConfig = {}) {
         }
     };
 
-    // Style-preset keys are passed through ONLY when the caller actually set
-    // one. Substituting a default here would make every value look explicit
-    // to the renderer, which resolves the per-style presets (richardson wants
-    // thickness 0.7, width 2.0, a tinted outline, no cel banding) for exactly
-    // the keys that were left out - so defaulting them silently flattened
-    // richardson into cartoon for any caller who set only `style`.
-    // arrows/pencil/sheet_flat additionally used to be dropped outright:
-    // they were absent from this object, so view(arrows=False) never reached
-    // the renderer at all.
+    // INVARIANT: Style-preset keys are passed through ONLY when the caller actually set
+    // Full note: docs/INCIDENT_HISTORIES.md#mol_config-l1018-style-preset-keys-are-passed-through-only-when-t
     const PRESET_KEYS = ["thickness", "smooth", "highlight", "outline_tint", "width",
                          "arrows", "pencil", "sheet_flat", "fade"];
     // base_plates has ONE global default (on), owned by the renderer -
@@ -1079,14 +1025,8 @@ function normalizeConfig(rawConfig = {}) {
         }
     }
 
-    // ...and the panel's switch answers to its old name as well. THE SAME
-    // OBJECT, not a copy: `config.pae.enabled` is what a host page, a saved
-    // session and this tree's own older readers all say, and an alias that
-    // can drift from what it aliases is worse than no alias. (`pae_size` is
-    // already folded into `heatmap.size` above, so nothing is left to
-    // preserve separately - the block that used to sit here wrote
-    // `normalized.pae.size` and became a TypeError the moment `pae` stopped
-    // being the normalised key.)
+    // INVARIANT: and the panel's switch answers to its old name as well. THE SAME
+    // Full note: docs/INCIDENT_HISTORIES.md#mol_config-l1082-and-the-panel-s-switch-answers-to-its-old-name-a
     normalized.pae = normalized.heatmap;
 
     return normalized;

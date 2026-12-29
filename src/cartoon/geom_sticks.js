@@ -126,15 +126,8 @@ function mergeBondRuns(S) {
         let collarBd = null;
         let collarDir = null;
         let forcedAx = null;
-        // ONLY WHERE THE MITRE CANNOT REACH. A PLANAR four-way - a
-        // haem's iron, a square-planar metal - stands around its own
-        // plane normal and mitres exactly, and must be left alone. It
-        // also passes the collar's own test with full marks, because in
-        // a planar cross the three remaining legs sum to the opposite of
-        // the one left out, so the omitted leg reads as leaving straight
-        // down the axis. Gating on "four legs" alone therefore stole
-        // every planar centre and distorted the iron. The collar is for
-        // centres with NO plane.
+        // INVARIANT: ONLY WHERE THE MITRE CANNOT REACH. A PLANAR four-way - a
+        // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l129-only-where-the-mitre-cannot-reach-a-planar-four-
         let hasPlane = false;
         const cachedJ = (legs.length === 4 && jTopo) ? jTopo.get(atom) : null;
         if (cachedJ) {
@@ -185,14 +178,8 @@ function mergeBondRuns(S) {
             }
         }
         if (legs.length === 4 && !hasPlane && !collarBd) {
-            // WHICH LEG TO LEAVE OUT IS A PROPERTY OF THE MOLECULE, and
-            // has to be decided like one. An IDEAL tetrahedron ties all
-            // four triples at exactly 1, and this runs on ROTATED
-            // coordinates, so picking the numerical maximum let rounding
-            // choose - a different triple per view, and the section
-            // visibly rolled 38 deg as the structure turned. So near-ties
-            // are broken by the bonded atom's own index, which no camera
-            // can change.
+            // INVARIANT: WHICH LEG TO LEAVE OUT IS A PROPERTY OF THE MOLECULE, and
+            // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l188-which-leg-to-leave-out-is-a-property-of-the-mole
             const cand = [];
             for (let k = 0; k < 4; k++) {
                 let sx = 0; let sy = 0; let sz = 0;
@@ -388,16 +375,8 @@ function mergeBondRuns(S) {
             let zs = 0;
             for (const q2 of poly) zs += q2[2];
             let nx = nrm[0]; let ny = nrm[1]; let nz = nrm[2];
-            // A SHEET'S JOINT IS SEEN FROM BOTH SIDES. ax's sign comes
-            // from sign-aligned cross products of the legs, so which way
-            // it points is a property of the leg ORDER, not of the view.
-            // A solid gets away with that because it emits the polygon
-            // twice and the wrong-facing copy is inside the solid; the
-            // sheet emits it once, and then that arbitrary sign decides
-            // whether the junction is lit or sits at bare ambient.
-            // Measured on a flat haem: 10 of 23 joints came out dark -
-            // the triangles and squares visible at the junctions. So
-            // orient it at the eye, the same rule the flat faces use.
+            // INVARIANT: A SHEET'S JOINT IS SEEN FROM BOTH SIDES. ax's sign comes
+            // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l391-a-sheet-s-joint-is-seen-from-both-sides-ax-s-sig
             if (stickIsFlat) {
                 let jx = 0; let jy = 0; let jz = 0;
                 for (const w of pts) { jx += w[0]; jy += w[1]; jz += w[2]; }
@@ -437,14 +416,8 @@ function mergeBondRuns(S) {
                 // geometry's
                 two: stickIsFlat,
                 face: Math.abs(nz),
-                // 🔴 AND A JUNCTION IS STATIONED ONLY WITH THE STICKS IT
-                // WELDS TO - the side chains'. `pts` is what makes the WebGL
-                // port station this plate, and a ligand's junction carries
-                // its faces into the `other` part, which the station table
-                // cannot cover: the table then described more faces than the
-                // prefix held and was refused, taking the trajectory fast
-                // path away from every structure with a ligand in it. Same
-                // rule as the stick faces above, asked of the same flag.
+                // INVARIANT: AND A JUNCTION IS STATIONED ONLY WITH THE STICKS IT
+                // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l440-and-a-junction-is-stationed-only-with-the-sticks
                 pts: (frameProbe && isSidechainAtom(renderer.sidechainMap, atom))
                     ? pts.map((p) => [p[0], p[1], p[2]]) : undefined,
             });
@@ -465,16 +438,8 @@ function mergeBondRuns(S) {
                 ax[2] - d4[2] * d4ax];
             let u4l = len3(u4[0], u4[1], u4[2]);
             if (u4l < 1e-6) {
-                // THE FOURTH LEG LIES ON THE AXIS - which is the whole
-                // point of choosing it, and exactly so on an ideal sp3
-                // centre, so this branch is the NORMAL case and not an
-                // edge one. There is no "ax across the leg" left to roll
-                // onto, so the roll has to come from somewhere else -
-                // and it must be the MOLECULE. A screen axis here keyed
-                // the section to the camera and it rolled 38 deg as the
-                // structure turned (smoke test 13). Take it from a
-                // sibling leg instead: about 109 deg away, so never
-                // parallel, and it turns with the structure.
+                // INVARIANT: THE FOURTH LEG LIES ON THE AXIS - which is the whole
+                // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l468-the-fourth-leg-lies-on-the-axis-which-is-the-who
                 const r = dir[0];
                 const rd = r[0] * d4[0] + r[1] * d4[1] + r[2] * d4[2];
                 u4 = [r[0] - d4[0] * rd, r[1] - d4[1] * rd, r[2] - d4[2] * rd];
@@ -761,16 +726,8 @@ function mergeBondRuns(S) {
                 }
             }
             if (bonds.length < 2) continue;   // no interior station
-            // COMING BACK TO THE START IS NOT THE SAME AS CLOSING ON IT.
-            // A ring hanging off a junction - an imidazole on its CG, a
-            // phenyl on its CG - is walked out of that atom, round, and
-            // back to it, so the walk returns to where it began. But the
-            // atom is a JUNCTION, already solved by the mitre, and
-            // treating the run as closed makes the sweep join there too:
-            // it overwrote the mitre's cut on the two ring legs and left
-            // the third carrying the mitre's, so one junction was built
-            // by two constructions that disagree. It is only closed if
-            // the atom it closes on is a station the sweep may own.
+            // INVARIANT: COMING BACK TO THE START IS NOT THE SAME AS CLOSING ON IT.
+            // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l764-coming-back-to-the-start-is-not-the-same-as-clos
             if (closed && !(legsOf(atoms[0]).length === 2
                 || throughPair.has(atoms[0]))) {
                 closed = false;
@@ -815,20 +772,8 @@ function mergeBondRuns(S) {
                     const vN = crs(T[nB - 1], U[nB - 1]);
                     let a = Math.atan2(dot(vN, w),
                         Math.max(-1, Math.min(1, dot(U[nB - 1], w))));
-                    // A QUARTER TURN IS NOT NOTHING. The square's
-                    // OUTLINE repeats every 90 degrees, but its four
-                    // faces do not - they carry different normals, so a
-                    // section turned a quarter of the way round is lit
-                    // differently all along the bond, and reads as a
-                    // twist however little the silhouette moved.
-                    // Folding the residual to 45 degrees therefore
-                    // threw away up to a quarter turn per run and left
-                    // it in the geometry: across 53 real ligands the
-                    // worst bond twisted 94 degrees, every one of the
-                    // worst ten running from a merged seam to a mitred
-                    // junction. Only the HALF turn is free, because a
-                    // mitred end needs its section on the junction's
-                    // plane and either way round satisfies that.
+                    // INVARIANT: A QUARTER TURN IS NOT NOTHING. The square's
+                    // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l818-a-quarter-turn-is-not-nothing-the-square-s
                     while (a > Math.PI / 2) a -= Math.PI;
                     while (a < -Math.PI / 2) a += Math.PI;
                     // INVARIANT: A FREE START IS NOT A CONSTRAINT, SO TURN THE WHOLE RUN.
@@ -982,32 +927,13 @@ function mergeBondRuns(S) {
                             x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1],
                             z: (p1[2] + p2[2]) / 2,
                             w: bd.w, wA: bd.wA, c: bd.c, flat: true,
-                            // THE DEPTH BIAS, so a consumer that reads
-                            // POSITION out of the depth channel can take
-                            // it back off - see the note where it is
-                            // applied. The 2D pass only sorts on that
-                            // channel, so moving it does not move the
-                            // drawn line; the WebGL2 path unprojects
-                            // from it, and a biased z plants the whole
-                            // contact half an Angstrom toward the eye in
-                            // MODEL space, where it then swings around
-                            // with the structure as the view turns.
+                            // INVARIANT: THE DEPTH BIAS, so a consumer that reads
+                            // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l985-the-depth-bias-so-a-consumer-that-reads
                             zBias: bd.zBias || 0,
                             pA: p1, pB: p2,
                             sel: bd.sel,
-                            // POSITIONAL: the ink pass reads joints[0]
-                            // for the START point and joints[1] for the
-                            // END. Registering only the outer ends left
-                            // the last piece with its outer key in slot
-                            // 0, so it capped at its START - an internal
-                            // cut, showing as a dark tick across the
-                            // contact at some angles.
-                            //
-                            // The two real ends cap; the internal cuts
-                            // get NOTHING. A cap fills the gap an angled
-                            // joint leaves, and a contact is a straight
-                            // line - there is no gap to fill, so a cap
-                            // there is only something extra to see.
+                            // INVARIANT: POSITIONAL: the ink pass reads joints[0]
+                            // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l998-positional-the-ink-pass-reads-joints-0
                             joints: [
                                 k === 0 ? `R${bd.a}` : null,
                                 k === nC - 1 ? `R${bd.b}` : null,
@@ -1133,20 +1059,8 @@ function drawSticks(ctx) {
         const useSide = (onSide / slab.hW) > (onFace / slab.hT);
         if (useSide) { nx = ux; ny = uy; nz = uz; }
         const sgn = (dx * nx + dy * ny + dz * nz) >= 0 ? 1 : -1;
-        // HOW FAR OUT THAT SURFACE IS, and no further: the stick's AXIS
-        // lands on it so its box straddles it and the two solids merge with
-        // no seam. Clearing the stick's own half-width as well would set
-        // them apart and leave a visible joint - and the overlap costs
-        // nothing, for the reason the ligand junctions already rely on:
-        // where two boxes interpenetrate the hidden-line pass removes
-        // whatever is inside. What mattered was starting at the SURFACE
-        // rather than at the centre, which is what stopped a side chain
-        // sitting half inside the ribbon with no correct paint order.
-        //
-        // A face sits at the half-THICKNESS, a side at the half-WIDTH -
-        // which on a strand is three times further out, so reading the
-        // wrong one would plant the cutting plane inside the ribbon or well
-        // outside it.
+        // INVARIANT: HOW FAR OUT THAT SURFACE IS, and no further: the stick's AXIS
+        // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l1136-how-far-out-that-surface-is-and-no-further-the-s
         const off = useSide ? slab.hW : slab.hT;
         // WHERE THE RAY LEAVES THE SLAB ALTOGETHER, which is the surface it
         // was cut against OR the end of this residue's slice, whichever
@@ -1182,19 +1096,8 @@ function drawSticks(ctx) {
         }
     }
 
-    // THE STICK SECTION'S THICKNESS, resolved here because two passes need
-    // it: the box builder far below, and the side-chain cut in the loop
-    // that follows, which has to know how far its corners will travel
-    // before it agrees to make the cut. See the long note at the box
-    // builder for why a stick stops thickening before the ribbon does.
-    // ...AS THE READER ASKED. This rule asks whether the value is EXACTLY
-    // zero - plain cartoon saying "flat is the look" - and the GPU's floor
-    // made that false, giving every side chain the ligand's own 0.5: fat 3D
-    // side chains in flat ribbons. One helper, so the two stick rules cannot
-    // read different numbers.
-    // ...and the half-width beside it. Both come from module scope, where
-    // cartoon/paintgl.js can ask the same question: it has to know when the
-    // flat decision below changes under a zoom.
+    // INVARIANT: THE STICK SECTION'S THICKNESS, resolved here because two passes need
+    // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l1185-the-stick-section-s-thickness-resolved-here-beca
     const stickHW = STICK_HW;
     const stickHT = stickHalfThickness(renderer);
     // THE CONTACT'S OWN SECTION. Its width is CONTACT_WIDTH, in Angstrom,
@@ -1212,34 +1115,11 @@ function drawSticks(ctx) {
     // and its radius is its own, not the ribbon's thickness control.
     const contactR = CONTACT_WIDTH / 2;
     const contactHT = contactR;
-    // A CONTACT IS A FLAT BRIGHT STROKE. That is the default and it is a
-    // deliberate one: a contact is annotation OVER the picture, not part of
-    // it, and anything with a lit surface and an outline reads as part of
-    // it however carefully it is attached.
-    //
-    // Drawing it as a solid was tried - a box, then a cylinder, both
-    // attached the way a side chain is, with each end's section cut into
-    // the ribbon's own plane so it lies in the surface. The attachment is
-    // the good part of that and the machinery for it is still here, behind
-    // this flag, because it is the section that was wrong rather than the
-    // join. Set cartoonContactBoxes = true for the solid, and
-    // cartoonContactSides for its section: 4 is a square rod, 10 a
-    // cylinder. Both are painted unlit, one flat colour.
+    // INVARIANT: A CONTACT IS A FLAT BRIGHT STROKE. That is the default and it is a
+    // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l1215-a-contact-is-a-flat-bright-stroke-that-is-the-de
     const contactBoxes = renderer.cartoonContactBoxes === true;
-    // ROUND, not square. A contact is a tie between two residues rather than
-    // a piece of chemistry, and a square rod reads as the latter - the flat
-    // faces catch the light in bands and the corners give it an orientation
-    // it has no business having. A tube has neither: it is the same solid
-    // from every side, which is what an annotation that happens to be three
-    // dimensional should be. It attaches exactly as the square did - the
-    // ring rolls onto the ribbon's face and its section is cut into that
-    // plane, so the end lies in the surface as an ELLIPSE instead of a
-    // square, which is the same connection and a quieter join.
-    //
-    // 10 facets: at a contact's width on screen the silhouette is smooth
-    // by 8, and the outline pass puts ink on exactly the two rails that
-    // are the silhouette, so the facet count costs geometry and nothing
-    // else. Set cartoonContactSides to 4 for the square.
+    // INVARIANT: ROUND, not square. A contact is a tie between two residues rather than
+    // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l1229-round-not-square-a-contact-is-a-tie-between-two-
     const contactSides = Math.max(3, Math.min(24,
         renderer.cartoonContactSides || 10));
 
@@ -1327,20 +1207,8 @@ function drawSticks(ctx) {
                     const dl = len3(dx, dy, dz) || 1;
                     const dn = Math.abs((dx * face.n[0] + dy * face.n[1]
                         + dz * face.n[2]) / dl);
-                    // THE CORNERS MUST NOT TRAVEL PAST THE BOND. Each one
-                    // slides along the bond by (its distance from the
-                    // plane)/dn, so the section stretches by 1/dn - and a
-                    // cut that carries a corner beyond the far atom is no
-                    // longer a slice of THIS bond at all. Choosing the
-                    // right surface above already bounds dn well away from
-                    // zero (worst 0.101 over the corpus, against 0.0004
-                    // when the face was assumed); this is the backstop for
-                    // the residual, and it is expressed in the quantity
-                    // that actually breaks rather than as an angle.
-                    //
-                    // The plane sits `off` out from the CA and the section
-                    // reaches half its own thickness either side of that,
-                    // so the furthest corner is (off + halfThick)/dn.
+                    // INVARIANT: THE CORNERS MUST NOT TRAVEL PAST THE BOND. Each one
+                    // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l1330-the-corners-must-not-travel-past-the-bond-each-o
                     const off = len3(face.x - (a1 ? v2.x : v1.x),
                         face.y - (a1 ? v2.y : v1.y),
                         face.z - (a1 ? v2.z : v1.z));
@@ -1372,19 +1240,8 @@ function drawSticks(ctx) {
                 v2 = { x: v2.x - ux * tb * k, y: v2.y - uy * tb * k,
                     z: v2.z - uz * tb * k };
             }
-            // ...AND THEN IT ATTACHES THE WAY A SIDE CHAIN DOES. The crop
-            // above puts each end ON the surface, which stops the two
-            // solids interpenetrating; what it cannot do is make the end
-            // look like it belongs there, because a perpendicular cut
-            // across a bond that meets the ribbon obliquely is a square
-            // standing on a slope. The same surfaces the crop just found
-            // are handed on as roll planes, so each end's section is rolled
-            // onto the ribbon's own face and sliced into its plane - the
-            // side chain's "square that lies on the backbone", at both ends
-            // instead of one.
-            //
-            // A contact is the only bond that can need this at BOTH ends,
-            // which is why the roll data is a pair.
+            // INVARIANT: AND THEN IT ATTACHES THE WAY A SIDE CHAIN DOES. The crop
+            // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l1375-and-then-it-attaches-the-way-a-side-chain-does-t
             if (contactBoxes) {
                 const setRoll = (e, endIdx, p, other) => {
                     if (!e || !e.n) return;
@@ -1398,15 +1255,8 @@ function drawSticks(ctx) {
                     // the same backstop the side chain uses: a corner must
                     // not travel past the far end of the bond
                     const offr = len3(e.x - p.x, e.y - p.y, e.z - p.z);
-                    // ...AND THE SECTION'S CENTRE MUST BARELY MOVE. The end
-                    // has already been cropped ONTO this surface, so the
-                    // slice should only tilt the square, not slide it: the
-                    // centre travels ((plane - end).n)/dn, and where that is
-                    // more than the crop itself the two disagree about where
-                    // the surface is and the cut is not a slice of this bond
-                    // any more. Measured at 150 degrees off the face normal,
-                    // where it reached -1.29 A of "crop" on a slab 1.1 A
-                    // thick - backwards, and further than the slab is deep.
+                    // INVARIANT: AND THE SECTION'S CENTRE MUST BARELY MOVE. The end
+                    // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l1401-and-the-section-s-centre-must-barely-move-the-en
                     const slide = ((e.x - p.x) * e.n[0] + (e.y - p.y) * e.n[1]
                         + (e.z - p.z) * e.n[2]) / (dnr || 1);
                     scRollFlush[endIdx] = dnr >= SC_FLUSH_EPS
@@ -1462,14 +1312,8 @@ function drawSticks(ctx) {
                 || (A[1] < -m2 && B[1] < -m2)
                 || (A[1] > displayHeight + m2 && B[1] > displayHeight + m2)) continue;
         }
-        // pA/pB keep the FULL projected points ([x, y, z, pe]) alongside the
-        // flattened screen coords, because the ink pass needs the
-        // perspective attribute to occlusion-test against these - see the
-        // 'line'/'dot' occluder branches.
-        // Selected? Generic prims (ligand atoms and their bonds, contacts,
-        // explicit bonds, lone dots) are not ribbon pieces, so they carry no
-        // ink curves - without this a selected ligand showed no outline at
-        // all while the backbone around it did.
+        // INVARIANT: pA/pB keep the FULL projected points ([x, y, z, pe]) alongside the
+        // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l1465-pa-pb-keep-the-full-projected-points-x-y-z-pe-al
         const segSel = !!(selInk
             && (selInk.has(seg.idx1) || selInk.has(seg.idx2)));
         if (seg.idx1 === seg.idx2) {
@@ -1494,15 +1338,8 @@ function drawSticks(ctx) {
         } else {
             bondList.push({
                 a: seg.idx1, b: seg.idx2, A, B, w: wpx, wA: wAng, c: col,
-                // WHERE THE TWO ENDS ARE DIFFERENT ELEMENTS, what each half
-                // should be. The box is cut at its middle and painted from
-                // this - see the K loop in stickBox.
-                //
-                // OFF THE COLOUR ARRAY THIS RENDER WAS GIVEN, never off the
-                // renderer: colour arrays are cached, and a half-colour list
-                // held separately gets served beside a DIFFERENT segment
-                // list - the halves then land on whatever bond now sits at
-                // that index, and carbon bonds come out red.
+                // INVARIANT: WHERE THE TWO ENDS ARE DIFFERENT ELEMENTS, what each half
+                // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l1497-where-the-two-ends-are-different-elements-what-e
                 halfC: (colors && colors.halves && colors.halves[s]) || null,
                 ci: segCi,
                 // A CONTACT IS A BOX NOW, not a flat stroke - see the roll
@@ -1651,19 +1488,8 @@ function drawSticks(ctx) {
             sy = e1y * ch + e2y * sh;
             sz = e1z * ch + e2z * sh;
         }
-        // ...and if there are no neighbours to read - an isolated bond -
-        // there is nothing in the neighbourhood to read a roll from. A
-        // section still has to be rolled SOMEHOW, and the one thing that
-        // must not decide it is the view: a square has only four-fold
-        // symmetry, so a roll taken off a screen axis stays put while the
-        // structure turns under it, and the rod visibly refuses to rotate.
-        // Measured on a lone centred bond: 34 degrees of drift across 16
-        // viewing angles.
-        //
-        // So the choice is made in MODEL space, where the molecule sits
-        // still, and carried into view space by the same rotation that put
-        // the coordinates there. Any fixed axis will do as the seed - what
-        // matters is only that it is fixed in the MOLECULE.
+        // INVARIANT: and if there are no neighbours to read - an isolated bond -
+        // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l1654-and-if-there-are-no-neighbours-to-read-an-isolat
         const R3 = vs && vs.rotation;
         let modelRoll = null;
         if (R3 && renderer.coords) {
@@ -1692,16 +1518,8 @@ function drawSticks(ctx) {
                 }
             }
         }
-        // Each fallback is a direction the MOLECULE supplies, so it turns
-        // with the structure: a neighbour first, then the line back to the
-        // centre of the view volume. The axis triple at the end is fixed in
-        // VIEW space and so does not - but by then the bond has no
-        // neighbours and no offset from the centre, and a lone rod on the
-        // axis looks the same whichever way its square is rolled.
-        // Either end's surface will do as the SEED: it only sets which way
-        // the square is rolled along the whole bond, and each end is then
-        // cut into its own plane on top of that. End 0 first so a side
-        // chain, which only ever has one, is unchanged.
+        // INVARIANT: Each fallback is a direction the MOLECULE supplies, so it turns
+        // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l1695-each-fallback-is-a-direction-the-molecule-suppli
         const rn = bd.rollN && (bd.rollN[0] || bd.rollN[1]);
         const u = (rn && perp(rn[0], rn[1], rn[2]))
             || perp(sx, sy, sz)
@@ -1767,15 +1585,8 @@ function drawSticks(ctx) {
             tx * uu[1] - ty * uu[0]];
         const v0 = vOf(u0);           // vOf(fr.u) is fr.v, so an unmitred
         const v1 = vOf(u1);           // end reproduces the old frame exactly
-        // segC: the colour for THIS sub-segment. A box is already cut into
-        // K pieces that SHARE their sections - that is how twist is handled
-        // - so giving the pieces different colours cuts a bond in two
-        // without cutting the solid: no second box, no abutting caps, no
-        // seam to ink, and nothing added to any graph. It is the machinery
-        // that was already here.
-        // THE SECTION TABLES ARE THE BOND'S, not the segment's - bSides
-        // does not change between a bond's pieces - so they are looked up
-        // once here rather than once per emitSeg call.
+        // INVARIANT: segC: the colour for THIS sub-segment. A box is already cut into
+        // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l1770-segc-the-colour-for-this-sub-segment-a-box-is-al
         const RT = ringTables(bSides);
         const SF = bFlat ? STICK_FACES_FLAT : RT.faces;
         const emitSeg = (secA, secB, firstSeg, lastSeg, segC) => {
@@ -1835,17 +1646,8 @@ function drawSticks(ctx) {
             const em = len3(ex, ey, ez) || 1;
             ex /= em; ey /= em; ez /= em;
         }
-        // ONE NORMAL PER FACE, taken from the face's own corners rather
-        // than from the box's axes. A mitred end is an OBLIQUE cut, so its
-        // outward normal is the mitre plane's, not the bond axis: culling
-        // and lighting it as though it faced along the bond drops it at the
-        // wrong angles, which shows as a hole where the junction should be.
-        // The cross product of the diagonals also copes with a face that is
-        // slightly non-planar, which a twisted box has.
-        // the mean of all eight, which is inside any convex solid; the
-        // midpoint of two opposite corners is not, once an end is cut
-        // obliquely, and a centre outside the box flips some of its
-        // normals inward
+        // INVARIANT: ONE NORMAL PER FACE, taken from the face's own corners rather
+        // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l1838-one-normal-per-face-taken-from-the-face-s-own-co
         const cx3 = swx / W.length;
         const cy3 = swy / W.length;
         const cz3 = swz / W.length;
@@ -1863,17 +1665,8 @@ function drawSticks(ctx) {
         const l = SEG_SCRATCH_L;
         for (let fj = 0; fj < SF.length; fj++) {
             const f = SF[fj];
-            // NEWELL, over however many corners the face has. A tube's
-            // caps are n-gons, and the two-diagonal cross product is only
-            // the quad's special case of this - it reads f.q[3] and there
-            // may not be one. Newell is also the right answer for a
-            // non-planar face, which a twisted side facet is.
-            // THE FACE'S CORNERS ARE INDICES INTO W, so they are read
-            // through f.q rather than gathered into an array of their own:
-            // `f.q.map((vi) => W[vi])` built a closure and a four-slot array
-            // for every face of every segment, and the three loops below are
-            // the only readers. (`p0`/`p1` stood here, declared and never
-            // used.)
+            // INVARIANT: NEWELL, over however many corners the face has. A tube's
+            // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l1866-newell-over-however-many-corners-the-face-has-a-
             const fq2 = f.q;
             const FL = fq2.length;
             let nx2 = 0; let ny2 = 0; let nz2 = 0;
@@ -1908,15 +1701,8 @@ function drawSticks(ctx) {
                     nx2 = -nx2; ny2 = -ny2; nz2 = -nz2;
                 }
             }
-            // A TWISTED BOX HAS NON-PLANAR SIDES. Once an end is rolled onto
-            // its junction's plane the bond turns along its length, and a
-            // side face is then a ruled surface, not a flat quad: it can
-            // face the eye down one half and away down the other. Culling
-            // it on the averaged normal alone throws the whole face away
-            // and takes the visible half with it. So the face is kept if
-            // EITHER of its triangles faces the eye, while the averaged
-            // normal - which is what the surface does on the whole - still
-            // decides how the face is lit and how squarely it reads.
+            // INVARIANT: A TWISTED BOX HAS NON-PLANAR SIDES. Once an end is rolled onto
+            // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l1911-a-twisted-box-has-non-planar-sides-once-an-end-i
             let best = nx2 * ex + ny2 * ey + nz2 * ez;
             // THE FAN, WALKED RATHER THAN BUILT. This was a list of
             // three-corner arrays, destructured back apart one line later,
@@ -1951,19 +1737,8 @@ function drawSticks(ctx) {
             free1: lastSeg && (boxDeg.get(bd.b) || 0) === 1,
             gs0: Math.min(bd.a, bd.b),
         };
-        // ONE PRIMITIVE PER FACE, not per box. Prims carry a single depth
-        // key and are painted in that order, and a whole box is far too big
-        // to have one: where two boxes overlap at an atom their ends
-        // interleave, so sorting by box paints a surface that is behind
-        // over one in front. Measured on a real heme, 3.3% of the pixels
-        // where sticks overlap had a farther face painted last - which is
-        // seen as a chunk of the stick missing. A face is small and flat,
-        // so its own centroid depth is an honest key.
-        //
-        // Every face is emitted, including the ones turned away. They are
-        // not painted, but they belong in the occluder sets: the cap faces
-        // at a shared atom are what hides the neighbouring box's buried
-        // edges.
+        // INVARIANT: ONE PRIMITIVE PER FACE, not per box. Prims carry a single depth
+        // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l1954-one-primitive-per-face-not-per-box-prims-carry-a
         for (let fi = 0; fi < SF.length; fi++) {
             const f = SF[fi];
             // INVARIANT: A CAP IS INTERIOR EXACTLY WHEN ITS END WAS CUT.
@@ -1974,16 +1749,8 @@ function drawSticks(ctx) {
             const capRolled = capEnd >= 0 && !!(bd.rollN && bd.rollN[capEnd]);
             const capFlush = capEnd >= 0 && !!(bd.rollFlush && bd.rollFlush[capEnd]);
             const scEnd = capRolled && !capFlush;
-            // THE BASE: the square that lies flat on the backbone, at the
-            // end of the side chain that was cut into the ribbon's own
-            // plane. It is a real face and is painted; what it does not get
-            // is a RING OF INK around it. A side chain is part of the
-            // residue, not an object standing on it, and an inked ring says
-            // the opposite - it draws the join as a seam. Dropping it also
-            // makes the one thing that can go wrong there far less visible:
-            // where the box pokes a little through the ribbon surface, an
-            // untraced edge reads as nothing much and an inked one reads as
-            // a mistake.
+            // INVARIANT: THE BASE: the square that lies flat on the backbone, at the
+            // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l1977-the-base-the-square-that-lies-flat-on-the-backbo
             const scBase = capFlush;
             const buried = scEnd || (f.ax === 2
                 && (f.sgn < 0 ? (!firstSeg || !!bd.cut0)
@@ -2005,16 +1772,8 @@ function drawSticks(ctx) {
                 kind: 'stickFace',
                 q: fq,
                 z: zf,
-                // 🔴 IS THIS BOND PART OF A SIDE CHAIN? Asked of BOTH ends,
-                // which is the whole subtlety: the CA-CB bond has one end in
-                // the side-chain map and one on the backbone, and a consumer
-                // classifying by `gs0` - which is min(a, b), the CA - reads it
-                // as backbone while the CB-CG bond beside it reads as side
-                // chain. Those two share a welded face, and splitting the mesh
-                // on that classification broke 50 of 702 welds on 4HHB: the
-                // doubled lines the weld exists to remove, at every
-                // attachment. Only the drawing knows which bonds it drew for a
-                // side chain, so it says so here.
+                // INVARIANT: IS THIS BOND PART OF A SIDE CHAIN? Asked of BOTH ends,
+                // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l2008-is-this-bond-part-of-a-side-chain-asked-of-both-
                 sc: bondSc,
                 // painted as one flat colour - see rgbCss in the fill
                 unlit: !!bd.unlit,
@@ -2029,17 +1788,8 @@ function drawSticks(ctx) {
                 half: segC ? (segC === (bd.halfC && bd.halfC.a) ? 1 : 2) : 0,
                 key: o[fi],
                 nl: l[fi],
-                // DOUBLE-SIDED, and a consumer has to be told. At zero
-                // thickness the box collapses to ONE quad with nothing
-                // behind it (STICK_FACES_FLAT), and the rule above is
-                // `orient it at the eye` - which is a per-VIEW decision.
-                // A consumer that keeps the geometry and re-lights it from
-                // a new angle (the WebGL2 port) must redo that, or it
-                // lights the face from wherever the camera was when the
-                // prims were taken and back-face culls it the moment the
-                // model turns - every side chain vanishing as it goes
-                // round. Absent on a solid stick, where each face has a
-                // real outward direction.
+                // INVARIANT: DOUBLE-SIDED, and a consumer has to be told. At zero
+                // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l2032-double-sided-and-a-consumer-has-to-be-told-at-ze
                 two: !!f.two,
                 // ...and a consumer that re-derives the outline needs to
                 // know which face this is; see baseInk below
@@ -2054,19 +1804,8 @@ function drawSticks(ctx) {
             });
         }
 
-        // INK: THE SILHOUETTE, AND NOTHING ELSE. An edge is drawn only
-        // where one of the two faces meeting along it faces the viewer and
-        // the other does not. An interior crease - both faces visible, the
-        // edge you see running along a stick - fails that test by
-        // construction, so no line can ever cross a face. There is no
-        // fallback branch here for foreshortened bonds: when a bond points
-        // at the viewer the test simply yields fewer edges, which is right,
-        // because there is less outline to draw.
-        //
-        // Cap rings are dropped at any atom that carries another bond:
-        // there the ring is inside the neighbouring box, and inking it is
-        // exactly the line ruled across the stick that this whole rewrite
-        // is about.
+        // INVARIANT: INK: THE SILHOUETTE, AND NOTHING ELSE. An edge is drawn only
+        // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l2057-ink-the-silhouette-and-nothing-else-an-edge-is-d
         if (inkKept) {
             const front = SF.map((f, fi) => o[fi] > 0);
             // Set renderer._stickProbe = [] before a render to collect each
@@ -2197,15 +1936,8 @@ function drawSticks(ctx) {
         };
         const secA = bd.cut0 || flushCut(0) || squareAt(va.x, va.y, va.z, u0);
         const secB = cut1 || flushCut(1) || squareAt(vb.x, vb.y, vb.z, u1);
-        // THE TURN IS READ OFF THE SECTIONS, NOT OFF THE ROLLS. Where an end
-        // is cut by a junction its corners come from the corner solve, and
-        // the roll is only the axis that solve was built on - at an oblique
-        // cut the two are not the same, and the roll angle can read as
-        // nothing while the corners are most of a quarter turn apart. Since
-        // it is the CORNERS that the side faces connect, and the corners the
-        // eye sees, the section is asked directly: corners 0 and 1 are the
-        // +u pair, so their midpoint marks that face, and the angle between
-        // those marks across the bond is the turn to be shared out.
+        // INVARIANT: THE TURN IS READ OFF THE SECTIONS, NOT OFF THE ROLLS. Where an end
+        // Full note: docs/INCIDENT_HISTORIES.md#geom_sticks-l2200-the-turn-is-read-off-the-sections-not-off-the-ro
         const faceMark = (sec) => {
             let cx3 = 0; let cy3 = 0; let cz3 = 0;
             for (const q of sec) { cx3 += q[0]; cy3 += q[1]; cz3 += q[2]; }

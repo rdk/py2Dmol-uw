@@ -8542,3 +8542,1747 @@ The span is finite here - the caller passes the next object's
 offset, or the base count for the last - so this is a count, not
 a guess.
 ```
+
+
+<a id="mol-l152-richardson-is-the-cartoon-draw-path-with-a-per-s"></a>
+### `src/core/mol.js` (around line 152)
+
+```text
+// Richardson is the cartoon draw path with a per-SS profile preset.
+// ...set properly a few lines down, once stylePreset is resolved.
+// It used to be decided HERE, by whether the config NAMED the
+// preset - while stylePreset below defaults to richardson when it
+// does not. So a viewer built with style:'cartoon' and no preset
+// reported stylePreset 'richardson' and drew none of it: every
+// fallback in this constructor asks cartoonRichardson, and it was
+// false. py2Dmol.view(style='cartoon') has never been Richardson.
+```
+
+<a id="mol-l839-the-default-is-built-once-per-shape-not-once-per"></a>
+### `src/core/mol.js` (around line 839)
+
+```text
+// 🔴 THE DEFAULT IS BUILT ONCE PER SHAPE, NOT ONCE PER FRAME. A
+// field the frames do not carry - position_elements on a CA-only
+// trajectory, say - took a fresh n-element array on every step, so
+// its contents never changed and its IDENTITY changed every time.
+// That is an allocation a frame, and it defeats every cache that
+// asks "is this the same data?" the cheap way: the segment colour
+// key compared six arrays by identity and one of them was new each
+// step, so the key never matched once.
+//
+// Cached per field and per length, and only for the DEFAULT - a
+// real array is passed through exactly as before.
+```
+
+<a id="mol-l872-the-ribbon-trace-is-not-dropped-here-and-it-used"></a>
+### `src/core/mol.js` (around line 872)
+
+```text
+// 🔴 THE RIBBON TRACE IS NOT DROPPED HERE, and it used to be.
+//
+// The reasoning looked sound - the trace is a curve through these
+// segments, so it goes stale with them - and it broke the thing it
+// was protecting: toggling Cyclic invalidates AFTER the rebuild
+// that would have refilled it, so the trace went to null and
+// nothing ever asked for another. The selection went back to
+// chording every helix and stayed that way.
+//
+// It does not need dropping. A cartoon BUILD refills it, and a
+// build happens exactly when the ribbon changes - that is what the
+// mesh signature is for, and it is deliberately generous. Between
+// two builds the ribbon is the same ribbon.
+```
+
+<a id="mol-l1252-a-2d-canvas-is-a-2d-canvas-the-screen-s-or-an-ex"></a>
+### `src/core/mol.js` (around line 1252)
+
+```text
+// A 2D CANVAS IS A 2D CANVAS, the screen's or an export's. It used
+// to insist on the screen one, which is why Capture was always the
+// 2D drawing however the viewer was drawn: saveImage renders into a
+// canvas of its own at k times the size, and that is a display of
+// k times the density as far as this stage is concerned. An SVG
+// context is still refused - there is no vector to hand back from a
+// raster - and so is a buffer the driver will not make that big,
+// which the GPU module checks for itself.
+```
+
+<a id="mol-l1665-and-no-wider-than-it-has-to-be-every-depth-bias-"></a>
+### `src/core/mol.js` (around line 1665)
+
+```text
+// ...AND NO WIDER THAN IT HAS TO BE. Every depth bias in both
+// shaders - the outline's, the tube's skirt and caps - is a
+// constant in NDC, so widening the range makes each of them stand
+// for a LARGER distance in Angstrom. Measured on 1TIM + 1UBQ with
+// a range 20% too wide: the cartoon's outline lost to the tube
+// behind it over a fifth of the pixels where the two overlap.
+// maxExtent is already the bounding radius of what is drawn; the
+// margin covers a capsule's bulge and a ribbon's thickness.
+```
+
+<a id="mol-l1738-which-segments-are-drawn-and-in-no-particular-or"></a>
+### `src/core/mol.js` (around line 1738)
+
+```text
+// WHICH SEGMENTS ARE DRAWN - and in no particular order, which is
+// the whole point of being here. The 2D pass sorts this list back
+// to front because its painter has nothing else to resolve overlap
+// with; the GPU has a depth buffer.
+//
+// KEPT BETWEEN FRAMES. The answer depends on the mask and the
+// segment list and on nothing else - not on the view - so turning
+// the model does not change it. Rescanning anyway cost 2.5 ms of a
+// 20 ms frame at 320,000 positions.
+//
+// Pointer comparison is exact here: core/mol.js only ever
+// ASSIGNS visiblePositions (null, a new Set, or a freshly combined
+// one) and rebuilds segmentIndices into a new array. Neither is
+// edited in place, so an unchanged pointer is an unchanged answer.
+```
+
+<a id="mol-l1986-and-the-context-when-there-is-one-this-asked-fro"></a>
+### `src/core/mol.js` (around line 1986)
+
+```text
+// 🔴 AND THE CONTEXT, WHEN THERE IS ONE. This asked from STATE
+// alone, and the comment beside it said being wrong costs a
+// repaint and never a wrong picture - which was true while the
+// answer only chose WHEN to do work. It also gates the CPU
+// occlusion pass, and that is work the fallback NEEDS: an SVG
+// export refuses the GPU (see _gpuWillTake) but this said yes, so
+// the shadows were never computed and the vector came out flat.
+// gpu + tube + svg, reported as "the shadow is lost".
+```
+
+<a id="mol-l2483-and-the-container-wired-to-it-the-canvas-the-con"></a>
+### `src/core/mol.js` (around line 2483)
+
+```text
+// ...and the container wired to it: the canvas, the controls, the data
+// the page arrived with, and the public API. See parts/ui.js.
+//
+// TWO WIRERS, CHOSEN BY THE CONFIG AND NEVER BY WHAT HAPPENS TO BE LOADED.
+// parts/ui.js expects the notebook's markup - forty-two controls it looks
+// up by id - and parts/embed.js expects a bare canvas. A page that asks for
+// the embed and did not load it gets a clear error here, not the panel
+// wirer reaching for controls that are not there.
+```
+
+<a id="mol_config-l125-and-what-is-near-it-residueswithin-is-the-render"></a>
+### `src/core/mol_config.js` (around line 125)
+
+```text
+// ...AND WHAT IS NEAR IT. residuesWithin is the renderer's own search, on
+// a spatial grid it keeps between calls, and it already backs the web app's
+// Find-interactions button. {near: sel} is that search as a selector, so
+// "the residues lining this pocket" is one expression rather than a script.
+//
+// TWO FLAT KEYS, not one nested object. This was
+// {within: {of: sel, angstroms: 5}} - a selector inside a wrapper inside a
+// selector, three levels deep to say one thing - and `angstroms` is nearly
+// always left at its default anyway.
+//
+// ATOM TO ATOM, not centre to centre: a residue counts if any of its atoms
+// is within the cutoff, side chains included, which is what makes 5 A a
+// contact shell rather than a rough sphere.
+```
+
+<a id="mol_config-l148-and-the-complement-last-not-x-is-everything-the-"></a>
+### `src/core/mol_config.js` (around line 148)
+
+```text
+// ...AND THE COMPLEMENT, LAST. {not: x} is everything the rest of this
+// selector matched, minus what x matches - so {not: 'B'} on its own is
+// every position except chain B's, and {chain: 'A', not: {residues: [1]}}
+// is chain A without its first residue.
+//
+// It composes with the verbs rather than replacing them: hide and show are
+// OPERATIONS on the visible set and this is an OPERAND. Inverting one is
+// not the same as inverting the other - resetVisibility() then
+// hide({not: x}) draws only x, while hide(x) alone leaves whatever else
+// was already off the screen where it was.
+```
+
+<a id="mol_config-l362-named-color-map-for-common-color-names"></a>
+### `src/core/mol_config.js` (around line 362)
+
+```text
+// Named color map for common color names
+// Selection indicator. The cartoon plugin has its own copy of the colour
+// (cartoon/geom.js, SELECTION_INK_CSS) because it is a separate file
+// loaded independently; keep the two in step. The WIDTHS differ by design:
+// this style adds to its line width, the cartoon sets an absolute stroke,
+// hence EXTRA here and WIDTH there.
+// Click targets are sized from the tube stroke, but the cartoon draws a
+// ribbon several times wider; without this the fat parts of a helix are
+// not clickable. Kept modest so background clicks still deselect.
+```
+
+<a id="mol_config-l550-a-ring-has-no-first-or-last-residue-but-the-ramp"></a>
+### `src/core/mol_config.js` (around line 550)
+
+```text
+// A ring has no first or last residue, but the ramp does: it runs
+// out of hue at the C-term and puts blue hard against red exactly
+// where the backbone closes, drawing a seam the structure does not
+// have. Going the full circle - blue, cyan, green, yellow, red,
+// magenta, back to blue - makes the colour as continuous as the
+// chain. The span is one residue LONGER than the chain so the step
+// from the last residue round to the first is the same size as
+// every other step, instead of landing on the same hue twice.
+```
+
+<a id="mol_config-l651-five-buckets-not-a-ramp-a-gradient-over-twenty-r"></a>
+### `src/core/mol_config.js` (around line 651)
+
+```text
+// FIVE BUCKETS, NOT A RAMP. A gradient over twenty residues reads as twenty
+// slightly different colours, which is a picture you cannot name anything in.
+// Buckets you can point at - "the orange ones are the core" - and that is the
+// whole reason to colour by hydropathy rather than by anything else.
+//
+// The ramp is orange to blue, so it survives every kind of colour blindness
+// and there is no second table for it - unlike the chain and rainbow palettes,
+// which are hue wheels and need one.
+```
+
+<a id="mol_config-l984-one-switch-two-spellings-and-the-same-object-und"></a>
+### `src/core/mol_config.js` (around line 984)
+
+```text
+// 🔴 ONE SWITCH, TWO SPELLINGS, AND THE SAME OBJECT UNDER BOTH.
+// The panel draws the PAE and whatever else a frame carries, so the
+// key is `heatmap` - but `pae` is what Python's `view(pae=True)`
+// sends, what every config a host page has written says, and what a
+// saved session holds. An unrecognised key here is not an error, it
+// is a panel that never mounts with nothing thrown, which is the
+// same reason the markup ids kept their old spellings.
+//
+// ALIASED BELOW TO THE SAME OBJECT rather than copied: two fields
+// that must agree are two fields that can disagree, and this file
+// has half a dozen entries about exactly that.
+```
+
+<a id="mol_config-l1018-style-preset-keys-are-passed-through-only-when-t"></a>
+### `src/core/mol_config.js` (around line 1018)
+
+```text
+// Style-preset keys are passed through ONLY when the caller actually set
+// one. Substituting a default here would make every value look explicit
+// to the renderer, which resolves the per-style presets (richardson wants
+// thickness 0.7, width 2.0, a tinted outline, no cel banding) for exactly
+// the keys that were left out - so defaulting them silently flattened
+// richardson into cartoon for any caller who set only `style`.
+// arrows/pencil/sheet_flat additionally used to be dropped outright:
+// they were absent from this object, so view(arrows=False) never reached
+// the renderer at all.
+```
+
+<a id="mol_config-l1082-and-the-panel-s-switch-answers-to-its-old-name-a"></a>
+### `src/core/mol_config.js` (around line 1082)
+
+```text
+// ...and the panel's switch answers to its old name as well. THE SAME
+// OBJECT, not a copy: `config.pae.enabled` is what a host page, a saved
+// session and this tree's own older readers all say, and an alias that
+// can drift from what it aliases is worse than no alias. (`pae_size` is
+// already folded into `heatmap.size` above, so nothing is left to
+// preserve separately - the block that used to sit here wrote
+// `normalized.pae.size` and became a TypeError the moment `pae` stopped
+// being the normalised key.)
+```
+
+<a id="geom-l23-length-of-a-vector-which-is-not-what-math-hypot-"></a>
+### `src/cartoon/geom.js` (around line 23)
+
+```text
+// LENGTH OF A VECTOR, WHICH IS NOT WHAT `Math.hypot` IS FOR. That builtin
+// exists to survive arguments whose squares overflow or underflow a double,
+// and it pays for that with a compensated summation. Nothing here is ever
+// near 1e154: these are Angstroms and unit normals, and their squares live
+// around 1e4. Measured over two million random triples in a 200A box the two
+// answers differ 37.5% of the time, by at most 4.4e-16 relative - and ZERO of
+// those differences survive `Math.fround`, which is the precision every one
+// of these numbers is stored and drawn at.
+```
+
+<a id="geom-l50-growth-is-limited-per-class-and-helices-grow-unc"></a>
+### `src/cartoon/geom.js` (around line 50)
+
+```text
+// Growth is limited per class, and helices grow UNCONDITIONALLY.
+// Measured: gating helix growth on geometry is not merely unnecessary
+// but harmful (Q3 84.41 gated vs 84.64 ungated), while gating strand
+// growth is essential (82.74 ungated). The asymmetry is real - a helix
+// end is determined by its own preceding turn, so make_sec's window
+// truncates it predictably and the correction is just "put it back";
+// a strand only exists by pairing with another strand, so extending one
+// needs evidence that the pairing continues.
+```
+
+<a id="geom-l59-strands-are-not-extended-every-gated-variant-tri"></a>
+### `src/cartoon/geom.js` (around line 59)
+
+```text
+// Strands are NOT extended. Every gated variant tried scored worse than
+// none: the relaxed distance test is not selective enough to tell a
+// real strand continuation from the coil next to it, so growth costs
+// more in false positives than it recovers. The consequence is that
+// strands render about a residue short of DSSP at each end - the
+// honest state of a CA-only test, and the thing to fix with a better
+// feature (cross-strand pairing, or a virtual-dihedral term) rather
+// than with a looser threshold.
+```
+
+<a id="geom-l102-width-slider-default-for-the-preset-rich-half-a-"></a>
+### `src/cartoon/geom.js` (around line 102)
+
+```text
+// Width slider default for the preset. RICH_HALF_A already sets the per-SS
+// proportions; this sets the overall scale they are drawn at.
+// ONE WIDTH FOR EVERY PRESET. Richardson used to ask for 2.0 while cartoon
+// and 3d asked for 3.0, which made the same structure change width when you
+// switched preset - and because widthScale is lineWidth / 3.0, that is a
+// third narrower, not a nuance. Width is not part of what distinguishes
+// these looks: thickness, outline, tint, pencil and the per-SS profile are.
+//
+// It also sat exactly on the Width slider's own minimum, so richardson was
+// pinned to the left end with no room below it, and "the preset did not
+// apply" was indistinguishable from "the slider is at its floor".
+//
+// Shared as one constant rather than three literals so they cannot drift
+// apart again.
+```
+
+<a id="geom-l123-detail-is-an-integer-1-4-the-number-of-subdivisi"></a>
+### `src/cartoon/geom.js` (around line 123)
+
+```text
+// Detail is an INTEGER, 1-4: the number of subdivisions each helix
+// residue gets at the sampling floor (other elements keep their tuned
+// ratios). Internally it maps to the old fraction (N/8), so Detail 4
+// renders identically to the previous tuned ceiling of 0.5; above that
+// extra stations cost time without changing the drawn curves.
+// Detail is subdivisions per residue for a HELIX (ratio 8, so detailCur
+// = N/8 gives exactly N); flatter elements take their own ratio of it.
+// The range runs 2-8: 2 is the geometric floor (see MIN_SUB) and 8 is
+// where the retired adaptive term used to sit when it was floor-bound,
+// i.e. the old smooth look is still reachable at the top of the slider.
+```
+
+<a id="geom-l158-pencil-width-in-pixels-independent-of-the-outlin"></a>
+### `src/cartoon/geom.js` (around line 158)
+
+```text
+// Pencil width in pixels, INDEPENDENT of the outline control. It used to be
+// a fraction of the ink width, which tied the pencil to a setting that has
+// nothing to do with it: the 3d preset draws no outline at all, so the
+// pencil collapsed to its floor and the drawing was invisible, and even at
+// the default outline it came out at 0.69px - a hairline that reads as a
+// smudge rather than a line. A pencil is a pencil whatever the style does
+// about outlines afterwards, so it is stated here in pixels, and only
+// pxScale (the export factor) moves it.
+```
+
+<a id="geom-l213-arrowhead-length-in-angstroms-along-the-centreli"></a>
+### `src/cartoon/geom.js` (around line 213)
+
+```text
+// Arrowhead length in ANGSTROMS along the centreline - about two thirds of
+// a CA-CA step. NOT a fixed fraction of the interval's parameter u: the
+// centreline is a Hermite curve whose speed depends on its end tangents, so
+// equal spans of u are unequal spans of ARC LENGTH, and heads came out
+// visibly different sizes from strand to strand. Solving for u by arc
+// length makes every head the same physical length.
+// Was 0.5 (1.90 A) and read slightly stubby against the width the head
+// already flares to (RICH_ARROW_W = 1.5x the strand); 0.65 is 2.47 A.
+// A short final interval still clamps the head to 85% of its arc length,
+// so this cannot eat a whole strand.
+```
+
+<a id="geom-l225-nucleic-backbone-half-width-wider-than-a-protein"></a>
+### `src/cartoon/geom.js` (around line 225)
+
+```text
+// Nucleic backbone half-width. Wider than a protein coil (0.42) - the
+// strand has to stay legible next to 3.6 A base plates, and a duplex
+// read as thread when it matched the coil width - but NO WIDER THAN THE
+// PROTEIN MAIN CHAIN (SS_HALF_A.H, 1.3). At 1.55 and above the rails are
+// the fattest thing on a nucleosome and the DNA reads as the subject with
+// the histones drawn around it; matched to the helix ribbon the two read
+// as the same kind of object at the same scale, which is what a complex
+// is. This is the width the Width slider used to reach only at its 2.0
+// end, so a drawing that wanted it no longer has to spend the slider.
+```
+
+<a id="geom-l276-6-8-not-7-5-true-pairs-sit-at-5-9-6-4-a-the-fals"></a>
+### `src/cartoon/geom.js` (around line 276)
+
+```text
+// 6.8, not 7.5. True pairs sit at ~5.9-6.4 A; the false ones that survive
+// cluster at 6.9-7.5, so the looser cutoff was letting exactly those in
+// (measured on 9FOG and 5H0R). Tightening loses no true pairs.
+// Base-geometry gate on a candidate pair. These are set for PREDICTED base
+// frames (the only kind there are): centroid separation and coplanarity,
+// wide enough to keep 86% of true pairs while rejecting three quarters of
+// the false candidates. See tests/na_table.py for what the prediction is
+// worth and viewer-cartoon's pairing test for how they are used.
+```
+
+<a id="geom-l370-a-contact-sits-toward-the-viewer-by-its-own-radi"></a>
+### `src/cartoon/geom.js` (around line 370)
+
+```text
+// A CONTACT SITS TOWARD THE VIEWER BY ITS OWN RADIUS. It is drawn as a line
+// but stands for something with thickness, so what should sort is its NEAR
+// SURFACE, not its centre line. The case that matters is a contact joining
+// two parts at the same depth - two strands of a flat sheet above all -
+// where the centre lines coincide and the sort is a coin toss.
+//
+// ...UNLESS THE RIBBON IS THICKER. A slab has a near surface too, and if it
+// stands proud of the contact's then it genuinely is in front and should
+// cover it. So the bias is the difference of the two radii and never
+// negative: at the default thickness the contact wins by a little, and past
+// the point where the ribbon is fatter than the contact the ribbon wins,
+// which is what a thickness control is for.
+```
+
+<a id="geom-l390-thickness-does-reach-the-ligand-from-the-same-co"></a>
+### `src/cartoon/geom.js` (around line 390)
+
+```text
+// Thickness DOES reach the ligand, from the same control the ribbon uses,
+// and carries the same unit it does there: the value is the TOTAL thickness
+// in Angstrom, so the half is thickness/2 and Thickness 1 is a stick 1 A
+// thick. Zero is honoured exactly rather than floored - see stickIsFlat.
+// Vertices are (+u+v, +u-v, -u-v, -u+v) at each end - a CYCLE round the
+// square, not a bit pattern. Every face below is then a simple quad; the
+// bow-ties in the previous attempt came from indexing corners in the
+// ribbon's (+n+b, +n-b, -n+b, -n-b) order, where opposite corners are
+// adjacent in the array.
+//   ax 0 = u, 1 = v, 2 = t   sgn = which way the face looks
+```
+
+<a id="geom-l505-depth-fade-disabled-by-default-user-decision-1-0"></a>
+### `src/cartoon/geom.js` (around line 505)
+
+```text
+// Depth fade DISABLED by default (user decision): 1.0 = uniform tone
+// at any depth. The old 0.45 fade read as "the object fading into the
+// screen" / a shade stuck to the view. Re-enable per renderer with
+// renderer.cartoonFade, the Fade slider: 0 = uniform tone at any depth,
+// 1 = the far side fully bleached into the paper. Internally the fade is
+// a FLOOR on the shade factor (floor = 1 - fade); the old always-on cue
+// sat at floor 0.45 and read as "a shade stuck to the view", so the
+// default is OFF - the slider is there when depth separation is wanted.
+// Shade slider: 0 = flat colour, 1 = full directional modelling. This
+// replaced an on/off switch; 0 reproduces the old "off" exactly.
+```
+
+<a id="geom-l518-the-outline-fades-less-than-the-fill-it-surround"></a>
+### `src/cartoon/geom.js` (around line 518)
+
+```text
+// The OUTLINE fades less than the fill it surrounds. In Richardson's
+// paintings the receding parts are washed out in TONE but still fully
+// drawn - the pen line holds all the way back, and it is the colour that
+// drains. Fading both together instead turned distant structure into a
+// vague smudge and lost the read of what crosses what, which is the one
+// thing the outline is there for. At 0.35 a fully faded fill still keeps
+// roughly two thirds of its line.
+// (The opposite error is just as bad and is why inkColor takes `near` at
+// all: an outline at FULL strength over a bleached fill reads as a dark
+// wireframe floating over ghost geometry.)
+```
+
+<a id="geom-l541-ribbon-mode-inks-each-segment-with-its-own-colou"></a>
+### `src/cartoon/geom.js` (around line 541)
+
+```text
+// Ribbon mode inks each segment with its OWN colour darkened to 70%
+// (core/mol.js, gapFillerColor), so outlines follow the colour scheme.
+// Cartoon inked everything pure black, which holds the silhouette harder
+// where elements cross but makes the two styles look like different
+// viewers. renderer.cartoonOutlineTint mixes between them: 0 = black
+// (default, the inked aesthetic), 1 = ribbon's 0.7 tint of the element
+// colour. Anything between keeps a dark edge that still belongs to its
+// element.
+```
+
+<a id="geom-l659-tangent-stencil-that-makes-a-cubic-hermite-repro"></a>
+### `src/cartoon/geom.js` (around line 659)
+
+```text
+// Tangent stencil that makes a cubic Hermite reproduce an ideal helix
+// essentially exactly. A helix is a circle plus a linear rise, and no
+// single scale on the chord (p+1 - p-1) fits both: the chord's circular
+// part has magnitude 2r*sin(theta) (true tangent r*theta, so it needs
+// scale theta/(2 sin theta) ~ 0.886 at the 100 degrees between helix
+// residues) while its axial part is 2c (true tangent c, needing 0.5).
+// Catmull-Rom's 0.5 scallops the circle; 0.886 alone makes the rise
+// overshoot ~77% and the "helix" waves along its axis instead. The
+// two-term stencil a*(p+1 - p-1) + b*(p+2 - p-2) has two coefficients
+// for the two conditions:
+//   axial:    2a + 4b = 1
+//   circular: 2a*sin(theta) + 2b*sin(2*theta) = theta
+```
+
+<a id="geom-l825-head-to-tail-closure-cyclic-peptides-core-mol-js"></a>
+### `src/cartoon/geom.js` (around line 825)
+
+```text
+// HEAD-TO-TAIL CLOSURE (cyclic peptides). core/mol.js emits a bond
+// between a chain's first and last polymer residue when they sit within
+// the chainbreak cutoff. It is a real peptide bond, but it is not
+// index-adjacent, so it used to fail the backbone test here and fall
+// through to the generic primitives - the cartoon drew a tube stub
+// across the seam while the ribbon terminated at both ends, and a
+// cyclic peptide read as a linear one with a stick glued on. Held aside
+// and matched against the runs below; a non-adjacent bond that does not
+// close a run exactly (a user-defined bond, say) goes back to generic.
+```
+
+<a id="geom-l863-hand-drawn-build-up-null-on-every-normal-render-"></a>
+### `src/cartoon/geom.js` (around line 863)
+
+```text
+// HAND-DRAWN BUILD-UP. Null on every normal render, so all of this
+// costs one property read. When the drawing animation is running
+// (animateDrawing, core/mol.js) it carries how far each MEDIUM has
+// got, as a position along the chain in 0..1, plus how strongly to
+// paint it. Three layers in the order an illustrator works: graphite
+// under-drawing, colour wash over it, ink line last.
+// Chain position rather than depth or screen position is what makes it
+// read as drawing rather than as a wipe: the hand follows the molecule.
+```
+
+<a id="geom-l873-where-a-piece-sits-along-the-chain-0-1-only-ribb"></a>
+### `src/cartoon/geom.js` (around line 873)
+
+```text
+// Where a piece sits along the chain, 0..1. Only ribbons and ink curves
+// carry a chain coordinate; ligands, base plates and lone atoms do not,
+// and 1 puts them at the END, which is where the details of a drawing
+// go anyway.
+// CLAMPED AT 1. The interval that closes a CYCLIC chain runs from the
+// last residue back to the first, so its stations carry gs0 values
+// PAST the end of the chain - n-1 and a bit. Unclamped they never
+// satisfy `<= 1`, so the piece joining C back to N was skipped at every
+// point of the run, including the finished painting: a cyclic peptide
+// came out drawn as an open arc.
+```
+
+<a id="geom-l948-absolute-stroke-width-here-unlike-core-mol-js-s"></a>
+### `src/cartoon/geom.js` (around line 948)
+
+```text
+// absolute stroke width here, unlike core/mol.js's
+// SELECTION_INK_EXTRA, which is ADDED to the line width.
+//
+// ...AND IT FOLLOWS THE ZOOM, like every other ink width in this pass
+// (zoomW, above). Flat, it is the one part of a selection mark that
+// does not shrink with the thing it marks, and on a LONE ATOM that is
+// the whole mark: a zinc is 1.7 px at zoom 0.25 and this rim was 2.5,
+// so the ball plus its rim came to 4.2 px - which is exactly where the
+// selection band's outer edge falls. Measured, the visible band around
+// a selected metal was 6.5 px at the default view, 2.0 at half zoom
+// and 0.0 at a quarter: the highlight stopped tracking the atom on the
+// way out, because a constant cannot track anything. Scaled, the ring
+// holds at 0.87-1.03 x the ball's radius from zoom 0.25 to 4.
+```
+
+<a id="geom-l999-what-the-nucleic-slab-actually-came-out-as-recor"></a>
+### `src/cartoon/geom.js` (around line 999)
+
+```text
+// WHAT THE NUCLEIC SLAB ACTUALLY CAME OUT AS, recorded by the ribbon
+// run below and read by the rungs. The rung starts where the rail's face
+// is, so it needs the rail's REAL half-thickness, which under some
+// paths came from thickScaleRaw rather than from naHalfT at all. (It
+// also used to differ by the screen-space thickness fade, which is now
+// gone.) Two independent numbers meant the rung started at one offset
+// while the rail's face was at another: the plates sat off the backbone
+// until the Thickness slider was touched, at which point the two
+// happened to agree again and everything jumped into place.
+```
+
+<a id="geom-l1105-continuous-the-whole-protein-backbone-is-one-str"></a>
+### `src/cartoon/geom.js` (around line 1105)
+
+```text
+// 'continuous': the whole protein backbone is ONE strip whose
+// half-width and half-thickness are a PROFILE along the chain - full
+// ribbon width through helices and strands, narrow and square through
+// loops, blended across the transition. There are then no element
+// boundaries at all, so the junction stubs, end caps and type
+// switching that every other style has to reconcile simply do not
+// exist. 'square' keeps a constant width per interval; 'tube' is the
+// original stroked loop.
+```
+
+<a id="geom-l1170-note"></a>
+### `src/cartoon/geom.js` (around line 1170)
+
+```text
+//
+// The assignment runs over the WHOLE structure at once rather than per
+// run: sheets pair strands from different chains, and a hydrogen bond
+// does not care that its two ends were parsed as separate segments. The
+// bridge partners come back with it, and are the sheet ladders. What it
+// is told, below, is which residues are one POLYMER and which may bond
+// at all - two different questions, and neither of them "same chain".
+// DID THIS FRAME PAY THE ONE-OFF BUILD? Secondary structure, base
+// pairing and sheet frames are cached on secKey, which a gesture never
+// changes - so the frame that rebuilds them costs several times what
+// every following frame costs, and that cost will never be paid again
+// during the drag. It must NOT be timed as if it were a normal frame:
+// see the record at the end of render().
+```
+
+<a id="geom-l1186-how-often-an-animation-pays-for-the-assignment-t"></a>
+### `src/cartoon/geom.js` (around line 1186)
+
+```text
+// 🔴 HOW OFTEN AN ANIMATION PAYS FOR THE ASSIGNMENT. The cache key holds the
+// coordinates, so a structure that MOVES misses it every frame and reassigns:
+// 1.9 ms a draw on a 1,068-residue scene in protein_fighter, the largest single
+// item left in a frame there. A caller that knows its structure's fold changes
+// slowly - a body walking, a trajectory of one molecule - sets
+// `cartoonSecEvery` to how many changed frames may share one assignment.
+// Default 1: every frame that moves is assigned, which is what every page did
+// before this existed. Only the COORDINATES may go stale this way: the rest of
+// the key (an sse override, forced pairing, the position count) is compared as
+// before, so switching a control still reassigns on the spot.
+```
+
+<a id="geom-l1358-where-the-ribbon-actually-runs-station-by-statio"></a>
+### `src/cartoon/geom.js` (around line 1358)
+
+```text
+// WHERE THE RIBBON ACTUALLY RUNS, station by station, for a consumer that
+// has to follow the drawn curve rather than the residues it was drawn
+// from. `_posProbe` above is one point per residue; between two of them a
+// helix is a spiral and a strand is a flattened arc, and anything joining
+// those points with a straight line chords the drawing - measured at 17 to
+// 22 px against a 9 px selection band on 4HHB.
+//
+// Same terms as _frameProbe: off unless something set it to null before
+// the render, because it is an array per residue that a normal frame never
+// reads. ROTATED space, like everything else here; the consumer un-rotates
+// (parts/paintgl.js already does exactly that for the frame probe).
+```
+
+<a id="geom-l1377-side-vector-for-the-ribbon-face-curvature-direct"></a>
+### `src/cartoon/geom.js` (around line 1377)
+
+```text
+// Side vector for the ribbon face: curvature direction crossed with the
+// tangent, so the ribbon twists the way the backbone does.
+//
+// Reads the UNFLATTENED backbone (atRaw), which matters only when sheet
+// flattening is on. A strand's dominant curvature IS its pleat, so
+// flattening removes precisely the vector this frame is built from: at
+// full flattening the cross product collapses to numerical noise, or to
+// null via the degeneracy guard below, and the ribbon - arrowheads
+// worst of all, being the widest part - tears up. Flattening is meant
+// to move the CENTRELINE, not to reorient the ribbon, and the pleat is
+// the honest source for which way a strand faces. Taking the frame from
+// the raw coordinates separates the two cleanly and leaves every
+// unflattened style bit-identical.
+```
+
+<a id="geom-l1662-the-clip-slab-on-the-2d-path-is-a-cull-rather-th"></a>
+### `src/cartoon/geom.js` (around line 1662)
+
+```text
+// THE CLIP SLAB, on the 2D path, is a CULL rather than a cut: a canvas
+// paints whole primitives, so a piece straddling a plane is kept or
+// dropped by its own depth and the cut comes out stepped at the scale
+// of one station (a residue over `detail`). The GPU path cuts per
+// fragment and is exact; this is the fallback, and it is the same slab
+// - renderer.clipAccepts is the single test both ask.
+// THE BACKBONE SWITCH, at the same place the clip cuts. Two questions,
+// both per prim: is this backbone at all - only the ribbon and the loop
+// tube are, while sticks, joints, base plates and contact lines are
+// what a side chain is made of - and does it belong to a residue whose
+// backbone the user hid. The CA stays either way: the sticks are drawn
+// from it and it is a point on a face, not a prim of its own.
+```
+
+<a id="geom-l1886-what-the-painters-share-cartoon-paint2d-js-reads"></a>
+### `src/cartoon/geom.js` (around line 1886)
+
+```text
+// WHAT THE PAINTERS SHARE. cartoon/paint2d.js reads these 36 names - the
+// shading and sketching vocabulary - and nothing else from this file. The
+// list is computed, not curated: every name declared at this scope that the
+// painter mentions.
+//
+// AT THE END OF THE IIFE ON PURPOSE. It was where paintPrims used to sit,
+// which is before SHEET_EDGE_RGB is declared - so that one could not be in
+// it, and the painter died on a sheet edge in the browser while every node
+// fixture passed.
+//
+// Kept off py2dmolCartoon deliberately: that object is the public API, and
+// this is a seam between two halves of one renderer.
+```
+
+<a id="geom_sticks-l129-only-where-the-mitre-cannot-reach-a-planar-four-"></a>
+### `src/cartoon/geom_sticks.js` (around line 129)
+
+```text
+// ONLY WHERE THE MITRE CANNOT REACH. A PLANAR four-way - a
+// haem's iron, a square-planar metal - stands around its own
+// plane normal and mitres exactly, and must be left alone. It
+// also passes the collar's own test with full marks, because in
+// a planar cross the three remaining legs sum to the opposite of
+// the one left out, so the omitted leg reads as leaving straight
+// down the axis. Gating on "four legs" alone therefore stole
+// every planar centre and distorted the iron. The collar is for
+// centres with NO plane.
+```
+
+<a id="geom_sticks-l188-which-leg-to-leave-out-is-a-property-of-the-mole"></a>
+### `src/cartoon/geom_sticks.js` (around line 188)
+
+```text
+// WHICH LEG TO LEAVE OUT IS A PROPERTY OF THE MOLECULE, and
+// has to be decided like one. An IDEAL tetrahedron ties all
+// four triples at exactly 1, and this runs on ROTATED
+// coordinates, so picking the numerical maximum let rounding
+// choose - a different triple per view, and the section
+// visibly rolled 38 deg as the structure turned. So near-ties
+// are broken by the bonded atom's own index, which no camera
+// can change.
+```
+
+<a id="geom_sticks-l391-a-sheet-s-joint-is-seen-from-both-sides-ax-s-sig"></a>
+### `src/cartoon/geom_sticks.js` (around line 391)
+
+```text
+// A SHEET'S JOINT IS SEEN FROM BOTH SIDES. ax's sign comes
+// from sign-aligned cross products of the legs, so which way
+// it points is a property of the leg ORDER, not of the view.
+// A solid gets away with that because it emits the polygon
+// twice and the wrong-facing copy is inside the solid; the
+// sheet emits it once, and then that arbitrary sign decides
+// whether the junction is lit or sits at bare ambient.
+// Measured on a flat haem: 10 of 23 joints came out dark -
+// the triangles and squares visible at the junctions. So
+// orient it at the eye, the same rule the flat faces use.
+```
+
+<a id="geom_sticks-l440-and-a-junction-is-stationed-only-with-the-sticks"></a>
+### `src/cartoon/geom_sticks.js` (around line 440)
+
+```text
+// 🔴 AND A JUNCTION IS STATIONED ONLY WITH THE STICKS IT
+// WELDS TO - the side chains'. `pts` is what makes the WebGL
+// port station this plate, and a ligand's junction carries
+// its faces into the `other` part, which the station table
+// cannot cover: the table then described more faces than the
+// prefix held and was refused, taking the trajectory fast
+// path away from every structure with a ligand in it. Same
+// rule as the stick faces above, asked of the same flag.
+```
+
+<a id="geom_sticks-l468-the-fourth-leg-lies-on-the-axis-which-is-the-who"></a>
+### `src/cartoon/geom_sticks.js` (around line 468)
+
+```text
+// THE FOURTH LEG LIES ON THE AXIS - which is the whole
+// point of choosing it, and exactly so on an ideal sp3
+// centre, so this branch is the NORMAL case and not an
+// edge one. There is no "ax across the leg" left to roll
+// onto, so the roll has to come from somewhere else -
+// and it must be the MOLECULE. A screen axis here keyed
+// the section to the camera and it rolled 38 deg as the
+// structure turned (smoke test 13). Take it from a
+// sibling leg instead: about 109 deg away, so never
+// parallel, and it turns with the structure.
+```
+
+<a id="geom_sticks-l764-coming-back-to-the-start-is-not-the-same-as-clos"></a>
+### `src/cartoon/geom_sticks.js` (around line 764)
+
+```text
+// COMING BACK TO THE START IS NOT THE SAME AS CLOSING ON IT.
+// A ring hanging off a junction - an imidazole on its CG, a
+// phenyl on its CG - is walked out of that atom, round, and
+// back to it, so the walk returns to where it began. But the
+// atom is a JUNCTION, already solved by the mitre, and
+// treating the run as closed makes the sweep join there too:
+// it overwrote the mitre's cut on the two ring legs and left
+// the third carrying the mitre's, so one junction was built
+// by two constructions that disagree. It is only closed if
+// the atom it closes on is a station the sweep may own.
+```
+
+<a id="geom_sticks-l818-a-quarter-turn-is-not-nothing-the-square-s"></a>
+### `src/cartoon/geom_sticks.js` (around line 818)
+
+```text
+// A QUARTER TURN IS NOT NOTHING. The square's
+// OUTLINE repeats every 90 degrees, but its four
+// faces do not - they carry different normals, so a
+// section turned a quarter of the way round is lit
+// differently all along the bond, and reads as a
+// twist however little the silhouette moved.
+// Folding the residual to 45 degrees therefore
+// threw away up to a quarter turn per run and left
+// it in the geometry: across 53 real ligands the
+// worst bond twisted 94 degrees, every one of the
+// worst ten running from a merged seam to a mitred
+// junction. Only the HALF turn is free, because a
+// mitred end needs its section on the junction's
+// plane and either way round satisfies that.
+```
+
+<a id="geom_sticks-l985-the-depth-bias-so-a-consumer-that-reads"></a>
+### `src/cartoon/geom_sticks.js` (around line 985)
+
+```text
+// THE DEPTH BIAS, so a consumer that reads
+// POSITION out of the depth channel can take
+// it back off - see the note where it is
+// applied. The 2D pass only sorts on that
+// channel, so moving it does not move the
+// drawn line; the WebGL2 path unprojects
+// from it, and a biased z plants the whole
+// contact half an Angstrom toward the eye in
+// MODEL space, where it then swings around
+// with the structure as the view turns.
+```
+
+<a id="geom_sticks-l998-positional-the-ink-pass-reads-joints-0"></a>
+### `src/cartoon/geom_sticks.js` (around line 998)
+
+```text
+// POSITIONAL: the ink pass reads joints[0]
+// for the START point and joints[1] for the
+// END. Registering only the outer ends left
+// the last piece with its outer key in slot
+// 0, so it capped at its START - an internal
+// cut, showing as a dark tick across the
+// contact at some angles.
+//
+// The two real ends cap; the internal cuts
+// get NOTHING. A cap fills the gap an angled
+// joint leaves, and a contact is a straight
+// line - there is no gap to fill, so a cap
+// there is only something extra to see.
+```
+
+<a id="geom_sticks-l1136-how-far-out-that-surface-is-and-no-further-the-s"></a>
+### `src/cartoon/geom_sticks.js` (around line 1136)
+
+```text
+// HOW FAR OUT THAT SURFACE IS, and no further: the stick's AXIS
+// lands on it so its box straddles it and the two solids merge with
+// no seam. Clearing the stick's own half-width as well would set
+// them apart and leave a visible joint - and the overlap costs
+// nothing, for the reason the ligand junctions already rely on:
+// where two boxes interpenetrate the hidden-line pass removes
+// whatever is inside. What mattered was starting at the SURFACE
+// rather than at the centre, which is what stopped a side chain
+// sitting half inside the ribbon with no correct paint order.
+//
+// A face sits at the half-THICKNESS, a side at the half-WIDTH -
+// which on a strand is three times further out, so reading the
+// wrong one would plant the cutting plane inside the ribbon or well
+// outside it.
+```
+
+<a id="geom_sticks-l1185-the-stick-section-s-thickness-resolved-here-beca"></a>
+### `src/cartoon/geom_sticks.js` (around line 1185)
+
+```text
+// THE STICK SECTION'S THICKNESS, resolved here because two passes need
+// it: the box builder far below, and the side-chain cut in the loop
+// that follows, which has to know how far its corners will travel
+// before it agrees to make the cut. See the long note at the box
+// builder for why a stick stops thickening before the ribbon does.
+// ...AS THE READER ASKED. This rule asks whether the value is EXACTLY
+// zero - plain cartoon saying "flat is the look" - and the GPU's floor
+// made that false, giving every side chain the ligand's own 0.5: fat 3D
+// side chains in flat ribbons. One helper, so the two stick rules cannot
+// read different numbers.
+// ...and the half-width beside it. Both come from module scope, where
+// cartoon/paintgl.js can ask the same question: it has to know when the
+// flat decision below changes under a zoom.
+```
+
+<a id="geom_sticks-l1215-a-contact-is-a-flat-bright-stroke-that-is-the-de"></a>
+### `src/cartoon/geom_sticks.js` (around line 1215)
+
+```text
+// A CONTACT IS A FLAT BRIGHT STROKE. That is the default and it is a
+// deliberate one: a contact is annotation OVER the picture, not part of
+// it, and anything with a lit surface and an outline reads as part of
+// it however carefully it is attached.
+//
+// Drawing it as a solid was tried - a box, then a cylinder, both
+// attached the way a side chain is, with each end's section cut into
+// the ribbon's own plane so it lies in the surface. The attachment is
+// the good part of that and the machinery for it is still here, behind
+// this flag, because it is the section that was wrong rather than the
+// join. Set cartoonContactBoxes = true for the solid, and
+// cartoonContactSides for its section: 4 is a square rod, 10 a
+// cylinder. Both are painted unlit, one flat colour.
+```
+
+<a id="geom_sticks-l1229-round-not-square-a-contact-is-a-tie-between-two-"></a>
+### `src/cartoon/geom_sticks.js` (around line 1229)
+
+```text
+// ROUND, not square. A contact is a tie between two residues rather than
+// a piece of chemistry, and a square rod reads as the latter - the flat
+// faces catch the light in bands and the corners give it an orientation
+// it has no business having. A tube has neither: it is the same solid
+// from every side, which is what an annotation that happens to be three
+// dimensional should be. It attaches exactly as the square did - the
+// ring rolls onto the ribbon's face and its section is cut into that
+// plane, so the end lies in the surface as an ELLIPSE instead of a
+// square, which is the same connection and a quieter join.
+//
+// 10 facets: at a contact's width on screen the silhouette is smooth
+// by 8, and the outline pass puts ink on exactly the two rails that
+// are the silhouette, so the facet count costs geometry and nothing
+// else. Set cartoonContactSides to 4 for the square.
+```
+
+<a id="geom_sticks-l1330-the-corners-must-not-travel-past-the-bond-each-o"></a>
+### `src/cartoon/geom_sticks.js` (around line 1330)
+
+```text
+// THE CORNERS MUST NOT TRAVEL PAST THE BOND. Each one
+// slides along the bond by (its distance from the
+// plane)/dn, so the section stretches by 1/dn - and a
+// cut that carries a corner beyond the far atom is no
+// longer a slice of THIS bond at all. Choosing the
+// right surface above already bounds dn well away from
+// zero (worst 0.101 over the corpus, against 0.0004
+// when the face was assumed); this is the backstop for
+// the residual, and it is expressed in the quantity
+// that actually breaks rather than as an angle.
+//
+// The plane sits `off` out from the CA and the section
+// reaches half its own thickness either side of that,
+// so the furthest corner is (off + halfThick)/dn.
+```
+
+<a id="geom_sticks-l1375-and-then-it-attaches-the-way-a-side-chain-does-t"></a>
+### `src/cartoon/geom_sticks.js` (around line 1375)
+
+```text
+// ...AND THEN IT ATTACHES THE WAY A SIDE CHAIN DOES. The crop
+// above puts each end ON the surface, which stops the two
+// solids interpenetrating; what it cannot do is make the end
+// look like it belongs there, because a perpendicular cut
+// across a bond that meets the ribbon obliquely is a square
+// standing on a slope. The same surfaces the crop just found
+// are handed on as roll planes, so each end's section is rolled
+// onto the ribbon's own face and sliced into its plane - the
+// side chain's "square that lies on the backbone", at both ends
+// instead of one.
+//
+// A contact is the only bond that can need this at BOTH ends,
+// which is why the roll data is a pair.
+```
+
+<a id="geom_sticks-l1401-and-the-section-s-centre-must-barely-move-the-en"></a>
+### `src/cartoon/geom_sticks.js` (around line 1401)
+
+```text
+// ...AND THE SECTION'S CENTRE MUST BARELY MOVE. The end
+// has already been cropped ONTO this surface, so the
+// slice should only tilt the square, not slide it: the
+// centre travels ((plane - end).n)/dn, and where that is
+// more than the crop itself the two disagree about where
+// the surface is and the cut is not a slice of this bond
+// any more. Measured at 150 degrees off the face normal,
+// where it reached -1.29 A of "crop" on a slab 1.1 A
+// thick - backwards, and further than the slab is deep.
+```
+
+<a id="geom_sticks-l1465-pa-pb-keep-the-full-projected-points-x-y-z-pe-al"></a>
+### `src/cartoon/geom_sticks.js` (around line 1465)
+
+```text
+// pA/pB keep the FULL projected points ([x, y, z, pe]) alongside the
+// flattened screen coords, because the ink pass needs the
+// perspective attribute to occlusion-test against these - see the
+// 'line'/'dot' occluder branches.
+// Selected? Generic prims (ligand atoms and their bonds, contacts,
+// explicit bonds, lone dots) are not ribbon pieces, so they carry no
+// ink curves - without this a selected ligand showed no outline at
+// all while the backbone around it did.
+```
+
+<a id="geom_sticks-l1497-where-the-two-ends-are-different-elements-what-e"></a>
+### `src/cartoon/geom_sticks.js` (around line 1497)
+
+```text
+// WHERE THE TWO ENDS ARE DIFFERENT ELEMENTS, what each half
+// should be. The box is cut at its middle and painted from
+// this - see the K loop in stickBox.
+//
+// OFF THE COLOUR ARRAY THIS RENDER WAS GIVEN, never off the
+// renderer: colour arrays are cached, and a half-colour list
+// held separately gets served beside a DIFFERENT segment
+// list - the halves then land on whatever bond now sits at
+// that index, and carbon bonds come out red.
+```
+
+<a id="geom_sticks-l1654-and-if-there-are-no-neighbours-to-read-an-isolat"></a>
+### `src/cartoon/geom_sticks.js` (around line 1654)
+
+```text
+// ...and if there are no neighbours to read - an isolated bond -
+// there is nothing in the neighbourhood to read a roll from. A
+// section still has to be rolled SOMEHOW, and the one thing that
+// must not decide it is the view: a square has only four-fold
+// symmetry, so a roll taken off a screen axis stays put while the
+// structure turns under it, and the rod visibly refuses to rotate.
+// Measured on a lone centred bond: 34 degrees of drift across 16
+// viewing angles.
+//
+// So the choice is made in MODEL space, where the molecule sits
+// still, and carried into view space by the same rotation that put
+// the coordinates there. Any fixed axis will do as the seed - what
+// matters is only that it is fixed in the MOLECULE.
+```
+
+<a id="geom_sticks-l1695-each-fallback-is-a-direction-the-molecule-suppli"></a>
+### `src/cartoon/geom_sticks.js` (around line 1695)
+
+```text
+// Each fallback is a direction the MOLECULE supplies, so it turns
+// with the structure: a neighbour first, then the line back to the
+// centre of the view volume. The axis triple at the end is fixed in
+// VIEW space and so does not - but by then the bond has no
+// neighbours and no offset from the centre, and a lone rod on the
+// axis looks the same whichever way its square is rolled.
+// Either end's surface will do as the SEED: it only sets which way
+// the square is rolled along the whole bond, and each end is then
+// cut into its own plane on top of that. End 0 first so a side
+// chain, which only ever has one, is unchanged.
+```
+
+<a id="geom_sticks-l1770-segc-the-colour-for-this-sub-segment-a-box-is-al"></a>
+### `src/cartoon/geom_sticks.js` (around line 1770)
+
+```text
+// segC: the colour for THIS sub-segment. A box is already cut into
+// K pieces that SHARE their sections - that is how twist is handled
+// - so giving the pieces different colours cuts a bond in two
+// without cutting the solid: no second box, no abutting caps, no
+// seam to ink, and nothing added to any graph. It is the machinery
+// that was already here.
+// THE SECTION TABLES ARE THE BOND'S, not the segment's - bSides
+// does not change between a bond's pieces - so they are looked up
+// once here rather than once per emitSeg call.
+```
+
+<a id="geom_sticks-l1838-one-normal-per-face-taken-from-the-face-s-own-co"></a>
+### `src/cartoon/geom_sticks.js` (around line 1838)
+
+```text
+// ONE NORMAL PER FACE, taken from the face's own corners rather
+// than from the box's axes. A mitred end is an OBLIQUE cut, so its
+// outward normal is the mitre plane's, not the bond axis: culling
+// and lighting it as though it faced along the bond drops it at the
+// wrong angles, which shows as a hole where the junction should be.
+// The cross product of the diagonals also copes with a face that is
+// slightly non-planar, which a twisted box has.
+// the mean of all eight, which is inside any convex solid; the
+// midpoint of two opposite corners is not, once an end is cut
+// obliquely, and a centre outside the box flips some of its
+// normals inward
+```
+
+<a id="geom_sticks-l1866-newell-over-however-many-corners-the-face-has-a-"></a>
+### `src/cartoon/geom_sticks.js` (around line 1866)
+
+```text
+// NEWELL, over however many corners the face has. A tube's
+// caps are n-gons, and the two-diagonal cross product is only
+// the quad's special case of this - it reads f.q[3] and there
+// may not be one. Newell is also the right answer for a
+// non-planar face, which a twisted side facet is.
+// THE FACE'S CORNERS ARE INDICES INTO W, so they are read
+// through f.q rather than gathered into an array of their own:
+// `f.q.map((vi) => W[vi])` built a closure and a four-slot array
+// for every face of every segment, and the three loops below are
+// the only readers. (`p0`/`p1` stood here, declared and never
+// used.)
+```
+
+<a id="geom_sticks-l1911-a-twisted-box-has-non-planar-sides-once-an-end-i"></a>
+### `src/cartoon/geom_sticks.js` (around line 1911)
+
+```text
+// A TWISTED BOX HAS NON-PLANAR SIDES. Once an end is rolled onto
+// its junction's plane the bond turns along its length, and a
+// side face is then a ruled surface, not a flat quad: it can
+// face the eye down one half and away down the other. Culling
+// it on the averaged normal alone throws the whole face away
+// and takes the visible half with it. So the face is kept if
+// EITHER of its triangles faces the eye, while the averaged
+// normal - which is what the surface does on the whole - still
+// decides how the face is lit and how squarely it reads.
+```
+
+<a id="geom_sticks-l1954-one-primitive-per-face-not-per-box-prims-carry-a"></a>
+### `src/cartoon/geom_sticks.js` (around line 1954)
+
+```text
+// ONE PRIMITIVE PER FACE, not per box. Prims carry a single depth
+// key and are painted in that order, and a whole box is far too big
+// to have one: where two boxes overlap at an atom their ends
+// interleave, so sorting by box paints a surface that is behind
+// over one in front. Measured on a real heme, 3.3% of the pixels
+// where sticks overlap had a farther face painted last - which is
+// seen as a chunk of the stick missing. A face is small and flat,
+// so its own centroid depth is an honest key.
+//
+// Every face is emitted, including the ones turned away. They are
+// not painted, but they belong in the occluder sets: the cap faces
+// at a shared atom are what hides the neighbouring box's buried
+// edges.
+```
+
+<a id="geom_sticks-l1977-the-base-the-square-that-lies-flat-on-the-backbo"></a>
+### `src/cartoon/geom_sticks.js` (around line 1977)
+
+```text
+// THE BASE: the square that lies flat on the backbone, at the
+// end of the side chain that was cut into the ribbon's own
+// plane. It is a real face and is painted; what it does not get
+// is a RING OF INK around it. A side chain is part of the
+// residue, not an object standing on it, and an inked ring says
+// the opposite - it draws the join as a seam. Dropping it also
+// makes the one thing that can go wrong there far less visible:
+// where the box pokes a little through the ribbon surface, an
+// untraced edge reads as nothing much and an inked one reads as
+// a mistake.
+```
+
+<a id="geom_sticks-l2008-is-this-bond-part-of-a-side-chain-asked-of-both-"></a>
+### `src/cartoon/geom_sticks.js` (around line 2008)
+
+```text
+// 🔴 IS THIS BOND PART OF A SIDE CHAIN? Asked of BOTH ends,
+// which is the whole subtlety: the CA-CB bond has one end in
+// the side-chain map and one on the backbone, and a consumer
+// classifying by `gs0` - which is min(a, b), the CA - reads it
+// as backbone while the CB-CG bond beside it reads as side
+// chain. Those two share a welded face, and splitting the mesh
+// on that classification broke 50 of 702 welds on 4HHB: the
+// doubled lines the weld exists to remove, at every
+// attachment. Only the drawing knows which bonds it drew for a
+// side chain, so it says so here.
+```
+
+<a id="geom_sticks-l2032-double-sided-and-a-consumer-has-to-be-told-at-ze"></a>
+### `src/cartoon/geom_sticks.js` (around line 2032)
+
+```text
+// DOUBLE-SIDED, and a consumer has to be told. At zero
+// thickness the box collapses to ONE quad with nothing
+// behind it (STICK_FACES_FLAT), and the rule above is
+// `orient it at the eye` - which is a per-VIEW decision.
+// A consumer that keeps the geometry and re-lights it from
+// a new angle (the WebGL2 port) must redo that, or it
+// lights the face from wherever the camera was when the
+// prims were taken and back-face culls it the moment the
+// model turns - every side chain vanishing as it goes
+// round. Absent on a solid stick, where each face has a
+// real outward direction.
+```
+
+<a id="geom_sticks-l2057-ink-the-silhouette-and-nothing-else-an-edge-is-d"></a>
+### `src/cartoon/geom_sticks.js` (around line 2057)
+
+```text
+// INK: THE SILHOUETTE, AND NOTHING ELSE. An edge is drawn only
+// where one of the two faces meeting along it faces the viewer and
+// the other does not. An interior crease - both faces visible, the
+// edge you see running along a stick - fails that test by
+// construction, so no line can ever cross a face. There is no
+// fallback branch here for foreshortened bonds: when a bond points
+// at the viewer the test simply yields fewer edges, which is right,
+// because there is less outline to draw.
+//
+// Cap rings are dropped at any atom that carries another bond:
+// there the ring is inside the neighbouring box, and inking it is
+// exactly the line ruled across the stick that this whole rewrite
+// is about.
+```
+
+<a id="geom_sticks-l2200-the-turn-is-read-off-the-sections-not-off-the-ro"></a>
+### `src/cartoon/geom_sticks.js` (around line 2200)
+
+```text
+// THE TURN IS READ OFF THE SECTIONS, NOT OFF THE ROLLS. Where an end
+// is cut by a junction its corners come from the corner solve, and
+// the roll is only the axis that solve was built on - at an oblique
+// cut the two are not the same, and the roll angle can read as
+// nothing while the corners are most of a quarter turn apart. Since
+// it is the CORNERS that the side faces connect, and the corners the
+// eye sees, the section is asked directly: corners 0 and 1 are the
+// +u pair, so their midpoint marks that face, and the angle between
+// those marks across the bond is the turn to be shared out.
+```
+
+<a id="heatmap-l102-a-contact-map-captions-its-axes-because-pae-does"></a>
+### `src/panels/heatmap.js` (around line 102)
+
+```text
+// 🔴 A CONTACT MAP CAPTIONS ITS AXES BECAUSE PAE DOES. Both are
+// symmetric in the residue index and neither caption says anything
+// surprising - but the panel reserves its axis bands for the maps it
+// HOLDS, so a map with no caption beside one with two makes the
+// reservation change the moment the second arrives. A prediction adds
+// them at different times: the contact map comes off the trunk before
+// there is a structure, the PAE only after the confidence head. So the
+// plot resized mid-fold, which is the same jump switching tabs used to
+// produce and has the same cure.
+```
+
+<a id="heatmap-l125-a-map-this-file-has-never-heard-of-is-not-a-pae-"></a>
+### `src/panels/heatmap.js` (around line 125)
+
+```text
+// 🔴 A MAP THIS FILE HAS NEVER HEARD OF IS NOT A PAE. Falling back to the
+// default key gave an unknown map PAE's ramp AND PAE's codec: a 0-1 quantity
+// decoded at eight bytes per unit is every cell inside the first eighth of
+// the scale, drawn as one flat blue - a plausible picture of nothing. The
+// generic scale is a probability, because that is what an unnamed residue x
+// residue map almost always is, and it is GREY so that it cannot be mistaken
+// for one of the two the panel actually understands. Its `per_unit` still
+// arrives with the data and wins; this is only what to do without one.
+```
+
+<a id="heatmap-l138-and-it-ramps-over-the-map-s-own-domain-not-over-"></a>
+### `src/panels/heatmap.js` (around line 138)
+
+```text
+// 🔴 AND IT RAMPS OVER THE MAP'S OWN DOMAIN, NOT OVER 0-1. A scale with
+// no opinion about units has no business assuming the values are
+// probabilities - `perUnit` is exactly the declaration that they are
+// not, since a map states its own `vmin`/`vmax`. The first version
+// clamped the decoded VALUE at 1, so a distance map over 0-127 A drew
+// its top 99% as flat black: arithmetically fine, visually empty, and it
+// passed a "has it got more than 20 colours" check because the bottom 1%
+// still ramped. `frac` is the byte over 255, which IS the position
+// between whatever vmin and vmax the map declared.
+```
+
+<a id="heatmap-l155-a-ramp-that-a-caller-can-state-has-to-be-data-no"></a>
+### `src/panels/heatmap.js` (around line 155)
+
+```text
+// 🔴 A RAMP THAT A CALLER CAN STATE HAS TO BE DATA, NOT A FUNCTION. It comes
+// from Python through JSON and from a host page through a config object, so
+// `colors` is a list of stops and this turns it into the same (value, cb,
+// mode, frac) callback the built-in ramps are. Two forms:
+//
+//   ['#ffffff', '#253494']                     evenly spaced
+//   [[0, '#00f'], [0.5, '#fff'], [1, '#f00']]  positions stated
+//
+// It ramps on `frac` - the position between the map's vmin and vmax - which
+// is what a stop list means. The built-ins stay functions because PAE's is
+// HSV-based and not a lerp; a caller's `colors` overrides whichever it is.
+```
+
+<a id="heatmap-l211-the-markup-ids-took-the-same-treatment-as-window"></a>
+### `src/panels/heatmap.js` (around line 211)
+
+```text
+// 🔴 THE MARKUP IDS TOOK THE SAME TREATMENT AS `window.PAE`, and it was
+// inconsistent not to at first. A host page OWNS this markup - three shells
+// here and every embedding page elsewhere - so renaming the id outright is a
+// panel that silently never mounts. But an id that says `pae` on a box
+// holding a contact map is exactly the confusion the rename exists to
+// remove, and it is the MOST visible of the old names because it is the one
+// a host page author types. So: the new id wins, the old one still works,
+// and the documentation teaches the new. Same shape as the JS aliases and
+// the `paeBoxes:` patch key.
+```
+
+<a id="heatmap-l254-the-tab-s-text-what-the-panel-calls-that-kind-of"></a>
+### `src/panels/heatmap.js` (around line 254)
+
+```text
+// The tab's text: what the panel calls that kind of map, else the KEY.
+// There is no per-map `title`. The key already names the map, and a second
+// name for the same thing bought nothing but a way for the two to disagree -
+// and it cost a per-frame mutation path of its own, because a title can
+// change between frames where a key cannot: the strip is rebuilt only when
+// the key SET changes (rebuilding destroys the button under the pointer), so
+// a retitled map needed its text patched in place every frame. Name the key
+// what you want to read.
+```
+
+<a id="heatmap-l711-keep-the-reader-on-the-tab-they-chose-a-frame-st"></a>
+### `src/panels/heatmap.js` (around line 711)
+
+```text
+// KEEP THE READER ON THE TAB THEY CHOSE. A frame step and an object
+// switch both come through here, and throwing them back to the first
+// map every time would make the strip unusable during playback.
+//
+// 🔴 AND A CHOICE OUTLIVES A FRAME THAT CANNOT HONOUR IT. The maps
+// are resolved backwards per frame, so a contact map that starts at
+// frame 2 simply does not exist at frame 0 - and falling back there
+// used to overwrite the chosen key, so scrubbing to the start and
+// forward again left the reader on PAE with no way to tell why.
+// `_wantKey` is what they CLICKED; `mapKey` is what is on screen.
+```
+
+<a id="heatmap-l725-a-frame-that-inherited-the-same-map-redraws-noth"></a>
+### `src/panels/heatmap.js` (around line 725)
+
+```text
+// 🔴 A FRAME THAT INHERITED THE SAME MAP REDRAWS NOTHING. Every frame
+// step comes through here, and _selectMap ends in _syncAxes, which
+// relayouts - which resizes the canvas, and a resized canvas is a
+// CLEARED one. During a live trajectory that is one clear-and-repaint
+// per frame as frames arrive: the panel flickers. `setMap` has guarded
+// on the key alone since it was written; this needs the ENTRY too,
+// because a contact map that changes every recycle keeps one key while
+// its data moves. Identity is the right test - the maps are resolved
+// by backward search, so an inherited one is the SAME object, and a
+// new one never is.
+```
+
+<a id="heatmap-l1324-the-map-s-own-layout-wins-and-it-defines-its-own"></a>
+### `src/panels/heatmap.js` (around line 1324)
+
+```text
+// 🔴 THE MAP'S OWN LAYOUT WINS, AND IT DEFINES ITS OWN RESIDUE AXIS.
+// Everything below is the fallback for a map that says nothing - a
+// parsed structure's PAE, where the renderer's array IS this
+// matrix's.
+//
+// 🔴 AND IT SCALES BY ITS OWN LENGTH, NOT BY `this.residues`. That
+// field comes from a DIFFERENT key of the same entry (`n`/`pae_n`),
+// so the two are independent inputs and can disagree - and this file
+// has the scar to prove what that costs: a residue index scaled by
+// the wrong count is a line ruled in the wrong place, silently, which
+// is the whole fault the field exists to stop. Saying the array is
+// the axis removes the dependency instead of testing it, and it is
+// EXACTLY `residueToCell` wherever the two agree, which is every
+// payload anything in this tree produces.
+```
+
+<a id="heatmap-l1496-the-plot-is-centred-and-the-caption-lives-in-its"></a>
+### `src/panels/heatmap.js` (around line 1496)
+
+```text
+// 🔴 THE PLOT IS CENTRED, AND THE CAPTION LIVES IN ITS
+// MARGIN - it does not add to it. Centring the ASSEMBLY
+// (caption plus plot) is defensible arithmetic and looks
+// wrong: a 15px column of thin vertical text reads as part
+// of the white space, so the eye sees the plot sitting 27px
+// from one edge and 10 from the other. Measured on a 340px
+// panel, that is a 17px lean. Centre the PLOT and the
+// caption sits in the margin the centring already left.
+//
+// The `max` is what keeps it honest when the plot is nearly
+// as wide as the panel: the caption still gets its column,
+// and the lean comes back rather than the text being clipped.
+```
+
+<a id="heatmap-l1531-both-captions-are-centred-in-a-band-of-the-same"></a>
+### `src/panels/heatmap.js` (around line 1531)
+
+```text
+// 🔴 BOTH CAPTIONS ARE CENTRED IN A BAND OF THE SAME
+// THICKNESS, which is the only way they end up the same
+// distance from their edges. The y one was already centred
+// in its 15px column - 2.5px of clearance for 10px text -
+// while the x one was pinned at `bottom: 1px`, so it sat
+// closer to the edge and the pair looked lopsided. Centring
+// is stated the same way for both rather than by working
+// out one offset from the other, which drifts the moment
+// the font changes.
+```
+
+<a id="heatmap-l1581-and-the-rule-the-active-tab-breaks-through-it-is"></a>
+### `src/panels/heatmap.js` (around line 1581)
+
+```text
+// ...and the rule the active tab breaks through. It is the
+// strip's own bottom border, so it spans the plot's full
+// width rather than stopping at the last tab.
+// 🔴 ABOVE THE BOX, NOT INSIDE IT. `bottom: 100%` puts the
+// strip on the container's outer top edge, so the tabs read as
+// controls OVER the panel the way a folder tab does. Inside, in
+// a reserved white band, they read as part of the plot - and
+// they cost the plot that band. The box's own top border is
+// the baseline the active tab breaks through, so the strip
+// needs none of its own.
+```
+
+<a id="heatmap-l1723-the-codec-arrives-with-the-data-viewer-py-encode"></a>
+### `src/panels/heatmap.js` (around line 1723)
+
+```text
+// 🔴 THE CODEC ARRIVES WITH THE DATA. viewer.py encodes
+// `byte = round(value * per_unit)` and SENDS the number
+// rather than trusting this file's table to match its
+// own - a scale looked up on both sides is two tables
+// that must agree. The registry's is the fallback, for a
+// host page that wrote bytes into `frame.maps` itself.
+// WHAT THE MAP SAYS ABOUT ITSELF, all optional and all
+// beating the built-in registry: the value bounds the
+// bytes were encoded against, the colour stops to draw
+// them with, and what to call it on its tab.
+```
+
+<a id="heatmap-l1738-and-whose-chains-these-are-the-boundaries-were-r"></a>
+### `src/panels/heatmap.js` (around line 1738)
+
+```text
+// 🔴 AND WHOSE CHAINS THESE ARE. The boundaries were ruled
+// from `renderer.chains`, which belongs to whatever is
+// DRAWN - and during a fold that is the PREVIOUS job's
+// structure, because the new object has none yet. The
+// guard that stood there compared LENGTHS, which cannot
+// tell "this array describes this matrix" from "this
+// array happens to be the same size": change the copy
+// count or the sequence length so the totals coincide and
+// the last job's boundaries are ruled across this
+// picture. A map that states its own layout cannot be
+// wrong about it.
+```
+
+<a id="heatmap-l1787-no-special-case-for-pae-this-delegated-that-key-"></a>
+### `src/panels/heatmap.js` (around line 1787)
+
+```text
+// 🔴 NO SPECIAL CASE FOR `pae`. This delegated that key to
+// resolveFrame - which reads the LEGACY `frame.pae` field and knows
+// nothing about `frame.maps` - so a PAE handed over as a full map
+// entry resolved to null on every frame and simply never appeared.
+// `mapsOfFrame` already folds the legacy field in under this key, so
+// one generic walk is correct for both and there is nothing to keep
+// in step. `resolveFrame` still exists for `resolveData`, which
+// core/mol.js calls.
+```
+
+<a id="heatmap-l1801-the-cache-is-a-floor-not-an-answer-returning-fra"></a>
+### `src/panels/heatmap.js` (around line 1801)
+
+```text
+// 🔴 THE CACHE IS A FLOOR, NOT AN ANSWER. Returning frames[c] straight
+// out skips every frame BETWEEN c and frameIndex - so once the cache
+// held frame 0, a frame carrying no map of its own resolved to the
+// FIRST map in the trajectory rather than the nearest one behind it.
+// A host that attaches a map just after adding its frame - which is
+// what computing one off the critical path means - lands in exactly
+// that window on every frame: the panel jumps back to the original
+// map and then snaps forward when the map arrives. It reads as a
+// flicker and it is a wrong answer.
+//
+// As a floor it still saves the scan it was written for: nothing below
+// c needs looking at, because c is known to have the map.
+```
+
+<a id="ui-l236-the-skin-travels-with-the-rows-and-it-is-scoped-"></a>
+### `src/parts/ui.js` (around line 236)
+
+```text
+// THE SKIN TRAVELS WITH THE ROWS, and it is scoped to this container.
+// Forty-six rules lived in src/app/style.css and nowhere else, so a
+// notebook mounting this panel got working verbs under browser-default
+// buttons. Scoping by the container's id is what stops them reaching a
+// host page's own controls - the same reason SHELL_CSS does it - and
+// two viewers sharing an id share one identical stylesheet, which is
+// the right answer rather than a collision.
+// 🔴 AND THE ID IS ESCAPED, BECAUSE A NOTEBOOK'S IS A UUID.
+// viewer.py wraps each viewer in `<div id="{uuid4}">`, and a uuid4
+// begins with a digit about six times in ten - `#3f2b1c...` is not a
+// valid CSS selector at all, so EVERY rule under it is dropped and the
+// panel comes up in browser defaults. Flaky by construction: the same
+// code drew a correct panel or a bare one depending on a random id, and
+// it took three runs of tests/selection_shells.py to see a second face.
+```
+
+<a id="ui-l260-and-now-the-canvas-is-measured-against-the-finis"></a>
+### `src/parts/ui.js` (around line 260)
+
+```text
+// 🔴 AND NOW THE CANVAS IS MEASURED AGAINST THE FINISHED SHELL.
+//
+// setupViewport sized it above, before either panel existed - and the panels
+// are most of the shell's width, so that measurement was of a DOM that was
+// still being built. Nothing had drawn yet, so nothing was wrong to look at;
+// what it cost was the first draw happening at one size and everything being
+// thrown away and built again when the ResizeObserver noticed the real one.
+// Measured on 1UBQ, two mesh builds a page load, at 100x600 and then 706x706.
+//
+// This is the same measurement the observer makes, called once here where the
+// DOM it measures is complete. It is silent - no render - because the first
+// draw has not happened yet, so there is nothing to correct, only something to
+// avoid. The observer stays for what it is actually for: the window changing
+// afterwards.
+```
+
+<a id="ui-l275-the-listeners-once-the-panel-is-somewhere-whethe"></a>
+### `src/parts/ui.js` (around line 275)
+
+```text
+// The listeners, once the panel is somewhere - whether this built it or the
+// page shipped its own. A shell that mounted neither wires nothing.
+//
+// AND THIS IS WHERE THE HOST LEARNS WHICH VIEWER. py2dmolSelectionHost MERGES,
+// so naming the renderer here leaves a status bar or an afterChange the shell
+// set at load time alone - and being called once per viewer is exactly right:
+// the newest viewer is the one the panel edits. Without it the wiring's own
+// closing updateSelectionToolsState() runs against no renderer at all, which
+// is the throw-halfway-through-the-wiring that reads from outside as a panel
+// that never opens.
+```
+
+<a id="ui-l296-4-setup-the-heatmap-panel-if-enabled"></a>
+### `src/parts/ui.js` (around line 296)
+
+```text
+// 4. Setup the heatmap panel (if enabled).
+//
+// `config.heatmap.enabled` is the switch, and `config.pae.enabled` is the
+// same object under its old name - normalizeConfig aliases them, so a host
+// page or a saved session written before the rename still turns the panel
+// ...and the confidence trace, which is the same decision one panel along: the
+// module is in every bundle and does nothing at all until a container exists,
+// so what turns it on is the switch AND the markup. `panels/plddt.js` finds
+// its own box (#plddtContainer), scoped to this viewer and falling back to the
+// page, because an embed's host puts it BESIDE the viewer.
+```
+
+<a id="ui-l516-wait-for-scatter-script-to-load-online-mode"></a>
+### `src/parts/ui.js` (around line 516)
+
+```text
+// Wait for scatter script to load (online mode).
+// ON `document`, WHICH IS WHERE IT IS SENT. panels/scatter.js
+// does document.dispatchEvent(new Event(...)) and a bare
+// Event does not bubble, so a window listener never heard
+// it. Load order has masked this: the panel is in the
+// bundle, so ScatterPlotViewer is already there and the
+// branch above is the one that runs. It stops being masked
+// the moment the panel arrives any other way.
+```
+
+<a id="ui-l572-one-option-per-sse-palette-from-the-cartoon-s-ow"></a>
+### `src/parts/ui.js` (around line 572)
+
+```text
+// ONE OPTION PER SSE PALETTE, from the cartoon's own table rather than a
+// second list here: 'SSE (PyMOL)', 'SSE (Jmol)'. The dropdown's value is
+// `ss:<palette>` for those, which is the only composite value it carries - so
+// everything that reads or writes it goes through the two helpers below.
+//
+// This replaces a whole second control: a custom dropdown under Color that
+// drew each palette as five colour chips, because a native <select> cannot
+// colour its options. Ninety lines, the only thing in the panel that was
+// neither a select nor a toggle, and it never did look like its neighbours.
+```
+
+<a id="ui-l659-no-sse-palette-widget-any-more-it-was-a-custom-d"></a>
+### `src/parts/ui.js` (around line 659)
+
+```text
+// NO SSE PALETTE WIDGET ANY MORE. It was a custom dropdown in the Style panel
+// that drew each palette as five colour chips - C H E N L, each letter on its
+// own palette colour - because a native <select> cannot colour its options.
+// Ninety lines, the only control in the panel that was neither a select nor a
+// toggle, and it never looked like its neighbours: it needed the sibling
+// select's border, radius, height, font and padding copied onto it at runtime,
+// a `flex: none` so the panel's own flex rule would stop overriding its
+// height, and its own caret. The Color dropdown carries one option per palette
+// instead - see the expansion above. `renderer._syncSsPaletteChip` went with
+// it; core/mol.js calls _colorSelectValue() now, which covers every palette
+// change from any source.
+```
+
+<a id="ui-l873-cyclic-the-fourth-control-the-shared-panel-showe"></a>
+### `src/parts/ui.js` (around line 873)
+
+```text
+// CYCLIC, THE FOURTH CONTROL THE SHARED PANEL SHOWED AND ONLY THE WEBSITE
+// WIRED. parts/panel.js is one table and every shell mounts it, so the box was
+// there in the notebook and in the embed - unchecked whatever the config said,
+// and inert when clicked. Same shape as Orient and Clip before them: a control
+// that exists, looks like the website's, and does nothing.
+//
+// The ring is closed in setCoords, not in render, so a repaint alone changes
+// nothing: the frame has to be reloaded. reloadDrawn does whatever is on
+// screen, which may be several objects.
+```
+
+<a id="ui-l902-focus-as-a-mode-and-a-top-level-button-because-w"></a>
+### `src/parts/ui.js` (around line 902)
+
+```text
+// FOCUS, AS A MODE - and a top-level BUTTON, because what it changes is what a
+// CLICK does and a reader looking for that does not open a style panel. It
+// LATCHES, so it says aria-pressed and wears the same lit skin as Clip.
+//
+// WRAPPED, NOT SUBSCRIBED. setResidueSelection dispatches
+// py2dmol-residue-selection-change on DOCUMENT, so two viewers on one page
+// would each act on the other's clicks - parts/embed.js wraps for the same
+// reason and says so. The guard is not optional either: focusOn calls
+// setResidueSelection itself, to put the halo on what was clicked.
+//
+// CLICKING THE BACKGROUND COMES BACK OUT. A click on nothing is an empty
+// selection, which is the same signal the mode reads to focus - so the way
+// back needs no second control and no second gesture.
+```
+
+<a id="ui-l959-a-mode-with-a-door-at-each-end-entering-remember"></a>
+### `src/parts/ui.js` (around line 959)
+
+```text
+// A MODE WITH A DOOR AT EACH END. Entering remembers everything -
+// the selection, every object's side chains, the slab, and the
+// whole camera including its angle - and then clears the
+// decorations so the session starts from the structure and not
+// from the reader's leftovers. Leaving puts all of it back.
+//
+// The CAMERA is not reset on the way in: the mode's promise is
+// that it does not rotate, so the first click moves in from
+// wherever the reader was standing.
+```
+
+<a id="ui-l1031-6-setup-animation-and-object-controls"></a>
+### `src/parts/ui.js` (around line 1031)
+
+```text
+// 6. Setup animation and object controls
+// ...DECLARED, at last. This was the one control never fetched here: it was
+// passed to setUIControls as a bare `controlsContainer`, which nothing in the
+// repo declares, and resolved through the browser's legacy named access on
+// window - <div id="controlsContainer"> quietly becomes window.controlsContainer.
+// It therefore ignored containerElement entirely, so two viewers on one page
+// both drove the FIRST one's strip, and a page without the id killed
+// wireViewerUI with a ReferenceError from a line that reads like a local.
+```
+
+<a id="ui-l1050-which-object-is-being-edited-the-picker-beside-t"></a>
+### `src/parts/ui.js` (around line 1050)
+
+```text
+// WHICH OBJECT IS BEING EDITED - the picker beside the sequence strip. It
+// sits in the sequence panel, which is a sibling of the viewer container
+// rather than inside it, so the container query comes back empty and the
+// renderer would have no picker at all: no options, no change listener,
+// and no way to switch objects. Falls back to the document, and stays
+// container-first so two viewers on one page keep their own.
+// ...and only when there is EXACTLY ONE on the page. Several viewers can
+// share a document - see the grid - and a fallback that takes the first
+// match would hand this renderer another viewer's picker, so both would
+// drive the same one.
+```
+
+<a id="ui-l1094-same-rule-as-the-width-slider-only-a-real-gestur"></a>
+### `src/parts/ui.js` (around line 1094)
+
+```text
+// Same rule as the Width slider: only a real gesture takes the
+// control over. Nothing dispatches a synthetic 'input' at this
+// slider today, but the two latches are siblings and drifted once
+// already - the guard makes that impossible rather than lucky.
+// NOTHING TO RECORD. cartoon/geom.js asks whether the value differs
+// from the look's own default, which a drag makes true by itself -
+// where the Width slider beside this one has a real per-style memory
+// to keep. See thicknessIsChosen in cartoon/geom.js.
+```
+
+<a id="ui-l1117-no-cache-invalidation-here-and-the-comment-that-"></a>
+### `src/parts/ui.js` (around line 1117)
+
+```text
+// 🔴 NO CACHE INVALIDATION HERE, AND THE COMMENT THAT WAS SAID "strand
+// geometry changes, so cached segment geometry is stale". The first
+// half is true and the second does not follow: _invalidateSegmentCache
+// drops which residues form segments, the cyclic chains, the secondary
+// structure assignment and the nucleic base pairing, and not one of
+// those depends on how flat a strand is drawn. Its key does not even
+// mention it - object, frame, count, overlay - so keeping the cache is
+// correct by construction rather than by luck.
+//
+// It cost a third of a drag. On 1AOI, 1103 positions, eight steps, with
+// the station path taking every one of them and no mesh rebuilt either
+// way: 173.9 ms against 117.7, medians of six interleaved runs in both
+// orders. The picture is identical - 0.0000% of pixels, worst channel
+// 0 - which is what makes this a removal rather than a trade.
+```
+
+<a id="ui-l1158-no-cache-invalidation-for-the-reason-the-sheet-f"></a>
+### `src/parts/ui.js` (around line 1158)
+
+```text
+// NO CACHE INVALIDATION, for the reason the sheet-flat slider above
+// gives: an arrowhead is ribbon geometry and this cache holds which
+// residues form segments, the cyclic chains, the SS assignment and the
+// base pairing. Arrows change the mesh - they are topology, 196 pieces
+// against 186 on 1UBQ, so a rebuild happens either way - but the
+// rebuild can start from the assignment it already has. 418.6 ms
+// against 377.8 on 1AOI over eight toggles, same eight rebuilds, and
+// the same picture to the last channel.
+```
+
+<a id="ui-l1279-which-objects-are-on-screen-asked-for-from-pytho"></a>
+### `src/parts/ui.js` (around line 1279)
+
+```text
+// WHICH OBJECTS ARE ON SCREEN, asked for from Python - the renderer's own
+// setter and nothing else. setShownObjects is what keeps _framedObjects, the
+// record of which objects the camera has already accommodated; assigning
+// shownObjects and rebuilding by hand skips it and the view never widens onto
+// the second structure. parts/embed.js's showObjects() calls the same setter.
+//
+// Python sends an EXPLICIT LIST - show_objects() resolves "all of them" in
+// Python, at the moment of the call - so there is no second spelling of "all"
+// for the two sides to disagree about.
+```
+
+<a id="ui-l1416-handle-box"></a>
+### `src/parts/ui.js` (around line 1416)
+
+```text
+// Handle box
+//
+// 🔴 THE BOX IS THE FRAME; bg IS THE PAPER, and turning the frame off used to
+// repaint the paper. `canvas.style.background = 'transparent'` ran AFTER the
+// seeding above and threw the requested colour away, and setClearColor(true)
+// stopped the renderer painting one either way - so `bg` did nothing whenever
+// `box` was false. py2Dmol.grid defaults box to FALSE, which is why this read
+// as "bg does not work in a grid".
+//
+// White is the default and cannot be told apart from "not asked for", so it
+// keeps the old behaviour: no box and no colour means a viewer that floats on
+// whatever the page is. Any other colour is a request, and is honoured.
+```
+
+<a id="ui-l1787-a-frame-s-own-colour-set-after-that-frame-was-al"></a>
+### `src/parts/ui.js` (around line 1787)
+
+```text
+// A FRAME'S OWN COLOUR, set after that frame was already delivered.
+// `color` above is the object's; set_color(..., frame=N) writes the
+// frame's, and the frame is only ever sent once - _sent_frame_count sees
+// to that - so there was no way for the change to travel and the call did
+// nothing at all on a live viewer. Keyed by frame index, as Python's map
+// is; JSON makes the key a string.
+//
+// The map is AUTHORITATIVE rather than a patch: Python sends every frame
+// that has a colour, so a frame missing from it is a frame whose colour
+// was taken off, and merging would make that one uncleared.
+```

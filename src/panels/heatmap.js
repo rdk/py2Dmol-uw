@@ -99,15 +99,8 @@ const MAP_SCALES = {
         empty: 'No Contact Map',
         vmin: 0,
         vmax: 1,
-        // 🔴 A CONTACT MAP CAPTIONS ITS AXES BECAUSE PAE DOES. Both are
-        // symmetric in the residue index and neither caption says anything
-        // surprising - but the panel reserves its axis bands for the maps it
-        // HOLDS, so a map with no caption beside one with two makes the
-        // reservation change the moment the second arrives. A prediction adds
-        // them at different times: the contact map comes off the trunk before
-        // there is a structure, the PAE only after the confidence head. So the
-        // plot resized mid-fold, which is the same jump switching tabs used to
-        // produce and has the same cure.
+        // INVARIANT: A CONTACT MAP CAPTIONS ITS AXES BECAUSE PAE DOES. Both are
+        // Full note: docs/INCIDENT_HISTORIES.md#heatmap-l102-a-contact-map-captions-its-axes-because-pae-does
         xlabel: 'Position',
         ylabel: 'Position',
         ramp: (value) => {
@@ -122,28 +115,15 @@ const MAP_SCALES = {
 };
 const DEFAULT_MAP_KEY = 'pae';
 const MAP_ORDER = Object.keys(MAP_SCALES);
-// 🔴 A MAP THIS FILE HAS NEVER HEARD OF IS NOT A PAE. Falling back to the
-// default key gave an unknown map PAE's ramp AND PAE's codec: a 0-1 quantity
-// decoded at eight bytes per unit is every cell inside the first eighth of
-// the scale, drawn as one flat blue - a plausible picture of nothing. The
-// generic scale is a probability, because that is what an unnamed residue x
-// residue map almost always is, and it is GREY so that it cannot be mistaken
-// for one of the two the panel actually understands. Its `per_unit` still
-// arrives with the data and wins; this is only what to do without one.
+// INVARIANT: A MAP THIS FILE HAS NEVER HEARD OF IS NOT A PAE. Falling back to the
+// Full note: docs/INCIDENT_HISTORIES.md#heatmap-l125-a-map-this-file-has-never-heard-of-is-not-a-pae-
 const GENERIC_SCALE = {
     label: null,   // labelFor falls back to the key, which is its name
     empty: 'No Data',
     vmin: 0,
     vmax: 1,
-    // 🔴 AND IT RAMPS OVER THE MAP'S OWN DOMAIN, NOT OVER 0-1. A scale with
-    // no opinion about units has no business assuming the values are
-    // probabilities - `perUnit` is exactly the declaration that they are
-    // not, since a map states its own `vmin`/`vmax`. The first version
-    // clamped the decoded VALUE at 1, so a distance map over 0-127 A drew
-    // its top 99% as flat black: arithmetically fine, visually empty, and it
-    // passed a "has it got more than 20 colours" check because the bottom 1%
-    // still ramped. `frac` is the byte over 255, which IS the position
-    // between whatever vmin and vmax the map declared.
+    // INVARIANT: AND IT RAMPS OVER THE MAP'S OWN DOMAIN, NOT OVER 0-1. A scale with
+    // Full note: docs/INCIDENT_HISTORIES.md#heatmap-l138-and-it-ramps-over-the-map-s-own-domain-not-over-
     ramp: (value, colorblind, mode, frac) => {
         const t = Math.max(0, Math.min(1, frac || 0));
         const c = Math.round(255 + (34 - 255) * t);
@@ -152,17 +132,8 @@ const GENERIC_SCALE = {
 };
 const scaleFor = (key) => MAP_SCALES[key] || GENERIC_SCALE;
 
-// 🔴 A RAMP THAT A CALLER CAN STATE HAS TO BE DATA, NOT A FUNCTION. It comes
-// from Python through JSON and from a host page through a config object, so
-// `colors` is a list of stops and this turns it into the same (value, cb,
-// mode, frac) callback the built-in ramps are. Two forms:
-//
-//   ['#ffffff', '#253494']                     evenly spaced
-//   [[0, '#00f'], [0.5, '#fff'], [1, '#f00']]  positions stated
-//
-// It ramps on `frac` - the position between the map's vmin and vmax - which
-// is what a stop list means. The built-ins stay functions because PAE's is
-// HSV-based and not a lerp; a caller's `colors` overrides whichever it is.
+// INVARIANT: A RAMP THAT A CALLER CAN STATE HAS TO BE DATA, NOT A FUNCTION. It comes
+// Full note: docs/INCIDENT_HISTORIES.md#heatmap-l155-a-ramp-that-a-caller-can-state-has-to-be-data-no
 function parseHexColor(h) {
     if (typeof h !== 'string') return null;
     let t = h.trim().replace(/^#/, '');
@@ -208,15 +179,8 @@ function rampFromStops(colors) {
     };
 }
 
-// 🔴 THE MARKUP IDS TOOK THE SAME TREATMENT AS `window.PAE`, and it was
-// inconsistent not to at first. A host page OWNS this markup - three shells
-// here and every embedding page elsewhere - so renaming the id outright is a
-// panel that silently never mounts. But an id that says `pae` on a box
-// holding a contact map is exactly the confusion the rename exists to
-// remove, and it is the MOST visible of the old names because it is the one
-// a host page author types. So: the new id wins, the old one still works,
-// and the documentation teaches the new. Same shape as the JS aliases and
-// the `paeBoxes:` patch key.
+// INVARIANT: THE MARKUP IDS TOOK THE SAME TREATMENT AS `window.PAE`, and it was
+// Full note: docs/INCIDENT_HISTORIES.md#heatmap-l211-the-markup-ids-took-the-same-treatment-as-window
 const PANEL_IDS = ['#heatmapContainer', '#paeContainer'];
 const CANVAS_IDS = ['#heatmapCanvas', '#paeCanvas'];
 const findIn = (root, ids) => {
@@ -251,14 +215,8 @@ const MAP_TAB_CSS = 'font: 11px/1 system-ui, sans-serif;'
     // 46% would be 184% of it. min-width 0 is what lets a flex item ellipsis
     // at all - without it the content width is the floor.
     + ' flex: 0 1 auto; min-width: 0;';
-// The tab's text: what the panel calls that kind of map, else the KEY.
-// There is no per-map `title`. The key already names the map, and a second
-// name for the same thing bought nothing but a way for the two to disagree -
-// and it cost a per-frame mutation path of its own, because a title can
-// change between frames where a key cannot: the strip is rebuilt only when
-// the key SET changes (rebuilding destroys the button under the pointer), so
-// a retitled map needed its text patched in place every frame. Name the key
-// what you want to read.
+// INVARIANT: The tab's text: what the panel calls that kind of map, else the KEY.
+// Full note: docs/INCIDENT_HISTORIES.md#heatmap-l254-the-tab-s-text-what-the-panel-calls-that-kind-of
 const labelFor = (key) => (MAP_SCALES[key] && MAP_SCALES[key].label) || key;
 
 // ============================================================================
@@ -708,30 +666,14 @@ class HeatmapRenderer {
         const keys = maps ? Object.keys(maps).filter((k) => maps[k] && maps[k].data) : [];
         const previous = this.maps;
         this.maps = keys.length ? maps : null;
-        // KEEP THE READER ON THE TAB THEY CHOSE. A frame step and an object
-        // switch both come through here, and throwing them back to the first
-        // map every time would make the strip unusable during playback.
-        //
-        // 🔴 AND A CHOICE OUTLIVES A FRAME THAT CANNOT HONOUR IT. The maps
-        // are resolved backwards per frame, so a contact map that starts at
-        // frame 2 simply does not exist at frame 0 - and falling back there
-        // used to overwrite the chosen key, so scrubbing to the start and
-        // forward again left the reader on PAE with no way to tell why.
-        // `_wantKey` is what they CLICKED; `mapKey` is what is on screen.
+        // INVARIANT: KEEP THE READER ON THE TAB THEY CHOSE. A frame step and an object
+        // Full note: docs/INCIDENT_HISTORIES.md#heatmap-l711-keep-the-reader-on-the-tab-they-chose-a-frame-st
         const key = keys.indexOf(this._wantKey) >= 0 ? this._wantKey
             : (keys.indexOf(this.mapKey) >= 0 ? this.mapKey : keys[0]);
         const entry = key ? maps[key] : null;
 
-        // 🔴 A FRAME THAT INHERITED THE SAME MAP REDRAWS NOTHING. Every frame
-        // step comes through here, and _selectMap ends in _syncAxes, which
-        // relayouts - which resizes the canvas, and a resized canvas is a
-        // CLEARED one. During a live trajectory that is one clear-and-repaint
-        // per frame as frames arrive: the panel flickers. `setMap` has guarded
-        // on the key alone since it was written; this needs the ENTRY too,
-        // because a contact map that changes every recycle keeps one key while
-        // its data moves. Identity is the right test - the maps are resolved
-        // by backward search, so an inherited one is the SAME object, and a
-        // new one never is.
+        // INVARIANT: A FRAME THAT INHERITED THE SAME MAP REDRAWS NOTHING. Every frame
+        // Full note: docs/INCIDENT_HISTORIES.md#heatmap-l725-a-frame-that-inherited-the-same-map-redraws-noth
         const held = previous && key ? previous[key] : null;
         const same = entry !== null && entry === held && key === this.mapKey
             && this._sameKeys(previous, maps);
@@ -1321,20 +1263,8 @@ class HeatmapRenderer {
     // Helper to draw chain boundary lines in PAE plot
     _drawChainBoundaries(n, cellSize) {
         const renderer = this.mainRenderer;
-        // 🔴 THE MAP'S OWN LAYOUT WINS, AND IT DEFINES ITS OWN RESIDUE AXIS.
-        // Everything below is the fallback for a map that says nothing - a
-        // parsed structure's PAE, where the renderer's array IS this
-        // matrix's.
-        //
-        // 🔴 AND IT SCALES BY ITS OWN LENGTH, NOT BY `this.residues`. That
-        // field comes from a DIFFERENT key of the same entry (`n`/`pae_n`),
-        // so the two are independent inputs and can disagree - and this file
-        // has the scar to prove what that costs: a residue index scaled by
-        // the wrong count is a line ruled in the wrong place, silently, which
-        // is the whole fault the field exists to stop. Saying the array is
-        // the axis removes the dependency instead of testing it, and it is
-        // EXACTLY `residueToCell` wherever the two agree, which is every
-        // payload anything in this tree produces.
+        // INVARIANT: THE MAP'S OWN LAYOUT WINS, AND IT DEFINES ITS OWN RESIDUE AXIS.
+        // Full note: docs/INCIDENT_HISTORIES.md#heatmap-l1324-the-map-s-own-layout-wins-and-it-defines-its-own
         if (Array.isArray(this.mapChains) && this.mapChains.length > 0) {
             // 🔴 RESIDUES HERE, CELLS THERE. The map's array is one entry
             // per RESIDUE and `n` is the matrix SIDE; on a resampled matrix
@@ -1493,18 +1423,8 @@ function mountPanel(renderer, heatmapPanel, heatmapCanvas) {
         // SQUARE, because the matrix is n x n and `size` is used for
         // both axes.
         const size = Math.max(40, Math.floor(Math.min(availW, availH)));
-        // 🔴 THE PLOT IS CENTRED, AND THE CAPTION LIVES IN ITS
-        // MARGIN - it does not add to it. Centring the ASSEMBLY
-        // (caption plus plot) is defensible arithmetic and looks
-        // wrong: a 15px column of thin vertical text reads as part
-        // of the white space, so the eye sees the plot sitting 27px
-        // from one edge and 10 from the other. Measured on a 340px
-        // panel, that is a 17px lean. Centre the PLOT and the
-        // caption sits in the margin the centring already left.
-        //
-        // The `max` is what keeps it honest when the plot is nearly
-        // as wide as the panel: the caption still gets its column,
-        // and the lean comes back rather than the text being clipped.
+        // INVARIANT: THE PLOT IS CENTRED, AND THE CAPTION LIVES IN ITS
+        // Full note: docs/INCIDENT_HISTORIES.md#heatmap-l1496-the-plot-is-centred-and-the-caption-lives-in-its
         const left = Math.max(padL, Math.round((boxW - size) / 2));
         const top = Math.max(padT,
             Math.round((boxH - padB - size) / 2));
@@ -1528,15 +1448,8 @@ function mountPanel(renderer, heatmapPanel, heatmapCanvas) {
             strip.style.width = size + 'px';
             strip.style.right = 'auto';
         }
-        // 🔴 BOTH CAPTIONS ARE CENTRED IN A BAND OF THE SAME
-        // THICKNESS, which is the only way they end up the same
-        // distance from their edges. The y one was already centred
-        // in its 15px column - 2.5px of clearance for 10px text -
-        // while the x one was pinned at `bottom: 1px`, so it sat
-        // closer to the edge and the pair looked lopsided. Centring
-        // is stated the same way for both rather than by working
-        // out one offset from the other, which drifts the moment
-        // the font changes.
+        // INVARIANT: BOTH CAPTIONS ARE CENTRED IN A BAND OF THE SAME
+        // Full note: docs/INCIDENT_HISTORIES.md#heatmap-l1531-both-captions-are-centred-in-a-band-of-the-same
         if (xLabel) {
             xLabel.style.left = left + 'px';
             xLabel.style.width = size + 'px';
@@ -1578,16 +1491,8 @@ function mountPanel(renderer, heatmapPanel, heatmapCanvas) {
         strip.className = 'py2dmol-map-tabs';
         strip.setAttribute('role', 'tablist');
         strip.setAttribute('aria-label', 'Which map to show');
-        // ...and the rule the active tab breaks through. It is the
-        // strip's own bottom border, so it spans the plot's full
-        // width rather than stopping at the last tab.
-        // 🔴 ABOVE THE BOX, NOT INSIDE IT. `bottom: 100%` puts the
-        // strip on the container's outer top edge, so the tabs read as
-        // controls OVER the panel the way a folder tab does. Inside, in
-        // a reserved white band, they read as part of the plot - and
-        // they cost the plot that band. The box's own top border is
-        // the baseline the active tab breaks through, so the strip
-        // needs none of its own.
+        // INVARIANT: and the rule the active tab breaks through. It is the
+        // Full note: docs/INCIDENT_HISTORIES.md#heatmap-l1581-and-the-rule-the-active-tab-breaks-through-it-is
         strip.style.cssText = 'position: absolute; bottom: 100%;'
             + ' left: 0; right: 0; height: ' + HM_TAB_H + 'px;'
             + ' display: none; align-items: flex-end; gap: 3px;'
@@ -1720,32 +1625,15 @@ const Heatmap = {
                 out[k] = {
                     data,
                     n: e.n || e.residues || 0,
-                    // 🔴 THE CODEC ARRIVES WITH THE DATA. viewer.py encodes
-                    // `byte = round(value * per_unit)` and SENDS the number
-                    // rather than trusting this file's table to match its
-                    // own - a scale looked up on both sides is two tables
-                    // that must agree. The registry's is the fallback, for a
-                    // host page that wrote bytes into `frame.maps` itself.
-                    // WHAT THE MAP SAYS ABOUT ITSELF, all optional and all
-                    // beating the built-in registry: the value bounds the
-                    // bytes were encoded against, the colour stops to draw
-                    // them with, and what to call it on its tab.
+                    // INVARIANT: THE CODEC ARRIVES WITH THE DATA. viewer.py encodes
+                    // Full note: docs/INCIDENT_HISTORIES.md#heatmap-l1723-the-codec-arrives-with-the-data-viewer-py-encode
                     vmin: (e.vmin === undefined || e.vmin === null) ? null : +e.vmin,
                     vmax: (e.vmax === undefined || e.vmax === null) ? null : +e.vmax,
                     colors: Array.isArray(e.colors) ? e.colors : null,
                     xlabel: (typeof e.xlabel === 'string') ? e.xlabel : null,
                     ylabel: (typeof e.ylabel === 'string') ? e.ylabel : null,
-                    // 🔴 AND WHOSE CHAINS THESE ARE. The boundaries were ruled
-                    // from `renderer.chains`, which belongs to whatever is
-                    // DRAWN - and during a fold that is the PREVIOUS job's
-                    // structure, because the new object has none yet. The
-                    // guard that stood there compared LENGTHS, which cannot
-                    // tell "this array describes this matrix" from "this
-                    // array happens to be the same size": change the copy
-                    // count or the sequence length so the totals coincide and
-                    // the last job's boundaries are ruled across this
-                    // picture. A map that states its own layout cannot be
-                    // wrong about it.
+                    // INVARIANT: AND WHOSE CHAINS THESE ARE. The boundaries were ruled
+                    // Full note: docs/INCIDENT_HISTORIES.md#heatmap-l1738-and-whose-chains-these-are-the-boundaries-were-r
                     chains: Array.isArray(e.chains) ? e.chains : null,
                     // ...and the pre-vmin/vmax spelling, which said the same
                     // thing as `vmin: 0, vmax: 255/perUnit`.
@@ -1784,32 +1672,16 @@ const Heatmap = {
      * keeps working exactly as it did.
      */
     resolveMapFrame: function (object, frameIndex, key) {
-        // 🔴 NO SPECIAL CASE FOR `pae`. This delegated that key to
-        // resolveFrame - which reads the LEGACY `frame.pae` field and knows
-        // nothing about `frame.maps` - so a PAE handed over as a full map
-        // entry resolved to null on every frame and simply never appeared.
-        // `mapsOfFrame` already folds the legacy field in under this key, so
-        // one generic walk is correct for both and there is nothing to keep
-        // in step. `resolveFrame` still exists for `resolveData`, which
-        // core/mol.js calls.
+        // INVARIANT: NO SPECIAL CASE FOR `pae`. This delegated that key to
+        // Full note: docs/INCIDENT_HISTORIES.md#heatmap-l1787-no-special-case-for-pae-this-delegated-that-key-
         if (!object || !object.frames || frameIndex < 0
             || frameIndex >= object.frames.length) return null;
         const has = (f) => !!(f && this.mapsOfFrame(f)[key]);
         if (has(object.frames[frameIndex])) return object.frames[frameIndex];
         const cache = object._lastMapFrame || (object._lastMapFrame = {});
         const c = cache[key];
-        // 🔴 THE CACHE IS A FLOOR, NOT AN ANSWER. Returning frames[c] straight
-        // out skips every frame BETWEEN c and frameIndex - so once the cache
-        // held frame 0, a frame carrying no map of its own resolved to the
-        // FIRST map in the trajectory rather than the nearest one behind it.
-        // A host that attaches a map just after adding its frame - which is
-        // what computing one off the critical path means - lands in exactly
-        // that window on every frame: the panel jumps back to the original
-        // map and then snaps forward when the map arrives. It reads as a
-        // flicker and it is a wrong answer.
-        //
-        // As a floor it still saves the scan it was written for: nothing below
-        // c needs looking at, because c is known to have the map.
+        // INVARIANT: THE CACHE IS A FLOOR, NOT AN ANSWER. Returning frames[c] straight
+        // Full note: docs/INCIDENT_HISTORIES.md#heatmap-l1801-the-cache-is-a-floor-not-an-answer-returning-fra
         const floor = (c >= 0 && c < frameIndex && has(object.frames[c])) ? c : 0;
         for (let i = frameIndex - 1; i >= floor; i--) {
             if (has(object.frames[i])) { cache[key] = i; return object.frames[i]; }

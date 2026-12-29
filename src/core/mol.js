@@ -149,14 +149,8 @@ function initializePy2DmolViewer(containerElement, viewerId) {
                 this._onDispose(() => window.removeEventListener('py2dmol_cartoon_loaded', onCartoonLoaded));
             }
             this.style = _style;
-            // Richardson is the cartoon draw path with a per-SS profile preset.
-            // ...set properly a few lines down, once stylePreset is resolved.
-            // It used to be decided HERE, by whether the config NAMED the
-            // preset - while stylePreset below defaults to richardson when it
-            // does not. So a viewer built with style:'cartoon' and no preset
-            // reported stylePreset 'richardson' and drew none of it: every
-            // fallback in this constructor asks cartoonRichardson, and it was
-            // false. py2Dmol.view(style='cartoon') has never been Richardson.
+            // INVARIANT: Richardson is the cartoon draw path with a per-SS profile preset.
+            // Full note: docs/INCIDENT_HISTORIES.md#mol-l152-richardson-is-the-cartoon-draw-path-with-a-per-s
             this.cartoonRichardson = false;
             // Preset LABEL for the GUI dropdown; the concrete values arrive
             // as normal settings, so this only names them.
@@ -836,17 +830,8 @@ function initializePy2DmolViewer(containerElement, viewerId) {
 
         // Helper to set data field with inheritance from cache
         _setDataField(fieldName, cacheFieldName, value, n, defaultFn) {
-            // 🔴 THE DEFAULT IS BUILT ONCE PER SHAPE, NOT ONCE PER FRAME. A
-            // field the frames do not carry - position_elements on a CA-only
-            // trajectory, say - took a fresh n-element array on every step, so
-            // its contents never changed and its IDENTITY changed every time.
-            // That is an allocation a frame, and it defeats every cache that
-            // asks "is this the same data?" the cheap way: the segment colour
-            // key compared six arrays by identity and one of them was new each
-            // step, so the key never matched once.
-            //
-            // Cached per field and per length, and only for the DEFAULT - a
-            // real array is passed through exactly as before.
+            // INVARIANT: THE DEFAULT IS BUILT ONCE PER SHAPE, NOT ONCE PER FRAME. A
+            // Full note: docs/INCIDENT_HISTORIES.md#mol-l839-the-default-is-built-once-per-shape-not-once-per
             const def = () => {
                 const c = (this._defaultFields || (this._defaultFields = {}))[fieldName];
                 if (c && c.n === n) return c.arr;
@@ -869,19 +854,8 @@ function initializePy2DmolViewer(containerElement, viewerId) {
 
         // Helper method to invalidate segment cache
         _invalidateSegmentCache() {
-            // 🔴 THE RIBBON TRACE IS NOT DROPPED HERE, and it used to be.
-            //
-            // The reasoning looked sound - the trace is a curve through these
-            // segments, so it goes stale with them - and it broke the thing it
-            // was protecting: toggling Cyclic invalidates AFTER the rebuild
-            // that would have refilled it, so the trace went to null and
-            // nothing ever asked for another. The selection went back to
-            // chording every helix and stayed that way.
-            //
-            // It does not need dropping. A cartoon BUILD refills it, and a
-            // build happens exactly when the ribbon changes - that is what the
-            // mesh signature is for, and it is deliberately generous. Between
-            // two builds the ribbon is the same ribbon.
+            // INVARIANT: THE RIBBON TRACE IS NOT DROPPED HERE, and it used to be.
+            // Full note: docs/INCIDENT_HISTORIES.md#mol-l872-the-ribbon-trace-is-not-dropped-here-and-it-used
             this.cachedSegmentIndices = null;
             this.cachedSegmentIndicesCoords = null;
             this.cachedSegmentIndicesFrame = -1;
@@ -1249,14 +1223,8 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             if ((style || this.style) === 'cartoon') {
                 if (typeof G.render !== 'function' || !window.py2dmolCartoon) return false;
             } else if (typeof G.renderTube !== 'function') return false;
-            // A 2D CANVAS IS A 2D CANVAS, the screen's or an export's. It used
-            // to insist on the screen one, which is why Capture was always the
-            // 2D drawing however the viewer was drawn: saveImage renders into a
-            // canvas of its own at k times the size, and that is a display of
-            // k times the density as far as this stage is concerned. An SVG
-            // context is still refused - there is no vector to hand back from a
-            // raster - and so is a buffer the driver will not make that big,
-            // which the GPU module checks for itself.
+            // INVARIANT: A 2D CANVAS IS A 2D CANVAS, the screen's or an export's. It used
+            // Full note: docs/INCIDENT_HISTORIES.md#mol-l1252-a-2d-canvas-is-a-2d-canvas-the-screen-s-or-an-ex
             if (!ctx || !ctx.canvas || !ctx.drawImage || ctx.getSerializedSvg) return false;
             return true;
         }
@@ -1662,14 +1630,8 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             const tubeNames = groups.get('tube') || [];
             if (!cartoonNames.length || !tubeNames.length) return false;
             const framed = this.drawnStats() || object;
-            // ...AND NO WIDER THAN IT HAS TO BE. Every depth bias in both
-            // shaders - the outline's, the tube's skirt and caps - is a
-            // constant in NDC, so widening the range makes each of them stand
-            // for a LARGER distance in Angstrom. Measured on 1TIM + 1UBQ with
-            // a range 20% too wide: the cartoon's outline lost to the tube
-            // behind it over a fifth of the pixels where the two overlap.
-            // maxExtent is already the bounding radius of what is drawn; the
-            // margin covers a capsule's bulge and a ribbon's thickness.
+            // INVARIANT: AND NO WIDER THAN IT HAS TO BE. Every depth bias in both
+            // Full note: docs/INCIDENT_HISTORIES.md#mol-l1665-and-no-wider-than-it-has-to-be-every-depth-bias-
             const layers = (typeof window !== 'undefined') ? window.py2dmolLayers : null;
             const layersActive = !!(layers && typeof layers.hasActiveLayers === 'function' && layers.hasActiveLayers(this));
             const baseR = ((framed && framed.maxExtent > 0) ? framed.maxExtent : 30) + 4;
@@ -1735,20 +1697,8 @@ function initializePy2DmolViewer(containerElement, viewerId) {
             const n = segments ? segments.length : 0;
             if (!n) return false;
 
-            // WHICH SEGMENTS ARE DRAWN - and in no particular order, which is
-            // the whole point of being here. The 2D pass sorts this list back
-            // to front because its painter has nothing else to resolve overlap
-            // with; the GPU has a depth buffer.
-            //
-            // KEPT BETWEEN FRAMES. The answer depends on the mask and the
-            // segment list and on nothing else - not on the view - so turning
-            // the model does not change it. Rescanning anyway cost 2.5 ms of a
-            // 20 ms frame at 320,000 positions.
-            //
-            // Pointer comparison is exact here: core/mol.js only ever
-            // ASSIGNS visiblePositions (null, a new Set, or a freshly combined
-            // one) and rebuilds segmentIndices into a new array. Neither is
-            // edited in place, so an unchanged pointer is an unchanged answer.
+            // INVARIANT: WHICH SEGMENTS ARE DRAWN - and in no particular order, which is
+            // Full note: docs/INCIDENT_HISTORIES.md#mol-l1738-which-segments-are-drawn-and-in-no-particular-or
             const vis = this.visiblePositions;
             // ...and the backbone switch, which changes WHICH segments are in
             // the list. Left out of the key the cached order outlived the
@@ -1983,14 +1933,8 @@ function initializePy2DmolViewer(containerElement, viewerId) {
         _gpuWillDraw(ctx) {
             if (this.useGPU !== true) return false;
             if (this.drawMode) return false;      // see _gpuWillTake
-            // 🔴 AND THE CONTEXT, WHEN THERE IS ONE. This asked from STATE
-            // alone, and the comment beside it said being wrong costs a
-            // repaint and never a wrong picture - which was true while the
-            // answer only chose WHEN to do work. It also gates the CPU
-            // occlusion pass, and that is work the fallback NEEDS: an SVG
-            // export refuses the GPU (see _gpuWillTake) but this said yes, so
-            // the shadows were never computed and the vector came out flat.
-            // gpu + tube + svg, reported as "the shadow is lost".
+            // INVARIANT: AND THE CONTEXT, WHEN THERE IS ONE. This asked from STATE
+            // Full note: docs/INCIDENT_HISTORIES.md#mol-l1986-and-the-context-when-there-is-one-this-asked-fro
             if (ctx && (ctx.getSerializedSvg || !ctx.drawImage || !ctx.canvas)) {
                 return false;
             }
@@ -2480,14 +2424,8 @@ function initializePy2DmolViewer(containerElement, viewerId) {
     }
     const RendererCls = _cachedRendererCls;
 
-    // ...and the container wired to it: the canvas, the controls, the data
-    // the page arrived with, and the public API. See parts/ui.js.
-    //
-    // TWO WIRERS, CHOSEN BY THE CONFIG AND NEVER BY WHAT HAPPENS TO BE LOADED.
-    // parts/ui.js expects the notebook's markup - forty-two controls it looks
-    // up by id - and parts/embed.js expects a bare canvas. A page that asks for
-    // the embed and did not load it gets a clear error here, not the panel
-    // wirer reaching for controls that are not there.
+    // INVARIANT: and the container wired to it: the canvas, the controls, the data
+    // Full note: docs/INCIDENT_HISTORIES.md#mol-l2483-and-the-container-wired-to-it-the-canvas-the-con
     const rawConfig = (window.py2dmol_configs || {})[viewerId]
         || window.viewerConfig || {};
     if (rawConfig.embed) {

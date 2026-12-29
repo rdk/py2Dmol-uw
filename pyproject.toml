@@ -41,6 +41,7 @@ include = ["py2Dmol*"]
 
 [tool.setuptools.package-data]
 py2Dmol = [
+    "py.typed",
     "resources/viewer.html",
     "resources/bundles/py2Dmol.notebook.min.js",
 ]

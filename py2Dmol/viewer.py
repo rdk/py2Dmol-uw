@@ -8,17 +8,14 @@ AI Context: MAIN PYTHON INTERFACE
 - Generates HTML/JS for embedding in Jupyter/Colab.
 - Implements the "Live Mode" communication bridge (Python -> JS).
 """
-import copy
-import html
 import json
-import math
 import os
 import re
 import urllib.error  # noqa: F401
 import urllib.request  # noqa: F401
 import uuid
 import importlib.resources
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Union
 
 import gemmi
 import numpy as np
@@ -351,7 +348,7 @@ def _check_plugin_name(name):
     return name
 
 
-def register_plugin(name, js_source, version=None):
+def register_plugin(name: str, js_source: str, version: Optional[str] = None) -> None:
     """Register an external plugin's JavaScript, to be inlined into every page
     whose viewer carries a payload for ``name`` (see ``view.add_plugin``).
 
@@ -1184,7 +1181,7 @@ class view:
         display(HTML(html_string))
         self._last_display_delivered = True
 
-    def clear(self):
+    def clear(self) -> None:
         """Clears all objects and frames from the viewer."""
         self.objects = []
         self._current_object_data = None
@@ -1707,7 +1704,7 @@ class view:
         if self._is_live:
             self._send_incremental_update()
 
-    def set_frame_policy(self, policy, name=None):
+    def set_frame_policy(self, policy: str, name: Optional[str] = None) -> None:
         """
         What this object does when the timeline runs past its last frame.
 
@@ -1747,7 +1744,7 @@ class view:
         """
         return _set_frame_policy_impl(self, policy, name=name)
 
-    def set_sse(self, sse, name=None, chain=None, position=None):
+    def set_sse(self, sse: Optional[str], name: Optional[str] = None, chain: Optional[str] = None, position: Any = None) -> None:
         """
         Override the secondary structure of specific residues.
 
@@ -1799,7 +1796,7 @@ class view:
         """
         return _set_basepairs_impl(self, pairs, name=name)
 
-    def set_opacity(self, opacity, name=None, chain=None, position=None):
+    def set_opacity(self, opacity: float, name: Optional[str] = None, chain: Optional[str] = None, position: Any = None) -> None:
         """
         Fade residues so what is behind them shows through.
 
@@ -2170,7 +2167,7 @@ class view:
             mark_objects=True,
         )
 
-    def show(self):
+    def show(self) -> None:
         """
         Displays the viewer.
 
@@ -2331,7 +2328,7 @@ class view:
     # flag off for the duration of the call whatever the viewer was doing, and
     # a live viewer stays live afterwards.
 
-    def to_html(self, title=None, bundle='inline'):
+    def to_html(self, title: Optional[str] = None, bundle: str = 'inline') -> str:
         """The viewer as a complete HTML document that opens on its own.
 
         Args:
@@ -2370,7 +2367,7 @@ class view:
         """`py2Dmol-<12 hex>.min.js` - the name IS the content hash. See to_html."""
         return _bundle_filename_for(_EXPORT_BUNDLE, share_key_fn=_share_key)
 
-    def save_html(self, filepath, title=None, bundle='inline'):
+    def save_html(self, filepath: Union[str, os.PathLike[str]], title: Optional[str] = None, bundle: str = 'inline') -> str:
         """Write to_html() to a file, and the external bundle beside it if asked.
 
         Args:

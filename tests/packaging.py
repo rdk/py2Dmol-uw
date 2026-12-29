@@ -174,7 +174,10 @@ for name, line in sorted(opened.items()):
 # ...and the other direction, which is only untidy rather than broken: a file
 # shipped and never opened is dead weight in every install.
 for name in sorted(shipped - set(opened)):
-    print(f"  unused      {name}  (shipped, never opened)")
+    if name == "../py.typed":
+        print(f"  marker      {name}  (PEP 561 typing marker)")
+    else:
+        print(f"  unused      {name}  (shipped, never opened)")
 
 if not opened:
     bad.append("no _resource_text(...) calls found at all - this"
