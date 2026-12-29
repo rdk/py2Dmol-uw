@@ -318,6 +318,9 @@ t('a lone atom reaches the GPU, as a disc', () => {
         fs.readFileSync('src/cartoon/paintgl_pack.js', 'utf8'),
         sandbox, { filename: 'gpu_pack' });
     require('vm').runInContext(
+        fs.readFileSync('src/cartoon/paintgl_mesh_rib.js', 'utf8'),
+        sandbox, { filename: 'gpu_mesh_rib' });
+    require('vm').runInContext(
         fs.readFileSync('src/cartoon/paintgl_mesh.js', 'utf8'),
         sandbox, { filename: 'gpu_mesh' });
     require('vm').runInContext(

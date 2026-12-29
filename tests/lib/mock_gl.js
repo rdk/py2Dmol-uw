@@ -443,6 +443,7 @@ module.exports = function loadMockGL(treeOrOpts, maybeOpts) {
     run('src/cartoon/paint2d.js');
     run('src/cartoon/paintgl_shaders.js');
     run('src/cartoon/paintgl_pack.js');
+    run('src/cartoon/paintgl_mesh_rib.js');
     run('src/cartoon/paintgl_mesh.js');
     run('src/cartoon/paintgl_direct.js');
     run('src/cartoon/paintgl_debug.js');

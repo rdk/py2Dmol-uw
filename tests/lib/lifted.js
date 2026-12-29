@@ -12,7 +12,7 @@ const L=require('../lift.js');
 // concatenation and reads everything else from disk.
 const readNamed = (f) => (f === 'the web app' ? L.app
     : require('fs').readFileSync(f, 'utf8'));
-const readPaintGL = () => ['src/cartoon/paintgl_pack.js', 'src/cartoon/paintgl_mesh.js',
+const readPaintGL = () => ['src/cartoon/paintgl_pack.js', 'src/cartoon/paintgl_mesh_rib.js', 'src/cartoon/paintgl_mesh.js',
     'src/cartoon/paintgl_direct.js', 'src/cartoon/paintgl_debug.js',
     'src/cartoon/paintgl_stations.js', 'src/cartoon/paintgl_tube.js',
     'src/cartoon/paintgl_progs.js', 'src/cartoon/paintgl_scene.js',

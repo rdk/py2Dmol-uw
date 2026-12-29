@@ -176,6 +176,7 @@ MODULES = [
     Mod('paint2d',    'src/cartoon/paint2d.js', ['web']),
     Mod('paintgl-shaders',    'src/cartoon/paintgl_shaders.js',    ['web']),
     Mod('paintgl-pack',       'src/cartoon/paintgl_pack.js',       ['web']),
+    Mod('paintgl-mesh-rib',   'src/cartoon/paintgl_mesh_rib.js',   ['web']),
     Mod('paintgl-mesh',       'src/cartoon/paintgl_mesh.js',       ['web']),
     Mod('paintgl-direct',     'src/cartoon/paintgl_direct.js',     ['web']),
     Mod('paintgl-debug',      'src/cartoon/paintgl_debug.js',      ['web']),
@@ -235,7 +236,7 @@ _CORE_COMMON = [
 ]
 _IO_PARSE = ['bcif', 'parse-pdb', 'parse-cif', 'biounit', 'parse', 'parse-bcif', 'workerpool']
 _GPU_PAINTER = [
-    'paintgl-shaders', 'paintgl-pack', 'paintgl-mesh', 'paintgl-direct',
+    'paintgl-shaders', 'paintgl-pack', 'paintgl-mesh-rib', 'paintgl-mesh', 'paintgl-direct',
     'paintgl-debug', 'paintgl-stations', 'paintgl-tube',
     'paintgl-progs', 'paintgl-scene', 'paintgl-draw', 'paintgl-cache', 'paintgl',
 ]
