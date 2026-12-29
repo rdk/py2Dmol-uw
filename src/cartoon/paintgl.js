@@ -182,294 +182,9 @@ const P3_ATTR_NAMES = [
 ];
 const P3_ATTR_SIZES = new Int32Array([3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 2]);
 const P3_ATTR_OFFS = new Int32Array([0, 12, 24, 36, 48, 56, 64, 72, 80, 84, 88]);
-function getP3AttrLocs(p) {
-    let locs = p3ALocCache.get(p);
-    if (!locs) {
-        locs = new Int32Array(P3_ATTR_NAMES.length);
-        for (let i = 0; i < P3_ATTR_NAMES.length; i++) locs[i] = aLoc(p, P3_ATTR_NAMES[i]);
-        p3ALocCache.set(p, locs);
-    }
-    return locs;
-}
-function bindPackedFillVAO(p, baseOffBytes) {
-    const locs = getP3AttrLocs(p);
-    for (let i = 0; i < 4; i++) {
-        const l = locs[i];
-        if (l < 0) continue;
-        gl.enableVertexAttribArray(l);
-        gl.vertexAttribPointer(l, 3, gl.FLOAT, false, FILL_BYTES, baseOffBytes + P3_ATTR_OFFS[i]);
-        gl.vertexAttribDivisor(l, 1);
-    }
-    for (let i = 4; i < 8; i++) {
-        const l = locs[i];
-        if (l < 0) continue;
-        gl.enableVertexAttribArray(l);
-        gl.vertexAttribPointer(l, 4, gl.SHORT, true, FILL_BYTES, baseOffBytes + P3_ATTR_OFFS[i]);
-        gl.vertexAttribDivisor(l, 1);
-    }
-    for (let i = 8; i < 10; i++) {
-        const l = locs[i];
-        if (l < 0) continue;
-        gl.enableVertexAttribArray(l);
-        gl.vertexAttribPointer(l, 4, gl.UNSIGNED_BYTE, false, FILL_BYTES, baseOffBytes + P3_ATTR_OFFS[i]);
-        gl.vertexAttribDivisor(l, 1);
-    }
-    const lId = locs[10];
-    if (lId >= 0) {
-        gl.enableVertexAttribArray(lId);
-        gl.vertexAttribPointer(lId, 2, gl.FLOAT, false, FILL_BYTES, baseOffBytes + 88);
-        gl.vertexAttribDivisor(lId, 1);
-    }
-}
 const PINK_ATTR_NAMES = ['aP0', 'aP1', 'aN0In', 'aN1In', 'aEdgeIds', 'aEdgeColFlags', 'aEdgeW'];
-function getPInkAttrLocs(p) {
-    let locs = pInkALocCache.get(p);
-    if (!locs) {
-        locs = new Int32Array(PINK_ATTR_NAMES.length);
-        for (let i = 0; i < PINK_ATTR_NAMES.length; i++) locs[i] = aLoc(p, PINK_ATTR_NAMES[i]);
-        pInkALocCache.set(p, locs);
-    }
-    return locs;
-}
-function bindPackedInkVAO(p) {
-    const locs = getPInkAttrLocs(p);
-    if (locs[0] >= 0) { gl.enableVertexAttribArray(locs[0]); gl.vertexAttribPointer(locs[0], 3, gl.FLOAT, false, EDGE_BYTES, 0); gl.vertexAttribDivisor(locs[0], 1); }
-    if (locs[1] >= 0) { gl.enableVertexAttribArray(locs[1]); gl.vertexAttribPointer(locs[1], 3, gl.FLOAT, false, EDGE_BYTES, 12); gl.vertexAttribDivisor(locs[1], 1); }
-    if (locs[2] >= 0) { gl.enableVertexAttribArray(locs[2]); gl.vertexAttribPointer(locs[2], 4, gl.SHORT, true, EDGE_BYTES, 24); gl.vertexAttribDivisor(locs[2], 1); }
-    if (locs[3] >= 0) { gl.enableVertexAttribArray(locs[3]); gl.vertexAttribPointer(locs[3], 4, gl.SHORT, true, EDGE_BYTES, 32); gl.vertexAttribDivisor(locs[3], 1); }
-    if (locs[4] >= 0) { gl.enableVertexAttribArray(locs[4]); gl.vertexAttribPointer(locs[4], 2, gl.FLOAT, false, EDGE_BYTES, 40); gl.vertexAttribDivisor(locs[4], 1); }
-    if (locs[5] >= 0) { gl.enableVertexAttribArray(locs[5]); gl.vertexAttribPointer(locs[5], 4, gl.UNSIGNED_BYTE, false, EDGE_BYTES, 48); gl.vertexAttribDivisor(locs[5], 1); }
-    if (locs[6] >= 0) { gl.enableVertexAttribArray(locs[6]); gl.vertexAttribPointer(locs[6], 1, gl.FLOAT, false, EDGE_BYTES, 52); gl.vertexAttribDivisor(locs[6], 1); }
-}
-function getPDrawULocs(p) {
-    let ul = pDrawULocCache.get(p);
-    if (!ul) {
-        ul = {
-            uStations: uLoc(p, 'uStations'),
-            uStationW: uLoc(p, 'uStationW'),
-            uPieces: uLoc(p, 'uPieces'),
-            uPieceW: uLoc(p, 'uPieceW'),
-            uRot: uLoc(p, 'uRot'),
-            uSize: uLoc(p, 'uSize'),
-            uViewportOrg: uLoc(p, 'uViewportOrg'),
-            uZRange: uLoc(p, 'uZRange'),
-            uShift: uLoc(p, 'uShift'),
-            uShadeRange: uLoc(p, 'uShadeRange'),
-            uScale: uLoc(p, 'uScale'),
-            uPersp: uLoc(p, 'uPersp'),
-            uFL: uLoc(p, 'uFL'),
-            uShowRibbon: uLoc(p, 'uShowRibbon'),
-            uShowSticks: uLoc(p, 'uShowSticks'),
-            uDiscInk: uLoc(p, 'uDiscInk'),
-            uVis: uLoc(p, 'uVis'),
-            uVisW: uLoc(p, 'uVisW'),
-            uVisN: uLoc(p, 'uVisN'),
-            uPal: uLoc(p, 'uPal'),
-            uPalW: uLoc(p, 'uPalW'),
-            uFlatCull: uLoc(p, 'uFlatCull'),
-            uPaper: uLoc(p, 'uPaper'),
-            uShadeAmt: uLoc(p, 'uShadeAmt'),
-            uInnerShade: uLoc(p, 'uInnerShade'),
-            uTintK0: uLoc(p, 'uTintK0'),
-            uTintK1: uLoc(p, 'uTintK1'),
-            uHiGain: uLoc(p, 'uHiGain'),
-            uKnee: uLoc(p, 'uKnee'),
-            uStickKnee: uLoc(p, 'uStickKnee'),
-            uDepthFloor: uLoc(p, 'uDepthFloor'),
-            uCel: uLoc(p, 'uCel'),
-            uExact: uLoc(p, 'uExact'),
-            uZOnly: uLoc(p, 'uZOnly'),
-            uAOTex: uLoc(p, 'uAOTex'),
-            uSizeF: uLoc(p, 'uSizeF'),
-            uAOTexel: uLoc(p, 'uAOTexel'),
-            uAOUVMax: uLoc(p, 'uAOUVMax'),
-            uUseAO: uLoc(p, 'uUseAO'),
-            uAOAmt: uLoc(p, 'uAOAmt'),
-        };
-        pDrawULocCache.set(p, ul);
-    }
-    return ul;
-}
-function getPInkULocs(p) {
-    let ul = pDrawULocCache.get(p);
-    if (!ul) {
-        ul = {
-            uRot: uLoc(p, 'uRot'),
-            uSize: uLoc(p, 'uSize'),
-            uViewportOrg: uLoc(p, 'uViewportOrg'),
-            uZRange: uLoc(p, 'uZRange'),
-            uShift: uLoc(p, 'uShift'),
-            uShadeRange: uLoc(p, 'uShadeRange'),
-            uScale: uLoc(p, 'uScale'),
-            uVis: uLoc(p, 'uVis'),
-            uVisW: uLoc(p, 'uVisW'),
-            uVisN: uLoc(p, 'uVisN'),
-            uPersp: uLoc(p, 'uPersp'),
-            uFL: uLoc(p, 'uFL'),
-            uShowRibbon: uLoc(p, 'uShowRibbon'),
-            uShowSticks: uLoc(p, 'uShowSticks'),
-            uWidth: uLoc(p, 'uWidth'),
-            uBias: uLoc(p, 'uBias'),
-            uInkTint: uLoc(p, 'uInkTint'),
-            uHandoff: uLoc(p, 'uHandoff'),
-            uBiasMax: uLoc(p, 'uBiasMax'),
-            uInkBase: uLoc(p, 'uInkBase'),
-            uInkFloor: uLoc(p, 'uInkFloor'),
-            uPaperInk: uLoc(p, 'uPaperInk'),
-            uPal: uLoc(p, 'uPal'),
-            uPalW: uLoc(p, 'uPalW'),
-        };
-        pDrawULocCache.set(p, ul);
-    }
-    return ul;
-}
-function getPTubeULocs(p) {
-    let ul = pDrawULocCache.get(p);
-    if (!ul) {
-        ul = {
-            uViewportOrg: uLoc(p, 'uViewportOrg'),
-            uVis: uLoc(p, 'uVis'),
-            uVisW: uLoc(p, 'uVisW'),
-            uVisN: uLoc(p, 'uVisN'),
-            uRot: uLoc(p, 'uRot'),
-            uSize: uLoc(p, 'uSize'),
-            uShift: uLoc(p, 'uShift'),
-            uZRange: uLoc(p, 'uZRange'),
-            uScale: uLoc(p, 'uScale'),
-            uPersp: uLoc(p, 'uPersp'),
-            uFL: uLoc(p, 'uFL'),
-            uRatio: uLoc(p, 'uRatio'),
-            uDepthCue: uLoc(p, 'uDepthCue'),
-            uSizeF: uLoc(p, 'uSizeF'),
-            uZOnly: uLoc(p, 'uZOnly'),
-            uUseAO: uLoc(p, 'uUseAO'),
-            uGrowPx: uLoc(p, 'uGrowPx'),
-            uPushZ: uLoc(p, 'uPushZ'),
-            uSkirtZ: uLoc(p, 'uSkirtZ'),
-            uEndCaps: uLoc(p, 'uEndCaps'),
-            uCapZ: uLoc(p, 'uCapZ'),
-            uDarken: uLoc(p, 'uDarken'),
-            uLit: uLoc(p, 'uLit'),
-            uAOTex: uLoc(p, 'uAOTex'),
-            uAOTexel: uLoc(p, 'uAOTexel'),
-            uAOUVMax: uLoc(p, 'uAOUVMax'),
-        };
-        pDrawULocCache.set(p, ul);
-    }
-    return ul;
-}
 const rotMat3 = new Float32Array(9);
-function setRotMat3(R) {
-    rotMat3[0] = R[0][0]; rotMat3[1] = R[1][0]; rotMat3[2] = R[2][0];
-    rotMat3[3] = R[0][1]; rotMat3[4] = R[1][1]; rotMat3[5] = R[2][1];
-    rotMat3[6] = R[0][2]; rotMat3[7] = R[1][2]; rotMat3[8] = R[2][2];
-    return rotMat3;
-}
-function uLoc(p, name) {
-    let m = uLocCache.get(p);
-    if (!m) uLocCache.set(p, m = Object.create(null));
-    const v = m[name];
-    return v !== undefined ? v : (m[name] = gl.getUniformLocation(p, name));
-}
 const commonULocCache = new WeakMap();
-function getCommonULocs(p) {
-    let cl = commonULocCache.get(p);
-    if (!cl) {
-        cl = {
-            uClipNear: uLoc(p, 'uClipNear'),
-            uClipFar: uLoc(p, 'uClipFar'),
-            uClipFade: uLoc(p, 'uClipFade'),
-            uClipPlaneCount: uLoc(p, 'uClipPlaneCount'),
-            uClipPlanes: uLoc(p, 'uClipPlanes[0]'),
-            uClipView: uLoc(p, 'uClipView'),
-            uStateOn: uLoc(p, 'uStateOn'),
-            uHoverTint: uLoc(p, 'uHoverTint'),
-            uSelectTint: uLoc(p, 'uSelectTint'),
-            uDimTint: uLoc(p, 'uDimTint'),
-            uPaperTex: uLoc(p, 'uPaperTex'),
-            uPaperSize: uLoc(p, 'uPaperSize'),
-            uGrainK: uLoc(p, 'uGrainK'),
-            uPencil: uLoc(p, 'uPencil'),
-        };
-        commonULocCache.set(p, cl);
-    }
-    return cl;
-}
-function uCacheOf(p) {
-    let c = p._uc;
-    if (!c) { c = new Float64Array(72); c.fill(NaN); p._uc = c; }
-    return c;
-}
-function setU1f(p, slot, loc, v) {
-    if (loc === null) return;
-    const c = p._uc || uCacheOf(p);
-    if (c[slot] !== v) { c[slot] = v; gl.uniform1f(loc, v); }
-}
-function setU1i(p, slot, loc, v) {
-    if (loc === null) return;
-    const c = p._uc || uCacheOf(p);
-    if (c[slot] !== v) { c[slot] = v; gl.uniform1i(loc, v); }
-}
-function setU2f(p, slot, loc, a, b) {
-    if (loc === null) return;
-    const c = p._uc || uCacheOf(p);
-    if (c[slot] !== a || c[slot + 1] !== b) { c[slot] = a; c[slot + 1] = b; gl.uniform2f(loc, a, b); }
-}
-function setU3f(p, slot, loc, a, b, d) {
-    if (loc === null) return;
-    const c = p._uc || uCacheOf(p);
-    if (c[slot] !== a || c[slot + 1] !== b || c[slot + 2] !== d) {
-        c[slot] = a; c[slot + 1] = b; c[slot + 2] = d;
-        gl.uniform3f(loc, a, b, d);
-    }
-}
-function setU4f(p, slot, loc, a, b, d, e) {
-    if (loc === null) return;
-    const c = p._uc || uCacheOf(p);
-    if (c[slot] !== a || c[slot + 1] !== b || c[slot + 2] !== d || c[slot + 3] !== e) {
-        c[slot] = a; c[slot + 1] = b; c[slot + 2] = d; c[slot + 3] = e;
-        gl.uniform4f(loc, a, b, d, e);
-    }
-}
-function aLoc(p, name) {
-    let m = aLocCache.get(p);
-    if (!m) aLocCache.set(p, m = Object.create(null));
-    const v = m[name];
-    return v !== undefined ? v : (m[name] = gl.getAttribLocation(p, name));
-}
-function getOrCreateVAO(key, vbo, setupFn) {
-    let rec = bufVaoMap.get(vbo);
-    if (!rec) bufVaoMap.set(vbo, rec = new Map());
-    let vao = rec.get(key);
-    if (!vao) {
-        vao = gl.createVertexArray();
-        gl.bindVertexArray(vao);
-        gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-        setupFn();
-        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, quadIdx);
-        rec.set(key, vao);
-    } else {
-        gl.bindVertexArray(vao);
-    }
-    return vao;
-}
-function trackGL(h) { if (h) liveGLHandles.add(h); return h; }
-function dropGLBuf(b) {
-    if (!b || !liveGLHandles.delete(b)) return;
-    const rec = bufVaoMap.get(b);
-    if (rec) {
-        if (gl) {
-            for (const vao of rec.values()) gl.deleteVertexArray(vao);
-        }
-        bufVaoMap.delete(b);
-    }
-    if (gl) gl.deleteBuffer(b);
-}
-function dropGLTex(t) {
-    if (!t || !liveGLHandles.delete(t)) return;
-    if (gl) gl.deleteTexture(t);
-}
-function isLiveGL(h) { return !!(gl && h && liveGLHandles.has(h)); }
 
 const cachedMeshRefs = {
     glFillBuf: new Map(),
@@ -479,256 +194,11 @@ const cachedMeshRefs = {
 const cachedTubeRefs = {
     glTubeBuf: new Map(),
 };
-function incRef(map, handle) {
-    if (handle) map.set(handle, (map.get(handle) || 0) + 1);
-}
-function decRef(map, handle) {
-    if (!handle) return;
-    const n = map.get(handle) || 0;
-    if (n <= 1) map.delete(handle);
-    else map.set(handle, n - 1);
-}
-function adjustMeshEntryRefs(entry, delta) {
-    if (!entry) return;
-    const fn = delta > 0 ? incRef : decRef;
-    fn(cachedMeshRefs.glFillBuf, entry.glFillBuf);
-    fn(cachedMeshRefs.glEdgeBuf, entry.glEdgeBuf);
-    fn(cachedMeshRefs.glPalTex, entry.glPalTex);
-}
-function adjustTubeEntryRefs(entry, delta) {
-    if (!entry) return;
-    const fn = delta > 0 ? incRef : decRef;
-    fn(cachedTubeRefs.glTubeBuf, entry.glTubeBuf);
-}
-
-function isCachedHandle(field, handle) {
-    if (!handle) return false;
-    const m = cachedMeshRefs[field];
-    return !!(m && m.has(handle));
-}
-
-function isCachedTubeHandle(field, handle) {
-    if (!handle) return false;
-    const m = cachedTubeRefs[field];
-    return !!(m && m.has(handle));
-}
-
-function freeTubeGL(t) {
-    if (!t) return;
-    if (gl && t.glTubeBuf && t.glTubeBuf !== bufTube && !isCachedTubeHandle('glTubeBuf', t.glTubeBuf)) {
-        dropGLBuf(t.glTubeBuf);
-    }
-    t.glTubeBuf = null;
-}
-
-function meshCacheSet(k, e) {
-    if (meshCache.has(k)) {
-        const old = meshCache.get(k);
-        adjustMeshEntryRefs(old, -1);
-        if (old) old._inMeshCache = false;
-        meshCacheBytesTotal -= (old && old.bytes) || 0;
-        meshCache.delete(k);
-    }
-    meshCache.set(k, e);
-    adjustMeshEntryRefs(e, 1);
-    if (e) e._inMeshCache = true;
-    meshCacheBytesTotal += (e && e.bytes) || 0;
-}
-
-function meshCacheDelete(k) {
-    const e = meshCache.get(k);
-    if (!e && !meshCache.has(k)) return undefined;
-    adjustMeshEntryRefs(e, -1);
-    if (e) e._inMeshCache = false;
-    meshCache.delete(k);
-    meshCacheBytesTotal -= (e && e.bytes) || 0;
-    if (meshCacheBytesTotal < 0) meshCacheBytesTotal = 0;
-    return e;
-}
-
-function meshCacheClear() {
-    for (const e of meshCache.values()) if (e) e._inMeshCache = false;
-    cachedMeshRefs.glFillBuf.clear();
-    cachedMeshRefs.glEdgeBuf.clear();
-    cachedMeshRefs.glPalTex.clear();
-    meshCache.clear();
-    meshCacheBytesTotal = 0;
-}
-
-function tubeCacheSet(k, e) {
-    if (tubeCache.has(k)) {
-        const old = tubeCache.get(k);
-        adjustTubeEntryRefs(old, -1);
-        if (old) old._inTubeCache = false;
-        tubeCacheBytesTotal -= (old && old.bytes) || 0;
-        tubeCache.delete(k);
-    }
-    tubeCache.set(k, e);
-    adjustTubeEntryRefs(e, 1);
-    if (e) e._inTubeCache = true;
-    tubeCacheBytesTotal += (e && e.bytes) || 0;
-}
-
-function tubeCacheDelete(k) {
-    const e = tubeCache.get(k);
-    if (!e && !tubeCache.has(k)) return undefined;
-    adjustTubeEntryRefs(e, -1);
-    if (e) e._inTubeCache = false;
-    tubeCache.delete(k);
-    tubeCacheBytesTotal -= (e && e.bytes) || 0;
-    if (tubeCacheBytesTotal < 0) tubeCacheBytesTotal = 0;
-    return e;
-}
-
-function tubeCacheClear() {
-    for (const e of tubeCache.values()) if (e) e._inTubeCache = false;
-    cachedTubeRefs.glTubeBuf.clear();
-    tubeCache.clear();
-    tubeCacheBytesTotal = 0;
-}
-
-function clearTubeCache() {
-    const entries = Array.from(tubeCache.values());
-    const sp = spareTube;
-    spareTube = null;
-    activeTubeEntry = null;
-    tubeCacheClear();
-    for (const entry of entries) freeTubeGL(entry);
-    if (sp) freeTubeGL(sp);
-    tubeLive = null;
-    tubeSig = null;
-    tubeOwner = null;
-    tubeCount = 0;
-    if (typeof window !== 'undefined' && _DBG.spareTube) _DBG.spareTube = null;
-}
 
 let voTickActive = false;
 let liveOwnersCached = -1;
 let liveOwnersVoSize = -1;
 
-function countLiveOwnersFast() {
-    if (typeof window === 'undefined' || !window.py2dmol_viewers) return 0;
-    if (voTickActive && liveOwnersCached >= 0 && liveOwnersVoSize === _DIRECT.getVoViewers().size) {
-        return liveOwnersCached;
-    }
-    const vs = window.py2dmol_viewers;
-    let n = 0;
-    for (const id in vs) {
-        const v = vs[id];
-        const r = v && v.renderer;
-        if (r && (!r.canvas || r.canvas.isConnected !== false)) n++;
-    }
-    if (voTickActive) {
-        liveOwnersCached = n;
-        liveOwnersVoSize = _DIRECT.getVoViewers().size;
-    }
-    return n;
-}
-
-function effectiveMeshCacheMaxEntries() {
-    if (meshCacheUserCap) return meshCacheMaxEntries;
-    const nLive = countLiveOwnersFast();
-    return nLive > 0 ? Math.max(meshCacheMaxEntries, nLive * 2) : meshCacheMaxEntries;
-}
-
-function freeMeshGL(m) {
-    if (!m) return;
-    if (gl) {
-        if (m.glFillBuf && m.glFillBuf !== buf3 && !isCachedHandle('glFillBuf', m.glFillBuf)) dropGLBuf(m.glFillBuf);
-        if (m.glEdgeBuf && m.glEdgeBuf !== bufInk && !isCachedHandle('glEdgeBuf', m.glEdgeBuf)) dropGLBuf(m.glEdgeBuf);
-        if (m.glPalTex && m.glPalTex !== palTex && !isCachedHandle('glPalTex', m.glPalTex)) dropGLTex(m.glPalTex);
-    }
-    m.glFillBuf = null;
-    m.glEdgeBuf = null;
-    m.glPalTex = null;
-    m.glPalW = 0;
-    m.glPalH = 0;
-    m.glPalSig = '';
-}
-
-function releaseUnsharedLiveGL(keepFill, keepEdge, keepPal) {
-    if (!gl) return;
-    if (buf3 && buf3 !== keepFill && !isCachedHandle('glFillBuf', buf3)) dropGLBuf(buf3);
-    if (bufInk && bufInk !== keepEdge && !isCachedHandle('glEdgeBuf', bufInk)) dropGLBuf(bufInk);
-    if (palTex && palTex !== keepPal && !isCachedHandle('glPalTex', palTex)) dropGLTex(palTex);
-}
-
-function clearCacheEntries() {
-    const entries = Array.from(meshCache.values());
-    const sp = spareMesh;
-    spareMesh = null;
-    activeCacheEntry = null;
-    meshCacheClear();
-    for (const entry of entries) freeMeshGL(entry);
-    if (sp) freeMeshGL(sp);
-    if (typeof window !== 'undefined' && _DBG.spareMesh) _DBG.spareMesh = null;
-}
-
-function clearMeshCache() {
-    clearCacheEntries();
-    lastFillBytes = 0;
-    lastEdgeBytes = 0;
-    appOwner = null;
-}
-
-function meshCacheStats() {
-    let bytes = 0;
-    let cpuBytes = 0;
-    for (const entry of meshCache.values()) {
-        if (!entry) continue;
-        bytes += entry.bytes || 0;
-        if (entry.fill) cpuBytes += entry.fill.byteLength;
-        if (entry.edges) cpuBytes += entry.edges.byteLength;
-    }
-    let tubeBytes = 0;
-    for (const entry of tubeCache.values()) {
-        if (!entry) continue;
-        tubeBytes += entry.bytes || 0;
-        if (entry.data) cpuBytes += entry.data.byteLength;
-    }
-    return {
-        entries: meshCache.size,
-        tubeEntries: tubeCache.size,
-        bytes,
-        tubeBytes,
-        cpuBytes,
-        maxEntries: effectiveMeshCacheMaxEntries(),
-        maxBytes: meshCacheMaxBytes,
-    };
-}
-
-function setMeshCacheConfig(opts) {
-    const parseCap = (v, floorInt) => {
-        if (v === Infinity) return Infinity;
-        if (typeof v === 'number' && Number.isFinite(v) && v >= 0) return floorInt ? Math.floor(v) : v;
-        return undefined;
-    };
-    if (opts === null || opts === 'auto') {
-        meshCacheMaxEntries = 16;
-        meshCacheUserCap = false;
-    } else if (typeof opts === 'number') {
-        const cap = parseCap(opts, true);
-        if (cap !== undefined) { meshCacheMaxEntries = cap; meshCacheUserCap = true; }
-    } else if (opts && typeof opts === 'object') {
-        if (opts.maxEntries === null || opts.maxEntries === 'auto') {
-            meshCacheMaxEntries = 16;
-            meshCacheUserCap = false;
-        } else {
-            const cap = parseCap(opts.maxEntries, true);
-            if (cap !== undefined) { meshCacheMaxEntries = cap; meshCacheUserCap = true; }
-        }
-        const maxB = parseCap(opts.maxBytes, false);
-        if (maxB !== undefined) meshCacheMaxBytes = maxB;
-    }
-    evictMeshCache(appSig);
-    evictTubeCache(tubeSig);
-    return meshCacheStats();
-}
-
-function setKeepMeshArrays(on) {
-    keepArrays = !!on;
-    if (!on) { lastFill = null; lastEdges = null; clearMeshCache(); }
-}
 /**
  * ...AND THE SMALLER CAP, for anything held ACROSS builds rather than between
  * two pictures. The spare slot is one mesh, exchanged, and it goes the moment
@@ -963,103 +433,14 @@ let groupPresents = 0, groupFrames = 0, lastGroupFrameToken = -1;
 let scratchBlits = 0, singlePresents = 0, plainBlits = 0;
 let activeVX = 0, activeVY = 0, activeW = 0, activeH = 0;
 
-function noteGroupFramePresented() {
-    const tl = typeof document !== 'undefined' && document.timeline ? document.timeline.currentTime : null;
-    if (typeof tl === 'number' && Number.isFinite(tl)) {
-        if (tl !== lastGroupFrameToken) {
-            lastGroupFrameToken = tl;
-            groupFrames++;
-        }
-        return;
-    }
-    groupFrames++;
-}
 let maxBackingCache = 0;
-
-function isMotionCoarse(renderer, ctx, compose) {
-    if (compose || !renderer) return false;
-    if (ctx && renderer.canvas && ctx !== renderer.ctx) return false;
-    const mode = renderer._motionQuality;
-    if (mode === 'full') return false;
-    if (mode === 'coarse') return true;
-    if (renderer.isDragging || renderer.isZooming || renderer.isOrientAnimating || renderer.isSpinning) return true;
-    if ((renderer.autoRotate && !renderer._uiPaused)
-        || Math.abs(renderer.spinVelocityX || 0) > 1e-4
-        || Math.abs(renderer.spinVelocityY || 0) > 1e-4) return true;
-    if (renderer._motionCoarseUntil && typeof performance !== 'undefined'
-        && performance.now() < renderer._motionCoarseUntil) return true;
-    return false;
-}
-
-function maxGLBackingDim() {
-    if (maxBackingCache > 0) return maxBackingCache;
-    if (!gl) return 4096;
-    const vp = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
-    const maxVp = vp ? Math.min(vp[0] || 4096, vp[1] || 4096) : 4096;
-    const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096;
-    const maxRb = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 4096;
-    maxBackingCache = Math.max(256, Math.min(4096, maxVp, maxTex, maxRb));
-    return maxBackingCache;
-}
 
 const APP_SHRINK_FRAMES = 60;
 let appShrinkFrames = 0, appShrinkMaxW = 0, appShrinkMaxH = 0;
 let occShrinkFrames = 0, occShrinkMaxW = 0, occShrinkMaxH = 0;
 let pendingExportRestore = null;
 
-function bucketDim(n) {
-    const req = Math.max(1, Math.round(n));
-    const maxDim = maxGLBackingDim();
-    if (req >= maxDim) return maxDim;
-    const step = softwareGL
-        ? (req > 512 ? 128 : 64)
-        : (req > 2048 ? 512 : (req > 512 ? 256 : 64));
-    return Math.min(maxDim, Math.ceil(req / step) * step);
-}
-
-function growCanvasBucket(cv, minW, minH) {
-    const bw = bucketDim(minW);
-    const bh = bucketDim(minH);
-    if (!cv.width || !cv.height || cv.width < minW || cv.height < minH) {
-        cv.width = Math.max(cv.width || 0, bw);
-        cv.height = Math.max(cv.height || 0, bh);
-        if (cv === appCv) {
-            appResizes++;
-            appShrinkFrames = 0; appShrinkMaxW = 0; appShrinkMaxH = 0;
-        }
-        return true;
-    }
-    if (cv === appCv) {
-        appShrinkMaxW = Math.max(appShrinkMaxW, bw);
-        appShrinkMaxH = Math.max(appShrinkMaxH, bh);
-        appShrinkFrames++;
-        if (appShrinkMaxW * appShrinkMaxH > cv.width * cv.height * 0.5) {
-            appShrinkFrames = 0; appShrinkMaxW = 0; appShrinkMaxH = 0;
-        } else if (appShrinkFrames >= APP_SHRINK_FRAMES && (appShrinkMaxW < cv.width || appShrinkMaxH < cv.height)) {
-            cv.width = appShrinkMaxW;
-            cv.height = appShrinkMaxH;
-            appResizes++;
-            appShrinkFrames = 0; appShrinkMaxW = 0; appShrinkMaxH = 0;
-            return true;
-        }
-    }
-    return false;
-}
-
 let activeClip = false, activeScX = 0, activeScY = 0, activeScW = 0, activeScH = 0;
-function setActiveViewport(x, y, w, h, toScreen) {
-    gl.viewport(x, y, w, h);
-    gl.enable(gl.SCISSOR_TEST);
-    if (toScreen && activeClip) {
-        const x0 = Math.max(x, activeScX);
-        const y0 = Math.max(y, activeScY);
-        const x1 = Math.min(x + w, activeScX + activeScW);
-        const y1 = Math.min(y + h, activeScY + activeScH);
-        gl.scissor(x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0));
-    } else {
-        gl.scissor(x, y, w, h);
-    }
-}
 let aoFbo = null, aoTex = null;             // its shadow/tint answer
 let aoFbo2 = null, aoTex2 = null;           // ...resolved
 let occW = 0, occH = 0;
@@ -1123,435 +504,9 @@ let softwareGLChecked = false;
 let swAaDropped = false;
 const activeFences = [];
 
-function pruneGpuFences() {
-    if (!gl || !activeFences.length) {
-        if (!gl) activeFences.length = 0;
-        return 0;
-    }
-    while (activeFences.length > 0) {
-        const f = activeFences[0];
-        let st = gl.SIGNALED;
-        try { st = gl.getSyncParameter(f, gl.SYNC_STATUS); } catch (_) { st = gl.SIGNALED; }
-        if (st === gl.SIGNALED) {
-            try { gl.deleteSync(f); } catch (_) {}
-            activeFences.shift();
-        } else {
-            break;
-        }
-    }
-    return activeFences.length;
-}
-
-function markGpuFrameEnd() {
-    if (!gl || activeFences.length >= 4) return;
-    try {
-        const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-        if (f) activeFences.push(f);
-        if (softwareGL) gl.flush();
-    } catch (_) {}
-}
-
-function clearGpuFences() {
-    if (gl) {
-        for (let i = 0; i < activeFences.length; i++) {
-            try { gl.deleteSync(activeFences[i]); } catch (_) {}
-        }
-    }
-    activeFences.length = 0;
-}
-
-function detectSoftwareGL(g) {
-    if (softwareGLChecked || !g) return softwareGL;
-    softwareGLChecked = true;
-    try {
-        let rName = String(g.getParameter(g.RENDERER) || '');
-        const dbg = g.getExtension('WEBGL_debug_renderer_info');
-        if (dbg) {
-            const unmasked = g.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
-            if (unmasked) rName = String(unmasked);
-        }
-        softwareGL = /SwiftShader|llvmpipe|softpipe|Software Rasterizer|Microsoft Basic Render/i.test(rName);
-    } catch (_) { softwareGL = false; }
-    return softwareGL;
-}
-
 let stationProgAttempted = false;
 let occExtChecked = false;
 let deferredProgChecks = [];
-
-function linkProgs(specs, allowFail = false) {
-    if (!gl || !specs.length) return allowFail ? { prog: null, progs: [], error: 'no gl' } : [];
-    const pending = [];
-    const shadersOf = new Map();
-    for (let i = 0; i < specs.length; i++) {
-        const [name, vsSrc, fsSrc] = specs[i];
-        const p = gl.createProgram();
-        const shs = [];
-        const vs = gl.createShader(gl.VERTEX_SHADER);
-        gl.shaderSource(vs, vsSrc); gl.compileShader(vs);
-        gl.attachShader(p, vs); shs.push(vs);
-        const fs = gl.createShader(gl.FRAGMENT_SHADER);
-        gl.shaderSource(fs, fsSrc); gl.compileShader(fs);
-        gl.attachShader(p, fs); shs.push(fs);
-        gl.linkProgram(p);
-        shadersOf.set(p, shs);
-        pending.push([name, p]);
-    }
-    const progs = [];
-    let firstErr = null;
-    for (const [name, p] of pending) {
-        let err = null;
-        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
-            for (const sh of shadersOf.get(p) || []) {
-                if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-                    err = name + ': ' + gl.getShaderInfoLog(sh);
-                    break;
-                }
-            }
-            if (!err) err = name + ': ' + (gl.getProgramInfoLog(p) || 'link failed with no log');
-        }
-        for (const sh of shadersOf.get(p) || []) {
-            try { gl.detachShader(p, sh); gl.deleteShader(sh); } catch (_) {}
-        }
-        if (err) {
-            try { gl.deleteProgram(p); } catch (_) {}
-            if (!firstErr) firstErr = err;
-            progs.push(null);
-        } else {
-            progs.push(p);
-        }
-    }
-    if (allowFail) {
-        return { prog: progs[0] || null, progs, error: firstErr };
-    }
-    if (firstErr) {
-        for (const p of progs) {
-            if (p) { try { gl.deleteProgram(p); } catch (_) {} }
-        }
-        throw new Error('WebGL program link failed: ' + firstErr);
-    }
-    return progs;
-}
-
-function clearDeferredProgRef(target, p) {
-    if (target === 'prog3' && prog3 === p) prog3 = null;
-    else if (target === 'progInk' && progInk === p) progInk = null;
-    else if (target === 'prog3Clean' && prog3Clean === p) prog3Clean = null;
-    else if (target === 'progInkClean' && progInkClean === p) progInkClean = null;
-    else if (target === 'progTube' && progTube === p) progTube = null;
-    else if (target === 'ao' && progAO === p) progAO = null;
-    else if (target === 'blur' && progBlur === p) progBlur = null;
-    else if (target === 'copy' && progCopy === p) progCopy = null;
-}
-
-function flushDeferredProgChecks() {
-    if (!deferredProgChecks.length || !gl) return;
-    const batch = deferredProgChecks;
-    deferredProgChecks = [];
-    let cleanFailed = false;
-    for (let i = 0; i < batch.length; i++) {
-        const item = batch[i];
-        const p = item.prog;
-        let err = null;
-        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
-            for (const sh of item.shs) {
-                if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-                    err = item.name + ': ' + gl.getShaderInfoLog(sh);
-                    break;
-                }
-            }
-            if (!err) err = item.name + ': ' + (gl.getProgramInfoLog(p) || 'link failed with no log');
-        }
-        for (const sh of item.shs) {
-            try { gl.detachShader(p, sh); gl.deleteShader(sh); } catch (_) {}
-        }
-        if (err) {
-            try { gl.deleteProgram(p); } catch (_) {}
-            clearDeferredProgRef(item.target, p);
-            if (item.isClean) cleanFailed = true;
-            if (typeof console !== 'undefined' && console.warn) {
-                console.warn('prewarmed WebGL program link failed:', err);
-            }
-        }
-    }
-    if (cleanFailed) {
-        cleanProgsFailed = true;
-        if (prog3Clean) { try { gl.deleteProgram(prog3Clean); } catch (_) {} prog3Clean = null; }
-        if (progInkClean) { try { gl.deleteProgram(progInkClean); } catch (_) {} progInkClean = null; }
-    }
-}
-
-function ensureLegacyProg() {
-    if (prog || !gl) return prog;
-    [prog] = linkProgs([['prog', VS, FS]]);
-    if (!buf) buf = gl.createBuffer();
-    locPos = gl.getAttribLocation(prog, 'aPos');
-    locZ = gl.getAttribLocation(prog, 'aZ');
-    locCol = gl.getAttribLocation(prog, 'aCol');
-    return prog;
-}
-
-function ensureCartoonProgs(needInk, clean) {
-    if (!gl) return;
-    flushDeferredProgChecks();
-    const useClean = !!(clean && softwareGL && !cleanProgsFailed);
-    const specs = [];
-    const targets = [];
-    if (useClean) {
-        if (!prog3Clean) { specs.push(['prog3Clean', VS3D_PACKED, FS_CLEAN]); targets.push('prog3Clean'); }
-        if (needInk && !progInkClean) { specs.push(['progInkClean', VSINK_PACKED, FSINK_CLEAN]); targets.push('progInkClean'); }
-        if (specs.length) {
-            const out = linkProgs(specs, true);
-            if (out.error || out.progs.some((p) => !p)) {
-                for (const p of out.progs) {
-                    if (p) { try { gl.deleteProgram(p); } catch (_) {} }
-                }
-                if (typeof console !== 'undefined' && console.warn) {
-                    console.warn('cartoon clean shader link failed, falling back to full shader:', out.error);
-                }
-                cleanProgsFailed = true;
-                prog3Clean = null;
-                progInkClean = null;
-                ensureCartoonProgs(needInk, false);
-                return;
-            }
-            for (let i = 0; i < targets.length; i++) {
-                if (targets[i] === 'prog3Clean') prog3Clean = out.progs[i];
-                else progInkClean = out.progs[i];
-            }
-        }
-        return;
-    }
-    if (!prog3) { specs.push(['prog3', VS3D_PACKED, FS]); targets.push('prog3'); }
-    if (needInk && !progInk) { specs.push(['progInk', VSINK_PACKED, FSINK]); targets.push('progInk'); }
-    if (!specs.length) return;
-    const res = linkProgs(specs);
-    for (let i = 0; i < targets.length; i++) {
-        if (targets[i] === 'prog3') prog3 = res[i];
-        else progInk = res[i];
-    }
-}
-
-function ensureStationProg() {
-    if (progStations || stationProgAttempted || !gl) return progStations;
-    shadowUniforms(gl);
-    stationProgAttempted = true;
-    const out = linkProgs([['stations', VS3D_STATIONS, FS]], true);
-    progStations = out.prog;
-    stationLinkError = out.error;
-    return progStations;
-}
-
-function buildTubeFS(allowConsDepth = true) {
-    const consDepth = allowConsDepth !== false && !!gl.getExtension('EXT_conservative_depth');
-    return FSTUBE
-        .replace('__CONSEXT__', consDepth
-            ? '#extension GL_EXT_conservative_depth : enable' : '')
-        .replace('__CONSDECL__', consDepth
-            ? 'layout (depth_greater) out float gl_FragDepth;' : '');
-}
-
-function ensureTubeProg() {
-    if (!gl) return progTube;
-    flushDeferredProgChecks();
-    if (progTube) return progTube;
-    const consDepth = !!gl.getExtension('EXT_conservative_depth');
-    if (consDepth) {
-        const out = linkProgs([['progTube', VSTUBE, buildTubeFS(true)]], true);
-        if (out && out.prog && !out.error) {
-            progTube = out.prog;
-            return progTube;
-        }
-        if (typeof console !== 'undefined' && console.warn) {
-            console.warn('tube conservative-depth shader failed, retrying without extension:', out && out.error);
-        }
-    }
-    [progTube] = linkProgs([['progTube', VSTUBE, buildTubeFS(false)]]);
-    return progTube;
-}
-
-function ensureOccProgs(needCopy) {
-    if (!gl) return;
-    flushDeferredProgChecks();
-    const specs = [];
-    const targets = [];
-    if (!progAO) { specs.push(['progAO', VSQUAD, FSAO]); targets.push('ao'); }
-    if (!progBlur) { specs.push(['progBlur', VSQUAD, FBLUR]); targets.push('blur'); }
-    if (needCopy && !progCopy) { specs.push(['progCopy', VSQUAD, FSCOPY]); targets.push('copy'); }
-    if (!specs.length) return;
-    const res = linkProgs(specs);
-    for (let i = 0; i < targets.length; i++) {
-        if (targets[i] === 'ao') progAO = res[i];
-        else if (targets[i] === 'blur') progBlur = res[i];
-        else progCopy = res[i];
-    }
-}
-
-function ensureCopyProg() {
-    if (!gl) return progCopy;
-    flushDeferredProgChecks();
-    if (progCopy) return progCopy;
-    [progCopy] = linkProgs([['progCopy', VSQUAD, FSCOPY]]);
-    return progCopy;
-}
-
-function prewarmAppProgs(opts) {
-    if (!gl) return;
-    const mode = (opts && opts.prewarm) || 'cartoon';
-    if (mode === 'standalone') return;
-    const wantAO = mode === 'tube'
-        ? !(opts && opts.wantAO === false)
-        : !!(opts && opts.wantAO === true);
-    const wantInk = !(opts && opts.wantInk === false);
-    const specs = [];
-    const targets = [];
-    let useClean = false;
-    if (mode === 'tube') {
-        if (!progTube) { specs.push(['progTube', VSTUBE, buildTubeFS(false)]); targets.push('progTube'); }
-        if (wantAO) {
-            if (!progAO) { specs.push(['progAO', VSQUAD, FSAO]); targets.push('ao'); }
-            if (!progBlur) { specs.push(['progBlur', VSQUAD, FBLUR]); targets.push('blur'); }
-            if (!progCopy) { specs.push(['progCopy', VSQUAD, FSCOPY]); targets.push('copy'); }
-        }
-    } else {
-        useClean = !!(softwareGL && !cleanProgsFailed && opts && opts.clean && !wantAO);
-        if (useClean) {
-            if (!prog3Clean) { specs.push(['prog3Clean', VS3D_PACKED, FS_CLEAN]); targets.push('prog3Clean'); }
-            if (wantInk && !progInkClean) { specs.push(['progInkClean', VSINK_PACKED, FSINK_CLEAN]); targets.push('progInkClean'); }
-        } else {
-            if (!prog3) { specs.push(['prog3', VS3D_PACKED, FS]); targets.push('prog3'); }
-            if (wantInk && !progInk) { specs.push(['progInk', VSINK_PACKED, FSINK]); targets.push('progInk'); }
-        }
-        if (wantAO) {
-            if (!progAO) { specs.push(['progAO', VSQUAD, FSAO]); targets.push('ao'); }
-            if (!progBlur) { specs.push(['progBlur', VSQUAD, FBLUR]); targets.push('blur'); }
-        }
-    }
-    if (!specs.length) return;
-    for (let i = 0; i < specs.length; i++) {
-        const [name, vsSrc, fsSrc] = specs[i];
-        const p = gl.createProgram();
-        const shs = [];
-        const vs = gl.createShader(gl.VERTEX_SHADER);
-        gl.shaderSource(vs, vsSrc); gl.compileShader(vs);
-        gl.attachShader(p, vs); shs.push(vs);
-        const fs = gl.createShader(gl.FRAGMENT_SHADER);
-        gl.shaderSource(fs, fsSrc); gl.compileShader(fs);
-        gl.attachShader(p, fs); shs.push(fs);
-        gl.linkProgram(p);
-        deferredProgChecks.push({ name, prog: p, shs, target: targets[i], isClean: useClean });
-        const t = targets[i];
-        if (t === 'prog3') prog3 = p;
-        else if (t === 'progInk') progInk = p;
-        else if (t === 'prog3Clean') prog3Clean = p;
-        else if (t === 'progInkClean') progInkClean = p;
-        else if (t === 'progTube') progTube = p;
-        else if (t === 'ao') progAO = p;
-        else if (t === 'blur') progBlur = p;
-        else progCopy = p;
-    }
-    if (typeof gl.flush === 'function') gl.flush();
-}
-
-function initGL(cv, opts) {
-    const wantAA = (opts && typeof opts.antialias === 'boolean')
-        ? opts.antialias : !(softwareGL && cv === appCv);
-    gl = cv.getContext('webgl2', { antialias: wantAA, preserveDrawingBuffer: true });
-    // Defer UNMASKED_RENDERER_WEBGL probe until after frame 0 so cold ANGLE startup stays non-blocking.
-    if (!gl) return false;
-    availCache = true;
-    liveGLHandles.clear();
-    visSlotCount = 0;
-    defaultSolidVisTex = null; defaultSolidVisData = null;
-    standaloneVisTex = null; standaloneVisW = 0; standaloneVisH = 0; standaloneVisData = null;
-    _deferVisAllocToApply = false;
-    visTex = null; visW = 0; visH = 0; visData = null;
-    bufVaoMap.clear();
-    prog = null; buf = null; locPos = -1; locZ = -1; locCol = -1;
-    prog3 = null; prog3Clean = null; cleanProgsFailed = false; progInk = null; progInkClean = null; progTube = null; progAO = null; aoLocs = null; progBlur = null; progCopy = null;
-    deferredProgChecks = [];
-    appShrinkFrames = 0; appShrinkMaxW = 0; appShrinkMaxH = 0;
-    occShrinkFrames = 0; occShrinkMaxW = 0; occShrinkMaxH = 0;
-    pendingExportRestore = null;
-    progStations = null; stationLinkError = null; stationProgAttempted = false;
-    occExtChecked = false; occOk = false;
-    buf3 = trackGL(gl.createBuffer());
-    // A NEW CONTEXT INVALIDATES EVERY OBJECT THE OLD ONE OWNED. The buffers
-    // below are recreated here, but the textures are made lazily and their
-    // creators both short-circuit when the handle is already set - so after a
-    // renderer switch they were rebound from the dead context and silently did
-    // nothing. Clearing the handles is what makes initGL safe to call twice.
-    defaultSolidVisTex = null; defaultSolidVisData = null;
-    standaloneVisTex = null; standaloneVisW = 0; standaloneVisH = 0; standaloneVisData = null;
-    _deferVisAllocToApply = false;
-    visTex = null; visW = 0; visH = 0; visData = null; visStamp = ''; visStateStamp = '';
-    palTex = null; palW = 0; palH = 0;
-    paperTex = null; boundPaperTex = null;
-    spareMesh = null; activeCacheEntry = null; meshCacheClear(); lastFillBytes = 0; lastEdgeBytes = 0; appOwner = null; appPalSig = ''; appResized = false;
-    spareTube = null; activeTubeEntry = null; tubeCacheClear(); tubeLive = null; tubeSig = null; tubeOwner = null;
-    edgeCount = 0;
-    residentHasContacts = false;
-    residentPluginKey = '';
-    bufTube = trackGL(gl.createBuffer());
-    tubeCount = 0;
-    zFbo = null; zTex = null; zRb = null; aoFbo = null; aoTex = null;
-    aoFbo2 = null; aoTex2 = null; cTex = null; gFbo = null;
-    residentStations = null;
-    occW = 0; occH = 0;
-    bufInk = trackGL(gl.createBuffer());
-    // INVARIANT: SIX VERTICES FROM FOUR CORNERS.
-    // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l1658-six-vertices-from-four-corne
-    quadIdx = gl.createBuffer();
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, quadIdx);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,
-        new Uint8Array([0, 1, 2, 0, 2, 3]), gl.STATIC_DRAW);
-
-    if (cv === appCv) prewarmAppProgs(opts);
-    glEpoch++;
-    return true;
-}
-
-function paintGPU(cv, faces, zMin, zMax, useDepth) {
-    ensureLegacyProg();
-    activeVX = 0; activeVY = 0; activeW = cv.width; activeH = cv.height;
-    const data = new Float32Array(faces.length * 6 * 6);   // 2 triangles x 6 floats
-    let o = 0;
-    for (const f of faces) {
-        const t = toneOf(f.q, f.c, zMin, zMax, f.real);
-        const push = (p) => {
-            data[o++] = p[0]; data[o++] = p[1]; data[o++] = p[2];
-            data[o++] = t[0] / 255; data[o++] = t[1] / 255; data[o++] = t[2] / 255;
-        };
-        push(f.q[0]); push(f.q[1]); push(f.q[2]);
-        push(f.q[0]); push(f.q[2]); push(f.q[3]);
-    }
-    setActiveViewport(0, 0, cv.width, cv.height);
-    // THE CONTROL. Without the depth test WebGL draws in submission order -
-    // the painter's algorithm, on the GPU. Diffing the 2D canvas against THAT
-    // measures rasterisation alone (fill rules, antialiasing at every face
-    // edge); diffing it against the depth-tested pass measures rasterisation
-    // AND ordering. The difference between the two is the ordering.
-    if (useDepth) { gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); }
-    else gl.disable(gl.DEPTH_TEST);
-    // ...and the frame is cleared to the paper, not to white. The GPU canvas is
-    // blitted over whatever the app painted, so a white clear paints a white
-    // square over a black page.
-    clearToPaper();
-    gl.clearDepth(1.0);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
-    const stride = 6 * 4;
-    gl.enableVertexAttribArray(locPos);
-    gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, stride, 0);
-    gl.enableVertexAttribArray(locZ);
-    gl.vertexAttribPointer(locZ, 1, gl.FLOAT, false, stride, 8);
-    gl.enableVertexAttribArray(locCol);
-    gl.vertexAttribPointer(locCol, 3, gl.FLOAT, false, stride, 12);
-    gl.uniform2f(gl.getUniformLocation(prog, 'uSize'), cv.width, cv.height);
-    gl.uniform2f(gl.getUniformLocation(prog, 'uZRange'), zMin, zMax);
-    gl.drawArrays(gl.TRIANGLES, 0, faces.length * 6);
-}
 
 /* -------------------------------------------------- resident model geometry */
 
@@ -1567,19 +522,6 @@ function paintGPU(cv, faces, zMin, zMax, useDepth) {
 // card while the camera becomes a uniform. It works ONLY under ortho - with
 // perspective the divide has thrown information away, and the capture would
 // have to move upstream into the geometry builder, which is step two proper.
-function unproject(p, scale) {
-    // z survives projection untouched, so the perspective factor that scaled x
-    // and y is recoverable from it and divides straight back out. Under ortho
-    // pe is 1 and this is the old expression exactly.
-    //
-    // The centre is the CAPTURE viewport's, not the canvas's - the prims were
-    // projected about the middle of the wide one.
-    const z = p[2];
-    const fl = focalLength();
-    const pe = isPersp() ? fl / Math.max(0.1, fl - z) : 1;
-    const k = scale * pe;
-    return [(p[0] - capW / 2) / k, (capH / 2 - p[1]) / k, z];
-}
 
 const matT = (m) => [[m[0][0], m[1][0], m[2][0]],
     [m[0][1], m[1][1], m[2][1]], [m[0][2], m[1][2], m[2][2]]];
@@ -1635,13 +577,8 @@ const currentRot = () => viewRot;
 // the new rotation is applied after the accumulated one, so dragging right
 // always spins the model about the screen's vertical whatever it has already
 // been turned to. Right-multiplying gives the turntable that this replaces.
-function rotateView(dx, dy) {
-    if (dy !== 0) viewRot = matMul(glRotX(dy * 0.01), viewRot);
-    if (dx !== 0) viewRot = matMul(glRotY(dx * 0.01), viewRot);
-}
 // For a page that still wants to step to a named angle - the lab's yaw slider,
 // and every measurement taken through it.
-function setViewYawPitch(yawDeg, pitchDeg2) { viewRot = rotYawPitch(yawDeg, pitchDeg2); }
 
 // INVARIANT: ZOOM IS A VIEW PARAMETER, so it must not rebuild the mesh.
 // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l1830-zoom-is-a-view-parameter-so
@@ -1656,24 +593,8 @@ let sceneStdDev = 30;
 // keeps it on viewerState; the harness has no viewerState and derives it from
 // the scene radius, which is where this formula comes from in the first place.
 let flOverride = 0;
-function setFocalLength(v) {
-    flOverride = (typeof v === 'number' && isFinite(v) && v > 0) ? v : 0;
-}
-function focalLength() {
-    if (flOverride) return flOverride;
-    const o = Math.max(0, Math.min(1, orthoAmount()));
-    return sceneStdDev * STD_DEV_MULT
-        * (PERSPECTIVE_MIN_MULT + (PERSPECTIVE_MAX_MULT - PERSPECTIVE_MIN_MULT) * o);
-}
 const isPersp = () => orthoAmount() < 1;
-function orthoAmount() { return orthoVal; }
 // The view vector at a point, in view space - the renderer's own expression.
-function viewVecAt(v) {
-    if (!isPersp()) return [0, 0, 1];
-    const d = [-v[0], -v[1], focalLength() - v[2]];
-    const m = len3(d[0], d[1], d[2]) || 1;
-    return [d[0] / m, d[1] / m, d[2] / m];
-}
 
 // INVARIANT: NOTHING IS CULLED WHILE CAPTURING.
 // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l1894-nothing-is-culled-while-capt
@@ -1686,52 +607,13 @@ const SPIN_DAMP = 0.95;
 const SPIN_STOP = 0.0001;
 const SPIN_BUDGET_MS = 25;
 
-function noteDragVelocity(dx, dy, dtMs) {
-    if (!(dtMs > 0)) return;
-    spinX = spinX * (1 - SPIN_SMOOTH) + ((dx / dtMs) * 20) * SPIN_SMOOTH;
-    spinY = spinY * (1 - SPIN_SMOOTH) + ((dy / dtMs) * 20) * SPIN_SMOOTH;
-}
-
-function stopInertia() {
-    spinX = 0;
-    spinY = 0;
-    if (spinRAF) cancelAnimationFrame(spinRAF);
-    spinRAF = 0;
-}
-
 // ONE STEP, callable on its own. Split out from the loop so the physics can be
 // exercised without requestAnimationFrame - which never fires in a backgrounded
 // tab, so a test that drives it through the loop proves nothing about the
 // damping and everything about whether the window had focus.
 // Returns true while the throw is still alive.
-function inertiaStep(draw) {
-    let moved = false;
-    if (Math.abs(spinX) > SPIN_STOP) {
-        viewRot = matMul(glRotY(spinX * SPIN_STEP), viewRot);
-        spinX *= SPIN_DAMP;
-        moved = true;
-    } else spinX = 0;
-    if (Math.abs(spinY) > SPIN_STOP) {
-        viewRot = matMul(glRotX(spinY * SPIN_STEP), viewRot);
-        spinY *= SPIN_DAMP;
-        moved = true;
-    } else spinY = 0;
-    if (!moved) return false;
-    const cost = draw();
-    // Bow out of a throw this machine cannot carry smoothly.
-    if (typeof cost === 'number' && cost > SPIN_BUDGET_MS) { stopInertia(); return false; }
-    return true;
-}
 
 // `draw` repaints and returns how long it took, in ms.
-function startInertia(draw) {
-    if (spinRAF) cancelAnimationFrame(spinRAF);
-    const step = () => {
-        spinRAF = 0;
-        if (inertiaStep(draw)) spinRAF = requestAnimationFrame(step);
-    };
-    spinRAF = requestAnimationFrame(step);
-}
 
 // SHOW/HIDE, as view state rather than geometry. The mesh always carries both
 // classes; these decide what is drawn. Toggling costs one draw.
@@ -1774,134 +656,9 @@ let _deferVisAllocToApply = false;
 let paperTex = null;
 let boundPaperTex = null;
 const paperCache = {};
-function ensurePaperTexture() {
-    if (paperTex) return paperTex;
-    paperTex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, paperTex);
-    const C = window.py2dmolCartoon;
-    const tile = (C && C.paperTile) ? C.paperTile(paperCache) : null;
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-    if (tile) {
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, tile);
-    } else {
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA,
-            gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
-    }
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
-    // GRAIN_SCALE is 0.4, so the tile is MINIFIED - 128 texels into 51 pixels.
-    // Point sampling that is aliasing, and aliasing on a noise texture shimmers
-    // under rotation, which is the one thing paper must not do. The 2D path
-    // gets the same filtering free from the browser's pattern minification.
-    // ...and NOT by mipmapping it. That was the first attempt and it deletes the
-    // effect: the tooth is a ~3 px cluster on a 128 px tile, which GRAIN_SCALE
-    // 0.4 lands at about 1.2 screen pixels, so the mip the GPU picks averages
-    // exactly the octave the paper is made of. What survives is the tile's MEAN,
-    // 232/255, applied uniformly - a flat 5% darkening over the whole drawing
-    // and no grain at all, which is precisely how it looked.
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    return paperTex;
-}
 // Bind the paper and hand a program the three numbers that place it. `amount`
 // is the style's 0..1 pencil; the shader wants it already multiplied by
 // PENCIL_STRENGTH, the same 0.54 the canvas puts in globalAlpha.
-function bindPaper(prg, cv, amount) {
-    const C = window.py2dmolCartoon;
-    const K = (C && C.PENCIL) || { STRENGTH: 0.54, GRAIN_SCALE: 0.4 };
-    const cl = getCommonULocs(prg);
-    const pAmt = Math.max(0, Math.min(1, amount || 0)) * K.STRENGTH;
-    setU1f(prg, 20, cl.uPencil, pAmt);
-    if (!paperTex || boundPaperTex !== paperTex) {
-        gl.activeTexture(gl.TEXTURE2);
-        const pt = ensurePaperTexture();
-        boundPaperTex = pt;
-        gl.bindTexture(gl.TEXTURE_2D, pt);
-        gl.activeTexture(gl.TEXTURE0);
-    }
-    setU1i(prg, 16, cl.uPaperTex, 2);
-    setU2f(prg, 17, cl.uPaperSize, activeW || cv.width, activeH || cv.height);
-    setU1f(prg, 19, cl.uGrainK, K.GRAIN_SCALE);
-}
-
-function makeDefaultVisData(texels, cover = 255) {
-    const out = new Uint8Array(texels * 2);
-    for (let i = 0; i < texels; i++) out[i * 2] = cover;
-    out._hasPartialFade = (cover > 0 && cover < 255);
-    return out;
-}
-
-function visHasPartialFade() {
-    return !!(visData && !visData._isDefaultSolid && visData._hasPartialFade);
-}
-
-function canUseCleanCartoon(wantAO) {
-    return softwareGL && !wantAO && clipPlaneCount <= 0 && clipNear <= clipFar && !visHasPartialFade();
-}
-
-function initVisTexStorageFor(tex, w, h, data) {
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, w, h, 0, gl.RG, gl.UNSIGNED_BYTE, data);
-}
-
-function ensureDefaultSolidVisTex() {
-    if (!gl) return null;
-    if (defaultSolidVisTex && isLiveGL(defaultSolidVisTex) && defaultSolidVisData) {
-        return defaultSolidVisTex;
-    }
-    defaultSolidVisData = new Uint8Array([255, 0]);
-    defaultSolidVisData._isDefaultSolid = true;
-    defaultSolidVisData._hasPartialFade = false;
-    defaultSolidVisTex = trackGL(gl.createTexture());
-    initVisTexStorageFor(defaultSolidVisTex, 1, 1, defaultSolidVisData);
-    return defaultSolidVisTex;
-}
-
-function ensureVisTexture(n) {
-    if (_deferVisAllocToApply || !gl) return;
-    const w = Math.min(4096, Math.max(1, n));
-    const h = Math.ceil(n / w) || 1;
-    if (standaloneVisTex && isLiveGL(standaloneVisTex) && standaloneVisW === w && standaloneVisH === h && standaloneVisData) {
-        visTex = standaloneVisTex; visW = w; visH = h; visData = standaloneVisData;
-        return;
-    }
-    standaloneVisW = w; standaloneVisH = h;
-    standaloneVisData = makeDefaultVisData(w * h, 255);
-    standaloneVisData._isDefaultSolid = true;
-    if (!standaloneVisTex || !isLiveGL(standaloneVisTex)) standaloneVisTex = trackGL(gl.createTexture());
-    initVisTexStorageFor(standaloneVisTex, w, h, standaloneVisData);
-    visTex = standaloneVisTex; visW = w; visH = h; visData = standaloneVisData;
-    visStamp = ''; visStateStamp = '';
-}
-
-function ensureWritableStandaloneVis() {
-    if (!gl) return false;
-    if (standaloneVisTex && isLiveGL(standaloneVisTex) && standaloneVisData && visTex === standaloneVisTex) {
-        return true;
-    }
-    const nRaw = (resMap && resMap.nBase) || (visW * visH) || 1;
-    const w = Math.min(4096, Math.max(1, nRaw));
-    const h = Math.ceil(nRaw / w) || 1;
-    const prevData = visData;
-    standaloneVisW = w; standaloneVisH = h;
-    if (prevData && !prevData._isDefaultSolid && prevData.length === w * h * 2) {
-        standaloneVisData = new Uint8Array(prevData);
-        standaloneVisData._hasPartialFade = !!prevData._hasPartialFade;
-    } else {
-        standaloneVisData = makeDefaultVisData(w * h, 255);
-    }
-    standaloneVisData._isDefaultSolid = false;
-    if (!standaloneVisTex || !isLiveGL(standaloneVisTex)) standaloneVisTex = trackGL(gl.createTexture());
-    initVisTexStorageFor(standaloneVisTex, w, h, standaloneVisData);
-    visTex = standaloneVisTex; visW = w; visH = h; visData = standaloneVisData;
-    return true;
-}
 
 // THE EDIT. Show, hide, or GHOST one residue's geometry without touching the
 // mesh. The texel is a coverage (R) + state bitmask (G): 0 hides, 255 draws
@@ -1911,225 +668,10 @@ function ensureWritableStandaloneVis() {
  * Note: managed `MolRenderer` frames overwrite this texture on the next `applyResidueOpacity`
  * call; for managed viewers, use `renderer.setResidueOpacity(...)` instead.
  */
-function setResidueVisible(idx, on) {
-    setResidueCover(idx, on ? 255 : 0);
-}
-function setResidueOpacity(idx, alpha) {
-    const a = Math.max(0, Math.min(1, +alpha));
-    setResidueCover(idx, Math.round(a * 255));
-}
-function setResidueCover(idx, v) {
-    if (!ensureWritableStandaloneVis()) return;
-    const texels = visData ? (visData.length >> 1) : 0;
-    if (!visData || idx < 0 || idx >= texels) return;
-    if (visData[idx * 2] === v) return;
-    visData._isDefaultSolid = false;
-    visData[idx * 2] = v;
-    if (v > 0 && v < 255) {
-        visData._hasPartialFade = true;
-    } else if (visData._hasPartialFade) {
-        let partial = false;
-        for (let i = 0; i < texels; i++) {
-            const c = visData[i * 2];
-            if (c > 0 && c < 255) { partial = true; break; }
-        }
-        visData._hasPartialFade = partial;
-    }
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, visTex);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, idx % visW, Math.floor(idx / visW), 1, 1,
-        gl.RG, gl.UNSIGNED_BYTE, visData.subarray(idx * 2, idx * 2 + 2));
-}
-function setAllResiduesVisible(on) {
-    setAllResiduesCover(on ? 255 : 0);
-}
-function setAllResiduesOpacity(alpha) {
-    setAllResiduesCover(Math.round(Math.max(0, Math.min(1, +alpha)) * 255));
-}
-function setAllResiduesCover(v) {
-    if (!ensureWritableStandaloneVis() || !visData) return;
-    visData._isDefaultSolid = false;
-    visData._hasPartialFade = (v > 0 && v < 255);
-    const texels = visData.length >> 1;
-    for (let i = 0; i < texels; i++) visData[i * 2] = v;
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, visTex);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, visW, visH, gl.RG, gl.UNSIGNED_BYTE, visData);
-}
 
 let visStamp = '';
 let visStateStamp = '';
 let visStateUploads = 0;
-
-function getOrAllocRendererVisSlot(renderer, w, h) {
-    let slot = rendererVisSlots.get(renderer);
-    let created = false;
-    if (!slot || !isLiveGL(slot.tex) || slot.w !== w || slot.h !== h) {
-        if (slot && slot.tex && isLiveGL(slot.tex)) dropGLTex(slot.tex);
-        const tex = trackGL(gl.createTexture());
-        const data = makeDefaultVisData(w * h, 255);
-        initVisTexStorageFor(tex, w, h, data);
-        if (!slot) {
-            slot = {
-                tex, data, w, h, ver: -1, sVer: -1, mapSz: -1, obj: '', nRaw: 0,
-                shownRef: null, shownSize: -1, layoutSig: '', countedEpoch: -1,
-            };
-            rendererVisSlots.set(renderer, slot);
-        } else {
-            if (visSlotRegistry) visSlotRegistry.unregister(slot);
-            slot.tex = tex; slot.data = data; slot.w = w; slot.h = h;
-            slot.ver = -1; slot.sVer = -1; slot.mapSz = -1; slot.obj = ''; slot.nRaw = 0;
-            slot.shownRef = null; slot.shownSize = -1; slot.layoutSig = '';
-        }
-        if (slot.countedEpoch !== glEpoch) {
-            visSlotCount++;
-            slot.countedEpoch = glEpoch;
-        }
-        if (visSlotRegistry) visSlotRegistry.register(renderer, { tex, epoch: glEpoch }, slot);
-        created = true;
-    }
-    return { slot, created };
-}
-
-function writeRendererVisSlot(slot, hs, map, useState) {
-    const data = slot.data;
-    const texels = data.length >> 1;
-    const dimUnmarked = !!(useState && hs.dimUnmarked);
-    const dimCover = (useState && typeof hs.dimCover === 'number')
-        ? Math.round(Math.max(0, Math.min(1, hs.dimCover)) * 255)
-        : 255;
-    const baseCover = dimUnmarked ? dimCover : 255;
-    const baseState = dimUnmarked ? 1 : 0;
-    for (let i = 0; i < texels; i++) {
-        data[i * 2] = baseCover;
-        data[i * 2 + 1] = baseState;
-    }
-    if (map && map.size) {
-        for (const [idx, a] of map) {
-            if (idx >= 0 && idx < texels) {
-                data[idx * 2] = Math.round(Math.max(0, Math.min(1, +a)) * 255);
-            }
-        }
-    }
-    if (useState) {
-        if (hs.dimmed) {
-            for (const idx of hs.dimmed) {
-                if (idx >= 0 && idx < texels) {
-                    data[idx * 2 + 1] |= 1;
-                    if (typeof hs.dimCover === 'number' && (!map || !map.has(idx))) {
-                        data[idx * 2] = dimCover;
-                    }
-                }
-            }
-        }
-        if (hs.selected) {
-            for (const idx of hs.selected) {
-                if (idx >= 0 && idx < texels) {
-                    data[idx * 2 + 1] = (data[idx * 2 + 1] & ~1) | 2;
-                    if (!map || !map.has(idx)) data[idx * 2] = 255;
-                }
-            }
-        }
-        if (hs.hovered) {
-            for (const idx of hs.hovered) {
-                if (idx >= 0 && idx < texels) {
-                    data[idx * 2 + 1] = (data[idx * 2 + 1] & ~1) | 4;
-                    if (!map || !map.has(idx)) data[idx * 2] = 255;
-                }
-            }
-        }
-        visStateUploads++;
-    }
-    let partialFade = false;
-    for (let i = 0; i < texels; i++) {
-        const cvByte = data[i * 2];
-        if (cvByte > 0 && cvByte < 255) { partialFade = true; break; }
-    }
-    data._isDefaultSolid = false;
-    data._hasPartialFade = partialFade;
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, slot.tex);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, slot.w, slot.h, gl.RG, gl.UNSIGNED_BYTE, data);
-}
-
-function applyResidueOpacity(renderer, nBaseHint) {
-    if (!gl) return;
-    const ver = (renderer && renderer._opacityVersion) || 0;
-    const sVer = (renderer && renderer._highlightStateVersion) || 0;
-    const hs = (renderer && renderer._highlightState) || null;
-    const map = (renderer && typeof renderer.drawnOpacity === 'function')
-        ? renderer.drawnOpacity() : null;
-    const mapSz = map ? map.size : 0;
-    const useState = !!(hs && (hs.dimUnmarked || hs.dimmed || hs.selected || hs.hovered));
-    if (!renderer) {
-        if (visData && visData._isDefaultSolid && ver === 0 && mapSz === 0 && !useState) return;
-        return;
-    }
-    if (mapSz === 0 && !useState) {
-        const defTex = ensureDefaultSolidVisTex();
-        visTex = defTex;
-        visW = 1;
-        visH = 1;
-        visData = defaultSolidVisData;
-        return;
-    }
-    const nRaw = nBaseHint || (resMap && resMap.nBase) || (renderer.coords ? renderer.coords.length : 1) || 1;
-    const w = Math.min(4096, Math.max(1, nRaw));
-    const h = Math.ceil(nRaw / w) || 1;
-    const obj = renderer.currentObjectName || '';
-    const shownRef = renderer.shownObjects || null;
-    const shownSize = shownRef ? shownRef.size : -1;
-    const ms = renderer.multiState;
-    let layoutSig = '';
-    if (ms && ms.enabled && Array.isArray(ms.sourceOffsets) && ms.sourceOffsets.length > 0) {
-        const sn = ms.sourceNames;
-        const so = ms.sourceOffsets;
-        for (let i = 0; i < so.length; i++) {
-            layoutSig += (i ? '|' : '') + (sn && sn[i] !== undefined ? sn[i] : '') + ':' + so[i];
-        }
-    }
-    const { slot, created } = getOrAllocRendererVisSlot(renderer, w, h);
-    if (created || slot.ver !== ver || slot.sVer !== sVer || slot.mapSz !== mapSz
-        || slot.obj !== obj || slot.nRaw !== nRaw || slot.shownRef !== shownRef
-        || slot.shownSize !== shownSize || slot.layoutSig !== layoutSig) {
-        writeRendererVisSlot(slot, hs, map, useState);
-        slot.ver = ver;
-        slot.sVer = sVer;
-        slot.mapSz = mapSz;
-        slot.obj = obj;
-        slot.nRaw = nRaw;
-        slot.shownRef = shownRef;
-        slot.shownSize = shownSize;
-        slot.layoutSig = layoutSig;
-        visStamp = 'v';
-        visStateStamp = 's';
-    }
-    visTex = slot.tex;
-    visW = slot.w;
-    visH = slot.h;
-    visData = slot.data;
-}
-
-function uploadStateUniforms(prg, renderer, norm255) {
-    const cl = getCommonULocs(prg);
-    const hs = renderer && renderer._highlightState;
-    const on = !!(hs && (hs.dimUnmarked || hs.dimmed || hs.selected || hs.hovered));
-    setU1f(prg, 3, cl.uStateOn, on ? 1 : 0);
-    if (!on) return;
-    const k = norm255 ? 1 / 255 : 1;
-    const hv = hs.hoverColor || [245, 194, 66, 0.92];
-    const sv = hs.selectColor || [96, 178, 255, 0.85];
-    const dv = hs.dimColor || [120, 128, 142, 0.52];
-    setU4f(prg, 4, cl.uHoverTint,
-        hv[0] * k, hv[1] * k, hv[2] * k, typeof hv[3] === 'number' ? hv[3] : 0.92);
-    setU4f(prg, 8, cl.uSelectTint,
-        sv[0] * k, sv[1] * k, sv[2] * k, typeof sv[3] === 'number' ? sv[3] : 0.85);
-    setU4f(prg, 12, cl.uDimTint,
-        dv[0] * k, dv[1] * k, dv[2] * k, typeof dv[3] === 'number' ? dv[3] : 0.52);
-}
 
 // THE PALETTE, as a texture. Three texels per segment - its own colour and the
 // two half-bond colours element colouring supplies - so repainting the whole
@@ -2138,59 +680,9 @@ let palTex = null;
 let palW = 0;
 let palH = 0;
 let palScratch = null;
-function setPalette(cols) {
-    if (!gl || !cols) return;
-    activeCacheEntry = null;
-    const n = cols.length;
-    const need = n * 3;
-    const w = Math.min(4096, Math.max(1, need));
-    const h = Math.ceil(need / w) || 1;
-    const byteLen = w * h * 4;
-    if (!palScratch || palScratch.length < byteLen) {
-        palScratch = new Uint8Array(byteLen);
-    }
-    const data = palScratch.subarray(0, byteLen);
-    data.fill(0);
-    const put = (i, c) => {
-        if (!c) return;
-        data[i * 4] = c.r; data[i * 4 + 1] = c.g; data[i * 4 + 2] = c.b; data[i * 4 + 3] = 255;
-    };
-    const halves = cols.halves || null;
-    for (let i = 0; i < n; i++) {
-        put(i * 3, cols[i]);
-        const hv = halves && halves[i];
-        // absent halves fall back to the segment's own colour, so a face that
-        // asks for one always reads something sensible
-        put(i * 3 + 1, (hv && hv.a) || cols[i]);
-        put(i * 3 + 2, (hv && hv.b) || cols[i]);
-    }
-    // Copy-on-write: never overwrite a palette texture still referenced by a cached mesh.
-    if (palTex && isCachedHandle('glPalTex', palTex)) {
-        palTex = trackGL(gl.createTexture());
-        palW = 0; palH = 0;
-    }
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, palTex || (palTex = trackGL(gl.createTexture())));
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    if (palW !== w || palH !== h) {
-        palW = w; palH = h;
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
-    } else {
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
-    }
-    gl.activeTexture(gl.TEXTURE0);
-}
 
 let showRibbon = true;
 let showSticks = true;
-function setVisible(o) {
-    if (o.ribbon !== undefined) showRibbon = !!o.ribbon;
-    if (o.sticks !== undefined) showSticks = !!o.sticks;
-}
 
 // THE VIEW SPAN, as it stands against the view span the mesh was captured under.
 //
@@ -2212,36 +704,8 @@ let currentModelCenter = [0, 0, 0];
 let currentCapCentre = [0, 0, 0];
 
 const _modelCenterScratch = [0, 0, 0];
-function modelCenterInto(renderer, out) {
-    const o = (renderer && renderer.objectsData && renderer.objectsData[renderer.currentObjectName]);
-    if (o && o.center && o.center.length >= 3) {
-        out[0] = o.center[0]; out[1] = o.center[1]; out[2] = o.center[2];
-        return out;
-    }
-    if (renderer && renderer._computeViewCentre) {
-        const c = renderer._computeViewCentre(o);
-        if (c) { out[0] = c.x; out[1] = c.y; out[2] = c.z; return out; }
-    }
-    out[0] = 0; out[1] = 0; out[2] = 0;
-    return out;
-}
-function modelCenterOf(renderer) {
-    const a = [0, 0, 0];
-    return modelCenterInto(renderer, a);
-}
 
 const _viewShiftScratch = [0, 0, 0];
-function setViewTransform(mul, shift) {
-    viewScaleMul = (typeof mul === 'number' && isFinite(mul) && mul > 0) ? mul : 1;
-    if (shift) {
-        _viewShiftScratch[0] = shift[0];
-        _viewShiftScratch[1] = shift[1];
-        _viewShiftScratch[2] = shift[2];
-    } else {
-        _viewShiftScratch[0] = 0; _viewShiftScratch[1] = 0; _viewShiftScratch[2] = 0;
-    }
-    viewShift = _viewShiftScratch;
-}
 // device pixels per Angstrom, the one number both draw passes scale by
 // ...and NOT a separate zoom term any more: `viewScaleMul` is a ratio of
 // half-spans and those carry the zoom, so dividing it out here as well would
@@ -2267,63 +731,13 @@ const _clipPlaneMetaPool = [
     { v: [0, 0, 0, 0], cap: 'planar', capColor: null },
     { v: [0, 0, 0, 0], cap: 'planar', capColor: null },
 ];
-function setClipSlab(near, far, fade) {
-    clipNear = (typeof near === 'number' && isFinite(near)) ? near : 0;
-    clipFar = (typeof far === 'number' && isFinite(far)) ? far : 0;
-    clipFade = (typeof fade === 'number' && isFinite(fade) && fade > 0) ? fade : 0;
-}
-function setClipPlanes(planesView) {
-    if (!Array.isArray(planesView) || !planesView.length) {
-        clipPlaneCount = 0;
-        clipPlanesMeta.length = 0;
-        return;
-    }
-    const n = Math.min(4, planesView.length);
-    clipPlaneCount = n;
-    clipPlanesArr.fill(0);
-    for (let i = 0; i < n; i++) {
-        const p = planesView[i];
-        const v = (p && p.v) ? p.v : p;
-        const a0 = Number(v[0]) || 0;
-        const a1 = Number(v[1]) || 0;
-        const a2 = Number(v[2]) || 0;
-        const a3 = Number(v[3]) || 0;
-        clipPlanesArr[i * 4] = a0;
-        clipPlanesArr[i * 4 + 1] = a1;
-        clipPlanesArr[i * 4 + 2] = a2;
-        clipPlanesArr[i * 4 + 3] = a3;
-        const slot = _clipPlaneMetaPool[i];
-        slot.v[0] = a0; slot.v[1] = a1; slot.v[2] = a2; slot.v[3] = a3;
-        slot.cap = p && p.cap !== undefined ? p.cap : 'planar';
-        slot.capColor = p && p.capColor !== undefined ? p.capColor : null;
-        clipPlanesMeta[i] = slot;
-    }
-    clipPlanesMeta.length = n;
-}
 // ...and onto whichever program is about to draw.
-function uploadClip(prog, clipScale) {
-    const cl = getCommonULocs(prog);
-    setU1f(prog, 0, cl.uClipNear, clipNear);
-    setU1f(prog, 1, cl.uClipFar, clipFar);
-    setU1f(prog, 2, cl.uClipFade, clipFade);
-    if (cl.uClipPlaneCount !== null) setU1i(prog, 64, cl.uClipPlaneCount, clipPlaneCount);
-    if (clipPlaneCount > 0) {
-        if (cl.uClipPlanes !== null) gl.uniform4fv(cl.uClipPlanes, clipPlanesArr);
-        if (cl.uClipView !== null) {
-            const sc = (typeof clipScale === 'number' && clipScale > 0) ? clipScale : drawScale();
-            setU4f(prog, 65, cl.uClipView, activeW, activeH, sc, isPersp() ? focalLength() : 0);
-        }
-    }
-}
 
 let viewZoom = 1;
 let capturing = false;
 const currentZoom = () => (capturing ? 1 : viewZoom);
-function setZoom(z) { viewZoom = Math.max(0.15, Math.min(12, z)); }
 // The lab's slider has a range; the app's zoom does not, and clamping it would
 // silently disagree with the 2D path at either end.
-function setZoomExact(z) { viewZoom = (typeof z === 'number' && z > 0) ? z : 1; }
-function zoomBy(f) { setZoom(viewZoom * f); }
 
 // THE KEY LIGHT, used to decide which way a stick's Newell normal should point.
 // It was written out inside buildMeshPart's per-face loop, so the array and its
@@ -2350,8 +764,15 @@ const LIT_LM = len3(LIT_L[0], LIT_L[1], LIT_L[2]);
 const { buildMeshPart, _ribbonHashFromM, _ribHashFromCollector, buildRibbonMeshFromCollector, _gpuRibCap } = window.py2dmolPaintGLMesh({
     EMPTY_FILL, ED_FLOATS, ED_SRC, LIT_L, LIT_LM,
     MESH_KEEP_MAX_BYTES, RICH_CREASE_COS, RICH_CREASE_DEG,
-    dotv, len3, matT, negOf, stickFaceNormalInto: (...a) => stickFaceNormalInto(...a), unproject, viewVecAt,
-    apply, applyInto, isPersp, focalLength, setOrtho, currentRot,
+    dotv, len3, matT, negOf,
+    stickFaceNormalInto: (...a) => stickFaceNormalInto(...a),
+    unproject: (...a) => unproject(...a),
+    viewVecAt: (...a) => viewVecAt(...a),
+    apply, applyInto: (...a) => applyInto(...a),
+    isPersp: (...a) => isPersp(...a),
+    focalLength: (...a) => focalLength(...a),
+    setOrtho: (...a) => setOrtho(...a),
+    currentRot: (...a) => currentRot(...a),
     getCurrentCapCentre: () => currentCapCentre,
     getCurrentModelCenter: () => currentModelCenter,
     getCapH: () => capH,
@@ -2405,76 +826,6 @@ let otherPart = null;            // ...and the ligands, plates and contacts
  * ribbons that agree on 8,514 faces' sampled fields and differ elsewhere,
  * which is not a thing geometry does. 0.6 ms against 10.
  */
-function _ribbonHdrHash(nF, prm) {
-    let h = 2166136261 >>> 0;
-    const mix = (v) => {
-        const q = Math.round(v * 1000) | 0;
-        h ^= q & 255; h = Math.imul(h, 16777619) >>> 0;
-        h ^= (q >>> 8) & 255; h = Math.imul(h, 16777619) >>> 0;
-        h ^= (q >>> 16) & 255; h = Math.imul(h, 16777619) >>> 0;
-    };
-    mix(nF);
-    if (prm) {
-        if (typeof prm.ortho === 'number') mix(prm.ortho);
-        mix(prm.rich ? 1 : 0);
-        mix(prm.ink ? 1 : 0);
-        if (typeof prm.creaseDeg === 'number') mix(prm.creaseDeg);
-        if (prm.frame === 'welded') mix(1); else mix(2);
-    }
-    return h >>> 0;
-}
-
-function ribbonHashOf(faces, scale, prm) {
-    const nF = faces ? faces.length : 0;
-    let h = _ribbonHdrHash(nF, prm);
-    if (!nF) return h >>> 0;
-    const VR = currentRot();
-    const inv = matT(VR);
-    const i00 = inv[0][0]; const i01 = inv[0][1]; const i02 = inv[0][2];
-    const i10 = inv[1][0]; const i11 = inv[1][1]; const i12 = inv[1][2];
-    const i20 = inv[2][0]; const i21 = inv[2][1]; const i22 = inv[2][2];
-    const dMx = currentCapCentre[0] - currentModelCenter[0];
-    const dMy = currentCapCentre[1] - currentModelCenter[1];
-    const dMz = currentCapCentre[2] - currentModelCenter[2];
-    const fl = focalLength();
-    const persp = isPersp();
-    const w2 = capW * 0.5;
-    const h2 = capH * 0.5;
-    const invScale = 1 / scale;
-    const invSFl = 1 / (scale * fl);
-    // ...the inner loop, written out: no closure call, multiply only.
-    for (let i = 0; i < nF; i++) {
-        const f = faces[i];
-        const q = f.q;
-        const p0 = q[0];
-        const p2 = q[2] || p0;
-
-        const z0 = p0[2];
-        const invK0 = persp ? Math.max(0.1, fl - z0) * invSFl : invScale;
-        const x0 = (p0[0] - w2) * invK0;
-        const y0 = (h2 - p0[1]) * invK0;
-        const m0x = i00 * x0 + i01 * y0 + i02 * z0 + dMx;
-        const m0y = i10 * x0 + i11 * y0 + i12 * z0 + dMy;
-        const m0z = i20 * x0 + i21 * y0 + i22 * z0 + dMz;
-
-        const z2 = p2[2];
-        const invK2 = persp ? Math.max(0.1, fl - z2) * invSFl : invScale;
-        const x2 = (p2[0] - w2) * invK2;
-        const y2 = (h2 - p2[1]) * invK2;
-        const m2x = i00 * x2 + i01 * y2 + i02 * z2 + dMx;
-        const m2y = i10 * x2 + i11 * y2 + i12 * z2 + dMy;
-
-        h = (Math.imul(h, 31) + ((m0x * 64) | 0)) | 0;
-        h = (Math.imul(h, 31) + ((m0y * 64) | 0)) | 0;
-        h = (Math.imul(h, 31) + ((m0z * 64) | 0)) | 0;
-        h = (Math.imul(h, 31) + ((m2x * 64) | 0)) | 0;
-        h = (Math.imul(h, 31) + ((m2y * 64) | 0)) | 0;
-        h = (Math.imul(h, 31) + (f.c ? (f.c.r | 0) : 0)) | 0;
-        h = (Math.imul(h, 31) + ((f.res || 0) | 0)) | 0;
-        h = (Math.imul(h, 31) + (f.two ? 1 : 0)) | 0;
-    }
-    return h >>> 0;
-}
 
 // stationMeshOf moved to src/cartoon/paintgl_stations.js.
 
@@ -2493,33 +844,6 @@ const FILL_PAL_AT = 23;
  * stringified because this runs on every build, and a contact is a handful of
  * numbers and a colour.
  */
-function linesKeyOf(lines) {
-    if (!lines || !lines.length) return 0;
-    let h = 2166136261 >>> 0;
-    const mix = (v) => {
-        const q = Math.round((typeof v === 'number' ? v : 0) * 100) | 0;
-        h = Math.imul(h ^ (q & 255), 16777619) >>> 0;
-        h = Math.imul(h ^ ((q >>> 8) & 255), 16777619) >>> 0;
-        h = Math.imul(h ^ ((q >>> 16) & 255), 16777619) >>> 0;
-    };
-    mix(lines.length);
-    for (const ln of lines) {
-        if (!ln) { mix(-1); continue; }
-        mix(ln.w); mix(ln.wA); mix(ln.zBias);
-        // ...AND WHAT KIND OF STROKE IT IS. A plugin's stroke with and without its
-        // border is the same geometry and a different mesh part; without these the
-        // group-1 part cached under this hash is handed back across an `ink`
-        // toggle with the old rim in it. Mixed only when set, so a contact's key
-        // is what it always was.
-        if (ln.noInk) mix(1);
-        if (ln.plugin) mix(2);
-        if (ln.c) { mix(ln.c.r); mix(ln.c.g); mix(ln.c.b); }
-        const pts = ln.pts || [];
-        mix(pts.length);
-        for (const p of pts) { if (p) { mix(p[0]); mix(p[1]); mix(p[2]); } }
-    }
-    return h >>> 0;
-}
 
 /**
  * WHICH OF THE THREE PARTS A FACE BELONGS TO. 0 the ribbon, 1 everything else
@@ -2537,188 +861,6 @@ function linesKeyOf(lines) {
  * Part 0 must be exactly what stationMeshOf walks, which is `rib` prims. Every
  * face that is not one of those is part of the tail, and the tail is rebuilt.
  */
-function faceGroup(f) {
-    if (f.disc) return 1;
-    if (f.stick) return f.sc ? 2 : 1;
-    return 0;
-}
-
-function makeResident(faces, scale, prm, lines, ribCap) {
-    const P0 = prm || defaultParams();
-    // INVARIANT: THREE GROUPS, AND EACH ONE CHANGES FOR ITS OWN REASONS.
-    // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l2781-three-groups-and-each-one-c
-    let g0 = null, g1 = null, g2 = null;
-    const nF = faces.length;
-    for (let fi = 0; fi < nF; fi++) {
-        const f = faces[fi];
-        const g = f.disc ? 1 : (f.stick ? (f.sc ? 2 : 1) : 0);
-        if (g === 0) {
-            if (g0 !== null) g0.push(f);
-        } else {
-            if (g0 === null) g0 = faces.slice(0, fi);
-            if (g === 1) (g1 || (g1 = [])).push(f);
-            else (g2 || (g2 = [])).push(f);
-        }
-    }
-    const groups = [g0 || faces, g1 || [], g2 || []];
-    // 🔴 WHETHER THE SIDE CHAINS ARE STATIONED IS NEEDED BEFORE THE LOOP, NOT
-    // AFTER IT. It used to be read where the parts are concatenated, which is
-    // past the point where each part is BUILT - and the build has to know,
-    // because a stationed face's outward normal comes from its station's frame
-    // rather than from the winding. See the SM offset below.
-    const stationedSide = (groups[2].length > 0 && !!groups[2][0].stationed);
-    const RB = _DBG.rebuild || {};
-    const t0 = performance.now();
-
-    // ...and the same question for the side chains, asked once: the table has
-    // to cover the ribbon AND them, since it describes them in that order.
-    // 🔴 EXACTLY THE FACES THE TABLE WILL BE ACCEPTED FOR, and not "at least".
-    // installStations takes a table only when it describes no more faces than
-    // the rows it is handed (the ribbon's, and the stationed side group's after
-    // them); a table can describe MORE - a ligand's sticks carry stations and are
-    // counted by it, yet build into the `other` group, which is not a prefix of
-    // the mesh - and then it is refused. Skipping the rows on "at least" left
-    // that frame with a refused table and no rows to draw the ribbon from:
-    // hemoglobin loaded after another structure came up as outlines and nothing
-    // else, for good. The skip and the install now ask the same question.
-    const sideRowsUnused = stationedSide && stationDraw
-        && stationCoverCount === groups[0].length + groups[2].length
-        && !(typeof window !== 'undefined' && _DBG.stationRowCheck);
-    // ...the two that are worth keeping, each against a hash of its own faces
-    const parts = [];
-    for (let g = 0; g < 3; g++) {
-        const face = groups[g];
-        // CONTACTS RIDE WITH `other`: they are strokes rather than faces, and
-        // they change when the contacts change, which is not when a side chain
-        // does.
-        const ln = (g === 1) ? lines : null;
-        if (g === 2 && !face.length) {
-            parts.push({
-                count: 0, rad: 0, scale, centroids: EMPTY_FILL,
-                fill: EMPTY_FILL, edges: null, edgeSrc: null, edgeCount: 0,
-                hasContacts: false, bytes: 0,
-            });
-            continue;
-        }
-        if (g === 2) {                      // always rebuilt: it is the change
-            parts.push(buildMeshPart(face, scale, P0, ln,
-                sideRowsUnused, sideRowsUnused ? groups[0].length : 0));
-            continue;
-        }
-        if (g === 1 && !face.length && (!ln || !ln.length)) {
-            RB.otherReused = !otherPart;
-            otherPart = null;
-            parts.push({
-                count: 0, rad: 0, scale, centroids: EMPTY_FILL,
-                fill: EMPTY_FILL, edges: null, edgeSrc: null, edgeCount: 0,
-                hasContacts: false, bytes: 0,
-            });
-            continue;
-        }
-        const slot = g === 0 ? ribbonPart : otherPart;
-        // 🔴 THE RIBBON'S INSTANCE ROWS ARE NOT DRAWN WHEN THE TABLE COVERS IT.
-        // drawResident issues part 0 from the station buffer, so the 48 floats
-        // a face contributes here are built, uploaded and never read. The test
-        // is exact rather than hopeful: the table was made from this frame's
-        // prims and says how many faces it describes, and it has to be every
-        // one of them - a table covering a prefix leaves the rest to be drawn
-        // from these rows.
-        // 🔴 AND THE ROW CHECK FORCES THEM TO BE BUILT, or it compares a thing
-        // with itself. With the rows skipped, makeResidentStations takes the
-        // face-derived path - and the check's "other" derivation is that same
-        // path, so it would agree perfectly while proving nothing. The flag is
-        // tests/station_rows.py's alone.
-        const rowsUnused = (g === 0) && stationDraw
-            && stationCoverCount === face.length + (stationedSide ? groups[2].length : 0) && face.length > 0   // exactly what installStations will accept: see sideRowsUnused
-            && !(typeof window !== 'undefined' && _DBG.stationRowCheck);
-        // ...and the cache is keyed on it, because a part built without its
-        // rows must never be handed to a frame that will draw them.
-        if (g === 0 && typeof window !== 'undefined') {
-            _DBG.ribbonRowsSkipped = (_DBG.ribbonRowsSkipped || 0)
-                + (rowsUnused ? 1 : 0);
-            _DBG.ribbonRowsBuilt = (_DBG.ribbonRowsBuilt || 0)
-                + (rowsUnused ? 0 : 1);
-        }
-        const hasRibCap = (g === 0 && ribCap && ribCap.pieceCount > 0 && !rowsUnused);
-        const totalFaceN = hasRibCap ? (ribCap.faceCount + face.length) : face.length;
-        const canKeep = rowsUnused || (totalFaceN * FILL_BYTES <= MESH_KEEP_MAX_BYTES && !(hasRibCap && face.length > 0));
-        const lKey = (g === 1) ? linesKeyOf(ln) : 0;
-        const extraKey = lKey ^ (rowsUnused ? 0x5bf03635 : 0);
-        const hdrHash = canKeep ? _ribbonHdrHash(totalFaceN, P0) : 0;
-        const mayHitSlot = !!(slot && canKeep && slot.nF === totalFaceN && slot.scale === scale
-            && slot.hdrHash === hdrHash && slot.extraKey === extraKey);
-        const hash = mayHitSlot
-            ? (((hasRibCap ? _ribHashFromCollector(ribCap, scale, hdrHash) : ribbonHashOf(face, scale, P0)) ^ extraKey) >>> 0)
-            : 0;
-        let part = (mayHitSlot && slot.hash === hash) ? slot.part : null;
-        const cameFromCache = !!part;
-        if (g === 0) {
-            RB.ribbonReused = cameFromCache;
-            if (typeof window !== 'undefined') {
-                if (cameFromCache) _DBG.sidechainBuilds = (_DBG.sidechainBuilds || 0) + 1;
-                else _DBG.ribbonBuilds = (_DBG.ribbonBuilds || 0) + 1;
-            }
-        }
-        if (g === 1) RB.otherReused = cameFromCache;
-        if (!part) {
-            if (hasRibCap) {
-                const ribPart0 = buildRibbonMeshFromCollector(ribCap, scale, P0, (canKeep && face.length === 0) ? hdrHash : undefined);
-                if (face.length > 0) {
-                    const arrowPart = buildMeshPart(face, scale, P0, ln, false, 0, undefined);
-                    part = {
-                        subparts: [ribPart0, arrowPart],
-                        count: ribPart0.count + arrowPart.count,
-                        rad: Math.max(ribPart0.rad, arrowPart.rad),
-                        scale: ribPart0.scale,
-                        centroids: EMPTY_FILL,
-                        fill: EMPTY_FILL,
-                        edges: null,
-                        edgeSrc: null,
-                        edgeCount: ribPart0.edgeCount + arrowPart.edgeCount,
-                        hasContacts: !!(ribPart0.hasContacts || arrowPart.hasContacts),
-                        bytes: ribPart0.bytes + arrowPart.bytes,
-                        _ribHash: 0,
-                    };
-                } else {
-                    part = ribPart0;
-                }
-            } else {
-                part = buildMeshPart(face, scale, P0, ln, rowsUnused, 0, canKeep ? hdrHash : undefined);
-            }
-            if (g === 0) {
-                _DBG.mrRibbon = Object.assign({}, _DBG.mrPhase);
-                _DBG.edgeStatsRibbon = Object.assign({}, _DBG.edgeStats);
-            }
-            const finalHash = canKeep ? ((part._ribHash ^ extraKey) >>> 0) : 0;
-            const keep = (canKeep && part.bytes <= MESH_KEEP_MAX_BYTES)
-                ? { hash: finalHash, part, nF: totalFaceN, scale, hdrHash, extraKey }
-                : null;
-            if (g === 0) ribbonPart = keep; else otherPart = keep;
-        } else {
-            if (face.length > 0) patchPalette(part, face, RB);
-        }
-        parts.push(part);
-    }
-    // ...and the ribbon's own faces, for the station rows. The fifteen static
-    // floats a station row carries are all facesOf's - the colour and the three
-    // flag words - so they can be read off the face instead of lifted out of a
-    // 48-float instance row that the station path never draws. Kept only while
-    // that path is on, for the same reason stationFillRows is.
-    stationFillFaces = stationDraw ? (stationedSide ? groups[0].concat(groups[2]) : groups[0]) : null;
-    RB.nRibbon = groups[0].length;
-    RB.nOther = groups[1].length;
-    RB.nSide = groups[2].length;
-    RB.stickMs = +(performance.now() - t0).toFixed(1);
-    const orderedParts = stationedSide ? [parts[0], parts[2], parts[1]] : parts;
-    // 🔴 WHICH SPAN IS WHICH DEPENDS ON THIS, AND ONE READER DID NOT KNOW.
-    // The mesh is ribbon, SIDE CHAINS, other when the table covers the side
-    // chains too, and ribbon, other, side chains when it does not - so a span
-    // index means two different parts. refreshSticksFrom read span 0 as "what
-    // the stations cover" and spans 1 and 2 as "the sticks to rebuild", which
-    // is only the second layout. See the note there.
-    residentStationedSide = stationedSide;
-    return installParts(orderedParts, scale);
-}
 
 /**
  * THE SLOTS, PUT BACK. A kept part's fill carries each face's baked colour AND
@@ -2733,17 +875,6 @@ function makeResident(faces, scale, prm, lines, ribCap) {
  * the one approximation here - an outline tint on a couple of faces after a
  * palette change, never a fill and never a shape.
  */
-function patchPalette(part, face, RB) {
-    if (!part.fill || !part.fill.length) return;
-    const ff32 = new Float32Array(part.fill.buffer, part.fill.byteOffset, part.fill.length);
-    let patched = 0;
-    for (let i = 0; i < face.length; i++) {
-        const want = face[i].pal === undefined ? -1 : face[i].pal;
-        const at = i * FILL_STRIDE + FILL_PAL_AT;
-        if (ff32[at] !== want) { ff32[at] = want; patched++; }
-    }
-    if (RB) RB.palPatched = (RB.palPatched || 0) + patched;
-}
 
 /**
  * THE PARTS, CONCATENATED AND UPLOADED, in the order they are given: ribbon,
@@ -2756,273 +887,6 @@ function patchPalette(part, face, RB) {
  * at a tie was already arbitrary. See docs/SELECTION_MARK.md's neighbour, the
  * mesh notes in CLAUDE.md.
  */
-function _appendPartEdgeSrc(src, edSrc, so, faceBase) {
-    for (let i = 0; i < src.length; i += ED_SRC) {
-        const oa = src[i]; const ob = src[i + 1];
-        const fa = src[i + 2]; const fb = src[i + 3];
-        edSrc[so++] = oa < 0 ? -1 : oa + faceBase * 12;
-        edSrc[so++] = ob < 0 ? -1 : ob + faceBase * 12;
-        edSrc[so++] = fa < 0 ? -1 : fa + faceBase;
-        edSrc[so++] = fb < 0 ? -1 : fb + faceBase;
-        edSrc[so++] = src[i + 4];
-        edSrc[so++] = src[i + 5];
-        edSrc[so++] = src[i + 6];
-    }
-    return so;
-}
-
-function installParts(parts, scale) {
-    let nFill = 0; let nEdge = 0; let nCen = 0; let count = 0;
-    let rad = 0; let hasContacts = false; let edges = 0;
-    let tailRadius = 0;
-    let fillParts = 0; let onlyFillPart = null;
-    let cenParts = 0; let onlyCenPart = null;
-    for (let gi = 0; gi < parts.length; gi += 1) {
-        const p = parts[gi];
-        count += p.count;
-        edges += p.edgeCount;
-        if (p.rad > rad) rad = p.rad;
-        if (gi > 0 && p.rad > tailRadius) tailRadius = p.rad;
-        if (p.hasContacts) hasContacts = true;
-        const sp = p.subparts;
-        if (sp) {
-            for (let si = 0; si < sp.length; si += 1) {
-                const q = sp[si];
-                if (q.fill.length > 0) { fillParts++; onlyFillPart = q; nFill += q.fill.length; }
-                if (q.centroids.length > 0) { cenParts++; onlyCenPart = q; nCen += q.centroids.length; }
-                if (q.edges && q.edges.length > 0) nEdge += q.edges.length;
-            }
-        } else {
-            if (p.fill.length > 0) { fillParts++; onlyFillPart = p; nFill += p.fill.length; }
-            if (p.centroids.length > 0) { cenParts++; onlyCenPart = p; nCen += p.centroids.length; }
-            if (p.edges && p.edges.length > 0) nEdge += p.edges.length;
-        }
-    }
-    // Allocate fresh GL handles whenever the previous live buffers are retained in meshCache.
-    activeCacheEntry = null;
-    if (!buf3 || isCachedHandle('glFillBuf', buf3)) buf3 = trackGL(gl.createBuffer());
-    if (!nEdge && isCachedHandle('glEdgeBuf', bufInk)) bufInk = null;
-    if (palTex && isCachedHandle('glPalTex', palTex)) {
-        palTex = null; palW = 0; palH = 0; appPalSig = '';
-    }
-    const singleFill = (fillParts === 1);
-    const singleCen = (cenParts === 1 && !stationDraw);
-    const glFillReady = isLiveGL(buf3);
-    const useSubFill = !singleFill && glFillReady && nFill > 65536
-        && typeof gl.bufferSubData === 'function'
-        && !stationDraw && !_DBG.gpuDiag && !_DBG.meshDigest;
-    const fill = (singleFill || useSubFill) ? (singleFill ? onlyFillPart.fill : null) : new Uint32Array(nFill);
-    const cen = singleCen ? onlyCenPart.centroids : new Float32Array(nCen);
-    if (useSubFill) {
-        gl.bindBuffer(gl.ARRAY_BUFFER, buf3);
-        gl.bufferData(gl.ARRAY_BUFFER, nFill * 4, gl.STATIC_DRAW);
-    }
-    let fo = 0; let co = 0;
-    residentPartSpans = [];
-    let eSpan = 0; let fBase = 0;
-    for (let gi = 0; gi < parts.length; gi++) {
-        const p = parts[gi];
-        const fo0 = fo; const co0 = co; const eo0 = eSpan;
-        const sp = p.subparts;
-        if (sp) {
-            for (let si = 0; si < sp.length; si += 1) {
-                const q = sp[si];
-                if (q.fill.length) {
-                    if (useSubFill) gl.bufferSubData(gl.ARRAY_BUFFER, fo * 4, q.fill);
-                    else if (!singleFill) fill.set(q.fill, fo);
-                    fo += q.fill.length;
-                }
-                if (!singleCen && q.centroids.length) cen.set(q.centroids, co);
-                co += q.centroids.length;
-                eSpan += q.edges ? q.edges.length : 0;
-            }
-        } else {
-            if (p.fill.length) {
-                if (useSubFill) gl.bufferSubData(gl.ARRAY_BUFFER, fo * 4, p.fill);
-                else if (!singleFill) fill.set(p.fill, fo);
-                fo += p.fill.length;
-            }
-            if (!singleCen && p.centroids.length) cen.set(p.centroids, co);
-            co += p.centroids.length;
-            eSpan += p.edges ? p.edges.length : 0;
-        }
-        residentPartSpans.push({
-            fillAt: fo0, fillLen: fo - fo0,
-            cenAt: co0, cenLen: co - co0,
-            edgeAt: eo0, edgeLen: eSpan - eo0,
-            count: p.count, faceBase: fBase,
-        });
-        fBase += p.count;
-    }
-    if (!useSubFill) {
-        gl.bindBuffer(gl.ARRAY_BUFFER, buf3);
-        gl.bufferData(gl.ARRAY_BUFFER, fill, gl.STATIC_DRAW);
-    }
-    // THE INSTANCE ROWS, FOR A CONSUMER THAT WANTS TO CHECK THEM. Behind the
-    // same flag as __faces, because it is the whole mesh - 1.3 MB on a
-    // mid-sized protein - and pinning that for the life of the page is what
-    // the note on __gpuDiag above is about.
-    //
-    // 🔴 docs/archive/PERF_NOTES.md SAYS __fillHash AND __edgeHash WERE KEPT. They
-    // were not: nothing in src/ has defined either for some time, and two
-    // comments in this file were written against them on the strength of that
-    // sentence. What is here is the array itself, which is strictly more than
-    // a hash and is what a tolerance comparison needs.
-    if (_DBG.gpuDiag) _DBG.fill = _unpackFillRows(fill);
-    // ...and kept for the station path, which needs the row it lifts its flags
-    // and colours out of. Only while that path is switched on: it is the whole
-    // mesh, 1.3 MB on a mid-sized protein, and pinning it for everyone to hold
-    // a copy nobody reads is what the note on __gpuDiag above is about.
-    // 🔴 THE RIBBON PART'S OWN ROWS, NOT THE CONCATENATION. This was the
-    // combined fill, which worked only because the ribbon is the first part in
-    // it - and stops working the moment the ribbon contributes NO rows, which
-    // is what happens when the station table covers it. The combined array is
-    // then the TAIL's rows, and reading the table's fifteen floats out of them
-    // gave a ligand's colour to a ribbon face: 18.2% of the frame on a
-    // structure with side chains, and the table refusing on anything with a
-    // tail at all. An empty array here now means exactly what it should - the
-    // ribbon's rows were never built.
-    stationFillRows = stationDraw ? (parts[0] ? (parts[0].subparts ? fill.subarray(0, residentPartSpans[0].fillLen) : parts[0].fill) : fill) : null;
-
-    let ed = null;
-    let edSrc = null;
-    let glEdgeReady = !nEdge;
-    if (nEdge) {
-        if (!bufInk || isCachedHandle('glEdgeBuf', bufInk)) bufInk = trackGL(gl.createBuffer());
-        glEdgeReady = isLiveGL(bufInk);
-        let edgeParts = 0; let onlyEdgePart = null; let anyEdgeSrc = false;
-        for (let gi = 0; gi < parts.length; gi++) {
-            const p = parts[gi];
-            if (!p) continue;
-            const sp = p.subparts;
-            if (sp) {
-                for (let si = 0; si < sp.length; si += 1) {
-                    const q = sp[si];
-                    if (q && q.edges && q.edges.length) { edgeParts++; onlyEdgePart = q; }
-                    if (q && q.edgeSrc) anyEdgeSrc = true;
-                }
-            } else {
-                if (p.edges && p.edges.length) { edgeParts++; onlyEdgePart = p; }
-                if (p.edgeSrc) anyEdgeSrc = true;
-            }
-        }
-        const useSubEdge = edgeParts > 1 && !anyEdgeSrc && glEdgeReady && nEdge > 65536
-            && typeof gl.bufferSubData === 'function'
-            && !_DBG.gpuDiag && !_DBG.meshDigest && !_DBG.edgeCapture;
-        if (edgeParts === 1 && !anyEdgeSrc) {
-            ed = onlyEdgePart.edges;
-            gl.bindBuffer(gl.ARRAY_BUFFER, bufInk);
-            gl.bufferData(gl.ARRAY_BUFFER, ed, gl.STATIC_DRAW);
-        } else {
-            if (useSubEdge) {
-                gl.bindBuffer(gl.ARRAY_BUFFER, bufInk);
-                gl.bufferData(gl.ARRAY_BUFFER, nEdge * 4, gl.STATIC_DRAW);
-            } else {
-                ed = new Uint32Array(nEdge);
-                edSrc = anyEdgeSrc ? new Int32Array(nEdge / ED_FLOATS * ED_SRC).fill(-1) : null;
-            }
-            let eo = 0;
-            let so = 0;
-            let faceBase = 0;
-            for (let gi = 0; gi < parts.length; gi++) {
-                const p = parts[gi];
-                const sp = p.subparts;
-                if (sp) {
-                    for (let si = 0; si < sp.length; si += 1) {
-                        const q = sp[si];
-                        if (q.edges) {
-                            if (useSubEdge) { if (q.edges.length) gl.bufferSubData(gl.ARRAY_BUFFER, eo * 4, q.edges); }
-                            else ed.set(q.edges, eo);
-                            eo += q.edges.length;
-                            if (edSrc && q.edgeSrc) so = _appendPartEdgeSrc(q.edgeSrc, edSrc, so, faceBase);
-                            else if (edSrc) so += (q.edges.length / ED_FLOATS) * ED_SRC;
-                        }
-                        faceBase += q.count;
-                    }
-                } else {
-                    if (p.edges) {
-                        if (useSubEdge) { if (p.edges.length) gl.bufferSubData(gl.ARRAY_BUFFER, eo * 4, p.edges); }
-                        else ed.set(p.edges, eo);
-                        eo += p.edges.length;
-                        if (edSrc && p.edgeSrc) so = _appendPartEdgeSrc(p.edgeSrc, edSrc, so, faceBase);
-                        else if (edSrc) so += (p.edges.length / ED_FLOATS) * ED_SRC;
-                    }
-                    faceBase += p.count;
-                }
-            }
-            if (!useSubEdge) {
-                gl.bindBuffer(gl.ARRAY_BUFFER, bufInk);
-                gl.bufferData(gl.ARRAY_BUFFER, ed, gl.STATIC_DRAW);
-            }
-        }
-    }
-    // ...kept, so the station path can rewrite the outline without rebuilding
-    // the adjacency. Nothing else reads them.
-    residentEdges = ed && edSrc ? { ed, edSrc } : null;
-    // ...and a COPY of them for the harness, which needs two builds side by
-    // side in one process and cannot use these: `residentEdges` is replaced by
-    // the next build and `ed` is the very buffer the refresh writes through.
-    // Only while the flag is set - it is the whole outline, megabytes on a
-    // large structure. See tests/station_edges.py.
-    if (_DBG.edgeCapture) {
-        _DBG.edgeCaptured = ed && edSrc
-            ? { ed: _unpackEdgeRows(ed), edSrc: Int32Array.from(edSrc) }
-            : null;
-    }
-    // ASKED OF THE WHOLE MESH, not of each part. They are kept and dropped
-    // together - a mesh restored with its fills and without its outline is not
-    // a mesh - so a fill just under the cap and an outline just over it must
-    // not leave one of them pinned for a restore that can never happen.
-    // Release duplicate CPU float arrays once uploaded into resident GL VBOs;
-    // keep `ed` only when `edSrc` is present for station-table edge updates.
-    const fillByteLen = nFill * 4;
-    const edgeByteLen = nEdge * 4;
-    const meshBytes = fillByteLen + edgeByteLen;
-    const hold = keepArrays && meshBytes <= MESH_KEEP_MAX_BYTES;
-    lastFillBytes = (hold || glFillReady) ? fillByteLen : 0;
-    lastEdgeBytes = (hold || (nEdge && glEdgeReady)) ? edgeByteLen : 0;
-    lastFill = (hold && !glFillReady) ? fill : null;
-    lastEdges = (hold && (!glEdgeReady || edSrc)) ? ed : null;
-    edgeCount = edges;
-    residentHasContacts = hasContacts;
-
-    if (_DBG.meshDigest) {
-        const rowHash = (arr, stride) => {
-            let acc = 0;
-            for (let i = 0; i + stride <= arr.length; i += stride) {
-                let h = 2166136261 >>> 0;
-                for (let k = 0; k < stride; k++) {
-                    const q = Math.round(arr[i + k] * 100) | 0;
-                    h ^= q & 255; h = Math.imul(h, 16777619) >>> 0;
-                    h ^= (q >>> 8) & 255; h = Math.imul(h, 16777619) >>> 0;
-                    h ^= (q >>> 16) & 255; h = Math.imul(h, 16777619) >>> 0;
-                }
-                acc = (acc + h) >>> 0;
-            }
-            return acc;
-        };
-        const uFill = _unpackFillRows(fill);
-        const uEd = ed ? _unpackEdgeRows(ed) : null;
-        _DBG.meshDigest = { fill: rowHash(uFill, 48), fillN: uFill.length / 48,
-            edges: uEd ? rowHash(uEd, 19) : 0, edgeN: uEd ? uEd.length / 19 : 0 };
-    }
-
-    // one texel per residue, sized to the structure (deferred to applyResidueOpacity in renderApp)
-    if (!_deferVisAllocToApply) ensureVisTexture(resMap && resMap.nBase ? resMap.nBase : 1);
-    // WHERE THE COLOURS COME FROM is the consumer's business: the harness has a
-    // colour-scheme dropdown, the app has a five-level hierarchy it has already
-    // resolved. Both hand over a function, and recolour() calls the same one -
-    // which is what makes a colour change a texture upload and not a rebuild.
-    if (paletteSource) setPalette(paletteSource());
-    srCache = null; srKey = '';
-    resident = { count, zMin: -rad, zMax: rad, scale, centroids: cen };
-    // ...and what of that radius is NOT the ribbon, kept for the correction
-    // that follows installStations. The station table describes the ribbon
-    // alone, and the depth range still has to hold a side chain that reaches
-    // further out than the backbone.
-    resident.tailRad = tailRadius;
-    return resident;
-}
 
 // THE SPAN OF PRIM DEPTHS AT THIS VIEW, which is what the renderer normalises
 // its `near` over - min and max of the face centroids' view z. Recomputed every
@@ -3034,332 +898,9 @@ let srKey = '';
 let hullBuildBudget = 2;
 let hullBudgetResetMs = -1;
 
-function canBuildCentroidHull() {
-    const now = (typeof performance !== 'undefined' && performance.now)
-        ? performance.now() : Date.now();
-    if (now - hullBudgetResetMs >= 8) {
-        hullBudgetResetMs = now;
-        hullBuildBudget = 2;
-    }
-    if (hullBuildBudget <= 0) return false;
-    hullBuildBudget--;
-    return true;
-}
-
-function invalidateShadeRange(animated) {
-    activeCacheEntry = null;
-    srCache = null;
-    srKey = '';
-    if (resident) {
-        resident._srCache = null;
-        resident.hull = undefined;
-        if (animated) resident.hullAnimated = true;
-    }
-}
-
 // Exact 3D Quickhull over face centroids: min/max along any view vector <n, p>
 // is strictly attained on the convex hull vertices, shrinking 10k-50k-point
 // scans to ~100-320 points with zero shading difference.
-function buildCentroidHull(cen) {
-    const nFloats = cen ? cen.length : 0;
-    const nPts = (nFloats / 3) | 0;
-    if (nPts <= 384) return null;
-
-    const idxMin = new Int32Array(13);
-    const idxMax = new Int32Array(13);
-    const valMin = new Float64Array(13).fill(Infinity);
-    const valMax = new Float64Array(13).fill(-Infinity);
-    for (let i = 0, p = 0; i < nPts; i++, p += 3) {
-        const x = cen[p], y = cen[p + 1], z = cen[p + 2];
-        if (!(x === x && y === y && z === z)) continue;
-        const xpy = x + y, xmy = x - y;
-        const xzp = x + z, xzm = x - z, yzp = y + z, yzm = y - z;
-        const d9 = xpy + z, d10 = xpy - z, d11 = xmy + z, d12 = xmy - z;
-        if (x < valMin[0]) { valMin[0] = x; idxMin[0] = i; } if (x > valMax[0]) { valMax[0] = x; idxMax[0] = i; }
-        if (y < valMin[1]) { valMin[1] = y; idxMin[1] = i; } if (y > valMax[1]) { valMax[1] = y; idxMax[1] = i; }
-        if (z < valMin[2]) { valMin[2] = z; idxMin[2] = i; } if (z > valMax[2]) { valMax[2] = z; idxMax[2] = i; }
-        if (xpy < valMin[3]) { valMin[3] = xpy; idxMin[3] = i; } if (xpy > valMax[3]) { valMax[3] = xpy; idxMax[3] = i; }
-        if (xmy < valMin[4]) { valMin[4] = xmy; idxMin[4] = i; } if (xmy > valMax[4]) { valMax[4] = xmy; idxMax[4] = i; }
-        if (xzp < valMin[5]) { valMin[5] = xzp; idxMin[5] = i; } if (xzp > valMax[5]) { valMax[5] = xzp; idxMax[5] = i; }
-        if (xzm < valMin[6]) { valMin[6] = xzm; idxMin[6] = i; } if (xzm > valMax[6]) { valMax[6] = xzm; idxMax[6] = i; }
-        if (yzp < valMin[7]) { valMin[7] = yzp; idxMin[7] = i; } if (yzp > valMax[7]) { valMax[7] = yzp; idxMax[7] = i; }
-        if (yzm < valMin[8]) { valMin[8] = yzm; idxMin[8] = i; } if (yzm > valMax[8]) { valMax[8] = yzm; idxMax[8] = i; }
-        if (d9 < valMin[9]) { valMin[9] = d9; idxMin[9] = i; } if (d9 > valMax[9]) { valMax[9] = d9; idxMax[9] = i; }
-        if (d10 < valMin[10]) { valMin[10] = d10; idxMin[10] = i; } if (d10 > valMax[10]) { valMax[10] = d10; idxMax[10] = i; }
-        if (d11 < valMin[11]) { valMin[11] = d11; idxMin[11] = i; } if (d11 > valMax[11]) { valMax[11] = d11; idxMax[11] = i; }
-        if (d12 < valMin[12]) { valMin[12] = d12; idxMin[12] = i; } if (d12 > valMax[12]) { valMax[12] = d12; idxMax[12] = i; }
-    }
-    const dx = valMax[0] - valMin[0], dy = valMax[1] - valMin[1], dz = valMax[2] - valMin[2];
-    const diag = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    if (!(diag > 1e-9)) return null;
-    const eps = 1e-6 * diag;
-
-    const seeds = [];
-    for (let k = 0; k < 13; k++) {
-        const a = idxMin[k], b = idxMax[k];
-        if (seeds.indexOf(a) < 0) seeds.push(a);
-        if (seeds.indexOf(b) < 0) seeds.push(b);
-    }
-    if (seeds.length < 4) return null;
-
-    const p6 = [idxMin[0], idxMax[0], idxMin[1], idxMax[1], idxMin[2], idxMax[2]];
-    let i0 = p6[0], i1 = p6[1], bestD2 = -1;
-    for (let a = 0; a < 6; a++) {
-        const ia = p6[a], ax = cen[ia * 3], ay = cen[ia * 3 + 1], az = cen[ia * 3 + 2];
-        for (let b = a + 1; b < 6; b++) {
-            const ib = p6[b];
-            const ddx = cen[ib * 3] - ax, ddy = cen[ib * 3 + 1] - ay, ddz = cen[ib * 3 + 2] - az;
-            const d2 = ddx * ddx + ddy * ddy + ddz * ddz;
-            if (d2 > bestD2) { bestD2 = d2; i0 = ia; i1 = ib; }
-        }
-    }
-    if (!(bestD2 > eps * eps)) return null;
-    const p0x = cen[i0 * 3], p0y = cen[i0 * 3 + 1], p0z = cen[i0 * 3 + 2];
-    const abx = cen[i1 * 3] - p0x, aby = cen[i1 * 3 + 1] - p0y, abz = cen[i1 * 3 + 2] - p0z;
-    const ab2 = abx * abx + aby * aby + abz * abz;
-    let i2 = -1, bestLineD2 = -1;
-    for (let si = 0; si < seeds.length; si++) {
-        const ic = seeds[si];
-        if (ic === i0 || ic === i1) continue;
-        const vx = cen[ic * 3] - p0x, vy = cen[ic * 3 + 1] - p0y, vz = cen[ic * 3 + 2] - p0z;
-        const cx = aby * vz - abz * vy, cy = abz * vx - abx * vz, cz = abx * vy - aby * vx;
-        const ld2 = (cx * cx + cy * cy + cz * cz) / ab2;
-        if (ld2 > bestLineD2) { bestLineD2 = ld2; i2 = ic; }
-    }
-    if (i2 < 0 || !(bestLineD2 > eps * eps)) return null;
-    const acx = cen[i2 * 3] - p0x, acy = cen[i2 * 3 + 1] - p0y, acz = cen[i2 * 3 + 2] - p0z;
-    let nx = aby * acz - abz * acy, ny = abz * acx - abx * acz, nz = abx * acy - aby * acx;
-    const nLen = Math.sqrt(nx * nx + ny * ny + nz * nz);
-    if (!(nLen > 1e-12 * diag * diag)) return null;
-    nx /= nLen; ny /= nLen; nz /= nLen;
-    const pd = nx * p0x + ny * p0y + nz * p0z;
-    let i3 = -1, bestAbsDist = -1, bestSigned = 0;
-    for (let si = 0; si < seeds.length; si++) {
-        const id = seeds[si];
-        if (id === i0 || id === i1 || id === i2) continue;
-        const dist = nx * cen[id * 3] + ny * cen[id * 3 + 1] + nz * cen[id * 3 + 2] - pd;
-        const ad = Math.abs(dist);
-        if (ad > bestAbsDist) { bestAbsDist = ad; i3 = id; bestSigned = dist; }
-    }
-    if (i3 < 0 || !(bestAbsDist > eps)) {
-        for (let id = 0; id < nPts; id++) {
-            if (id === i0 || id === i1 || id === i2) continue;
-            const dist = nx * cen[id * 3] + ny * cen[id * 3 + 1] + nz * cen[id * 3 + 2] - pd;
-            const ad = Math.abs(dist);
-            if (ad > bestAbsDist) { bestAbsDist = ad; i3 = id; bestSigned = dist; }
-        }
-        if (i3 < 0 || !(bestAbsDist > eps)) return null;
-    }
-    if (bestSigned > 0) { const t = i1; i1 = i2; i2 = t; }
-
-    const faces = [];
-    function makeFace(a, b, c) {
-        const ax = cen[a * 3], ay = cen[a * 3 + 1], az = cen[a * 3 + 2];
-        const ux = cen[b * 3] - ax, uy = cen[b * 3 + 1] - ay, uz = cen[b * 3 + 2] - az;
-        const vx = cen[c * 3] - ax, vy = cen[c * 3 + 1] - ay, vz = cen[c * 3 + 2] - az;
-        let fnx = uy * vz - uz * vy, fny = uz * vx - ux * vz, fnz = ux * vy - uy * vx;
-        const fl = Math.sqrt(fnx * fnx + fny * fny + fnz * fnz);
-        if (!(fl > 1e-18)) return null;
-        fnx /= fl; fny /= fl; fnz /= fl;
-        return { a, b, c, nx: fnx, ny: fny, nz: fnz, d: fnx * ax + fny * ay + fnz * az, dead: false, pts: null };
-    }
-    const f0 = makeFace(i0, i1, i2), f1 = makeFace(i0, i3, i1);
-    const f2 = makeFace(i1, i3, i2), f3 = makeFace(i2, i3, i0);
-    if (!f0 || !f1 || !f2 || !f3) return null;
-    faces.push(f0, f1, f2, f3);
-
-    const live = [0, 1, 2, 3];
-    const visIdx = [];
-    const visEdges = new Set();
-    const horizon = [];
-    const orphaned = [];
-
-    function stepApex(pIdx, epsVis, reassign) {
-        const px = cen[pIdx * 3], py = cen[pIdx * 3 + 1], pz = cen[pIdx * 3 + 2];
-        visIdx.length = 0;
-        for (let li = 0; li < live.length; li++) {
-            const f = faces[live[li]];
-            if (f.nx * px + f.ny * py + f.nz * pz - f.d > epsVis) visIdx.push(li);
-        }
-        if (!visIdx.length) return true;
-        visEdges.clear();
-        horizon.length = 0;
-        orphaned.length = 0;
-        for (let k = 0; k < visIdx.length; k++) {
-            const f = faces[live[visIdx[k]]];
-            visEdges.add(f.a * 4294967296 + f.b);
-            visEdges.add(f.b * 4294967296 + f.c);
-            visEdges.add(f.c * 4294967296 + f.a);
-        }
-        for (let k = 0; k < visIdx.length; k++) {
-            const f = faces[live[visIdx[k]]];
-            if (!visEdges.has(f.b * 4294967296 + f.a)) horizon.push(f.a, f.b);
-            if (!visEdges.has(f.c * 4294967296 + f.b)) horizon.push(f.b, f.c);
-            if (!visEdges.has(f.a * 4294967296 + f.c)) horizon.push(f.c, f.a);
-            f.dead = true;
-            if (f.pts) {
-                for (let m = 0; m < f.pts.length; m++) orphaned.push(f.pts[m]);
-                f.pts = null;
-            }
-        }
-        if (horizon.length < 6) {
-            for (let k = 0; k < visIdx.length; k++) faces[live[visIdx[k]]].dead = false;
-            return true;
-        }
-        for (let k = visIdx.length - 1; k >= 0; k--) {
-            const li = visIdx[k];
-            const last = live.pop();
-            if (li < live.length) live[li] = last;
-        }
-        const newStart = faces.length;
-        for (let hi = 0; hi < horizon.length; hi += 2) {
-            const nf = makeFace(horizon[hi], horizon[hi + 1], pIdx);
-            if (!nf) return false;
-            const nfi = faces.length;
-            faces.push(nf);
-            live.push(nfi);
-        }
-        if (reassign && orphaned.length) {
-            const nEnd = faces.length;
-            for (let m = 0; m < orphaned.length; m++) {
-                const op = orphaned[m];
-                if (op === pIdx) continue;
-                const ox = cen[op * 3], oy = cen[op * 3 + 1], oz = cen[op * 3 + 2];
-                let bf = -1, bd = eps;
-                for (let fi = newStart; fi < nEnd; fi++) {
-                    const nf = faces[fi];
-                    const dist = nf.nx * ox + nf.ny * oy + nf.nz * oz - nf.d;
-                    if (dist > bd) { bd = dist; bf = fi; }
-                }
-                if (bf >= 0) {
-                    if (!faces[bf].pts) faces[bf].pts = [];
-                    faces[bf].pts.push(op);
-                }
-            }
-        }
-        return true;
-    }
-
-    for (let si = 0; si < seeds.length; si++) {
-        const s = seeds[si];
-        if (s === i0 || s === i1 || s === i2 || s === i3) continue;
-        if (!stepApex(s, eps, false)) return null;
-    }
-
-    const fCountInit = live.length;
-    const fnx = new Float64Array(fCountInit), fny = new Float64Array(fCountInit);
-    const fnz = new Float64Array(fCountInit), fd = new Float64Array(fCountInit);
-    for (let li = 0; li < fCountInit; li++) {
-        const f = faces[live[li]];
-        fnx[li] = f.nx; fny[li] = f.ny; fnz[li] = f.nz; fd[li] = f.d + eps;
-    }
-    const cx = (cen[i0 * 3] + cen[i1 * 3] + cen[i2 * 3] + cen[i3 * 3]) * 0.25;
-    const cy = (cen[i0 * 3 + 1] + cen[i1 * 3 + 1] + cen[i2 * 3 + 1] + cen[i3 * 3 + 1]) * 0.25;
-    const cz = (cen[i0 * 3 + 2] + cen[i1 * 3 + 2] + cen[i2 * 3 + 2] + cen[i3 * 3 + 2]) * 0.25;
-    let rIn = Infinity;
-    for (let li = 0; li < fCountInit; li++) {
-        const dIn = -(fnx[li] * cx + fny[li] * cy + fnz[li] * cz - fd[li]);
-        if (dIn < rIn) rIn = dIn;
-    }
-    const rIn2 = rIn > 0 ? (rIn * 0.999) * (rIn * 0.999) : 0;
-
-    for (let i = 0, p = 0; i < nPts; i++, p += 3) {
-        const x = cen[p], y = cen[p + 1], z = cen[p + 2];
-        const rx = x - cx, ry = y - cy, rz = z - cz;
-        if (rx * rx + ry * ry + rz * rz <= rIn2) continue;
-        let bf = -1, bd = 0;
-        for (let li = 0; li < fCountInit; li++) {
-            const dist = fnx[li] * x + fny[li] * y + fnz[li] * z - fd[li];
-            if (dist > bd) { bd = dist; bf = live[li]; }
-        }
-        if (bf >= 0) {
-            if (!faces[bf].pts) faces[bf].pts = [];
-            faces[bf].pts.push(i);
-        }
-    }
-
-    const work = [];
-    for (let li = 0; li < live.length; li++) {
-        const fi = live[li];
-        if (faces[fi].pts && faces[fi].pts.length) work.push(fi);
-    }
-    let wi = 0, steps = 0;
-    while (wi < work.length) {
-        const fi = work[wi++];
-        const f = faces[fi];
-        if (f.dead || !f.pts || !f.pts.length) continue;
-        if (++steps > 4096) return null;
-        const pts = f.pts;
-        let apex = -1, bestD = eps;
-        for (let k = 0; k < pts.length; k++) {
-            const idx = pts[k];
-            const dist = f.nx * cen[idx * 3] + f.ny * cen[idx * 3 + 1] + f.nz * cen[idx * 3 + 2] - f.d;
-            if (dist > bestD) { bestD = dist; apex = idx; }
-        }
-        if (apex < 0) { f.pts = null; continue; }
-        const newStart = faces.length;
-        if (!stepApex(apex, eps * 0.25, true)) return null;
-        for (let j = newStart; j < faces.length; j++) {
-            if (faces[j].pts && faces[j].pts.length) work.push(j);
-        }
-    }
-
-    const hullSet = new Set();
-    for (let li = 0; li < live.length; li++) {
-        const f = faces[live[li]];
-        hullSet.add(f.a); hullSet.add(f.b); hullSet.add(f.c);
-    }
-    if (hullSet.size < 4 || hullSet.size * 1.1 >= nPts) return null;
-    const out = new Float32Array(hullSet.size * 3);
-    let oi = 0;
-    for (const idx of hullSet) {
-        out[oi++] = cen[idx * 3];
-        out[oi++] = cen[idx * 3 + 1];
-        out[oi++] = cen[idx * 3 + 2];
-    }
-    return out;
-}
-
-function shadeRange() {
-    if (!resident || !resident.centroids) return [resident ? resident.zMin : -1,
-        resident ? resident.zMax : 1];
-    const R = viewRot;
-    const a = R[2][0]; const b = R[2][1]; const d = R[2][2];
-    const rc = resident.count;
-    if (resident._srCache && resident._srA === a && resident._srB === b
-        && resident._srD === d && resident._srCount === rc) {
-        return resident._srCache;
-    }
-    let pts = resident.hull;
-    if (pts === undefined) {
-        if (resident._srSeen && !resident.hullAnimated
-            && resident.centroids.length > 384 * 3 && canBuildCentroidHull()) {
-            pts = buildCentroidHull(resident.centroids);
-            resident.hull = pts;
-        } else {
-            resident._srSeen = true;
-            pts = null;
-        }
-    }
-    const c = pts || resident.centroids;
-    let lo = Infinity; let hi = -Infinity;
-    for (let i = 0; i < c.length; i += 3) {
-        const z = a * c[i] + b * c[i + 1] + d * c[i + 2];
-        if (z < lo) lo = z;
-        if (z > hi) hi = z;
-    }
-    if (!(hi > lo)) { lo = resident.zMin; hi = resident.zMax; }
-    const res = resident._srCache || [lo, hi];
-    res[0] = lo; res[1] = hi;
-    resident._srCache = res;
-    resident._srA = a;
-    resident._srB = b;
-    resident._srD = d;
-    resident._srCount = rc;
-    srCache = res;
-    srKey = 'v';
-    return res;
-}
 
 // THE OCCLUSION ITSELF: a depth field in, a shadow/tint pair out, and a resolve
 // that matches the interleaved rotation the sampling uses. Nothing here knows
@@ -3370,107 +911,6 @@ function shadeRange() {
 //   density   the kernel's areal weight, in segments per square Angstrom
 //   selfBias  how much nearer a sample must be to count as something ELSE
 //   strength  the Shadow control; intensity the per-unit darkening
-function invalidateFbo(target, attachments) {
-    if (gl && typeof gl.invalidateFramebuffer === 'function' && attachments && attachments.length) {
-        gl.invalidateFramebuffer(target, attachments);
-    }
-}
-function runOcclusion(cv, o) {
-    // UNITS 4 AND 5, NOT 0 AND 1. The callers leave their own textures bound
-    // on the low units - the cartoon reads its visibility map on 0 and its
-    // palette on 1 - and this pass ran between those binds and the draw that
-    // uses them. On 0 and 1 it left the depth field where the visibility map
-    // should be and the raw occlusion where the palette should be: half the
-    // drawing turned white and the density knob did nothing, because the damage
-    // was in the palette rather than in the shadow.
-        gl.bindFramebuffer(gl.FRAMEBUFFER, aoFbo);
-        setActiveViewport(0, 0, activeW, activeH);
-        gl.disable(gl.DEPTH_TEST); gl.depthMask(false);
-        ensureOccProgs(false);
-        gl.useProgram(progAO);
-        if (!aoLocs || aoLocs.prog !== progAO) {
-            aoLocs = {
-                prog: progAO,
-                uZTex: uLoc(progAO, 'uZTex'),
-                uTexel: uLoc(progAO, 'uTexel'),
-                uUVMax: uLoc(progAO, 'uUVMax'),
-                uScale: uLoc(progAO, 'uScale'),
-                uPersp: uLoc(progAO, 'uPersp'),
-                uFL: uLoc(progAO, 'uFL'),
-                uShadowCut: uLoc(progAO, 'uShadowCut'),
-                uShadowMax: uLoc(progAO, 'uShadowMax'),
-                uTintCut: uLoc(progAO, 'uTintCut'),
-                uTintMax: uLoc(progAO, 'uTintMax'),
-                uStrength: uLoc(progAO, 'uStrength'),
-                uIntensity: uLoc(progAO, 'uIntensity'),
-                uDensity: uLoc(progAO, 'uDensity'),
-                uSelfBias: uLoc(progAO, 'uSelfBias'),
-                uBlurAOTex: null,
-                uBlurZTex: null,
-                uBlurTexel: null,
-                uBlurUVMax: null,
-                blurProg: null,
-            };
-        }
-        gl.activeTexture(gl.TEXTURE4);
-        gl.bindTexture(gl.TEXTURE_2D, zTex);
-        gl.uniform1i(aoLocs.uZTex, 4);
-        gl.uniform2f(aoLocs.uTexel, 1 / occTexW, 1 / occTexH);
-        gl.uniform2f(aoLocs.uUVMax,
-            (activeW - 0.5) / occTexW, (activeH - 0.5) / occTexH);
-        gl.uniform1f(aoLocs.uScale, o.scale);
-        gl.uniform1f(aoLocs.uPersp, isPersp() ? 1 : 0);
-        gl.uniform1f(aoLocs.uFL, focalLength());
-        // The 2D renderer's own numbers: cutoff 2.0 x the reference bond and an
-        // offset 2.5 x it for the shadow, 0.5 x / 2.5 x for the tint.
-        const refLen = 3.8;
-        gl.uniform1f(aoLocs.uShadowCut, refLen * 2.0);
-        gl.uniform1f(aoLocs.uShadowMax, refLen * 2.0 + refLen * 2.5);
-        gl.uniform1f(aoLocs.uTintCut, refLen * 0.5);
-        gl.uniform1f(aoLocs.uTintMax, refLen * 0.5 + refLen * 2.5);
-        gl.uniform1f(aoLocs.uStrength, o.strength);
-        gl.uniform1f(aoLocs.uIntensity, o.intensity);
-        // The areal density the kernel is scaled by: a calibrated constant now
-        // rather than a measurement - see buildTube for the six-structure sweep
-        // that says the measurement was the thing making structures disagree -
-        // with tubeAOGain as the knob on top of it.
-        gl.uniform1f(aoLocs.uDensity, o.density);
-        // A sample less than about a tube's radius nearer is the SAME tube's
-        // own bulge, not something in front of it. Without this every capsule
-        // shades its own rim and the flat segments come out looking moulded.
-        gl.uniform1f(aoLocs.uSelfBias, o.selfBias);
-        const tmA = tmStart('2-ao');
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
-        tmEnd(tmA);
-
-        // RESOLVE: the 4x4 box that matches the interleaved rotation.
-        gl.bindFramebuffer(gl.FRAMEBUFFER, aoFbo2);
-        setActiveViewport(0, 0, activeW, activeH);
-        gl.useProgram(progBlur);
-        if (aoLocs.blurProg !== progBlur) {
-            aoLocs.blurProg = progBlur;
-            aoLocs.uBlurAOTex = uLoc(progBlur, 'uAOTex');
-            aoLocs.uBlurZTex = uLoc(progBlur, 'uZTex');
-            aoLocs.uBlurTexel = uLoc(progBlur, 'uTexel');
-            aoLocs.uBlurUVMax = uLoc(progBlur, 'uUVMax');
-        }
-        gl.activeTexture(gl.TEXTURE5);
-        gl.bindTexture(gl.TEXTURE_2D, aoTex);
-        gl.uniform1i(aoLocs.uBlurAOTex, 5);
-        gl.activeTexture(gl.TEXTURE4);
-        gl.bindTexture(gl.TEXTURE_2D, zTex);
-        gl.uniform1i(aoLocs.uBlurZTex, 4);
-        gl.uniform2f(aoLocs.uBlurTexel, 1 / occTexW, 1 / occTexH);
-        gl.uniform2f(aoLocs.uBlurUVMax,
-            (activeW - 0.5) / occTexW, (activeH - 0.5) / occTexH);
-        const tmB = tmStart('3-blur');
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
-        tmEnd(tmB);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, aoFbo);
-        invalidateFbo(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0]);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, zFbo);
-        invalidateFbo(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0]);
-}
 
 /**
  * THE STATION MESH, ON THE CARD.
@@ -3536,34 +976,6 @@ const UNIFORM_SETTERS = ['uniform1f', 'uniform2f', 'uniform3f', 'uniform4f',
     'uniformMatrix2fv', 'uniformMatrix3fv', 'uniformMatrix4fv',
     'uniformMatrix2x3fv', 'uniformMatrix2x4fv', 'uniformMatrix3x2fv',
     'uniformMatrix3x4fv', 'uniformMatrix4x2fv', 'uniformMatrix4x3fv'];
-function shadowUniforms(g) {
-    if (g.__py2dmolShadow) return;
-    g.__py2dmolShadow = true;
-    const owner = new WeakMap();
-    const getLoc = g.getUniformLocation.bind(g);
-    g.getUniformLocation = (p, name) => {
-        const loc = getLoc(p, name);
-        if (loc) owner.set(loc, [p, String(name).replace(/\[0\]$/, '')]);
-        return loc;
-    };
-    for (const k of UNIFORM_SETTERS) {
-        const f = g[k];
-        if (typeof f !== 'function') continue;
-        g[k] = function (loc) {
-            f.apply(g, arguments);
-            if (!stationDraw || !progStations) return;
-            const o = loc && owner.get(loc);
-            if (!o || o[0] !== progStations) return;
-            let m = uniformShadow.get(o[0]);
-            if (!m) uniformShadow.set(o[0], m = new Map());
-            const args = Array.prototype.slice.call(arguments, 1);
-            if (args.length >= 2 && args[1] && typeof args[1].slice === 'function' && ArrayBuffer.isView(args[1])) {
-                args[1] = args[1].slice();
-            }
-            m.set(o[1], [f, args]);
-        };
-    }
-}
 
 /**
  * EVERY UNIFORM OF ONE PROGRAM ONTO ANOTHER, BY ENUMERATION.
@@ -3590,311 +1002,14 @@ const UNIFORM_ZERO = {
     0x8B52: new Float32Array(4), 0x8B5B: new Float32Array(9),                // VEC4, MAT3
     0x8B5C: new Float32Array(16), 0x1404: 0, 0x8B56: 0, 0x8B5E: 0, 0x8B60: 0, // MAT4, INT, BOOL, SAMPLER_2D/CUBE
 };
-function mirrorUniforms(src, dst) {
-    if (dst && dst._uc) dst._uc.fill(NaN);
-    const n = gl.getProgramParameter(src, gl.ACTIVE_UNIFORMS);
-    const shadow = (typeof window !== 'undefined' && _DBG.mirrorReadback)
-        ? null : uniformShadow.get(src);
-    gl.useProgram(dst);
-    for (let i = 0; i < n; i += 1) {
-        const info = gl.getActiveUniform(src, i);
-        if (!info) continue;
-        const name = info.name.replace(/\[0\]$/, '');
-        const to = uLoc(dst, name);
-        if (!to) continue;                   // dst may not use it; that is fine
-        let v;
-        if (shadow) {
-            const rec = shadow.get(name);
-            if (rec) { rec[0].call(gl, to, ...rec[1]); continue; }
-            v = UNIFORM_ZERO[info.type];
-            if (v === undefined) continue;
-        } else {
-            const from = uLoc(src, name);
-            if (!from) continue;
-            v = gl.getUniform(src, from);
-        }
-        switch (info.type) {
-        case gl.FLOAT: gl.uniform1f(to, v); break;
-        case gl.FLOAT_VEC2: gl.uniform2fv(to, v); break;
-        case gl.FLOAT_VEC3: gl.uniform3fv(to, v); break;
-        case gl.FLOAT_VEC4: gl.uniform4fv(to, v); break;
-        case gl.FLOAT_MAT3: gl.uniformMatrix3fv(to, false, v); break;
-        case gl.FLOAT_MAT4: gl.uniformMatrix4fv(to, false, v); break;
-        case gl.INT:
-        case gl.BOOL:
-        case gl.SAMPLER_2D:
-        case gl.SAMPLER_CUBE: gl.uniform1i(to, v); break;
-        default: break;
-        }
-    }
-}
 
 const capInstances = (n) => (instanceLimit >= 0 ? Math.min(n, instanceLimit) : n);
-
-function drawResident(cv, prm, prmAO) {
-    const P0 = prm || defaultParams();
-    if (P0.ortho !== undefined) setOrtho(P0.ortho);
-    if (!resident) return;              // nothing built yet; the caller builds
-    const wantAO = !!prmAO && ensureOcc(activeW, activeH);
-    if (stationDraw && residentStations && !residentStations.stale) ensureStationProg();
-    // 🔴 ONE DRAW PATH, TWO WAYS OF FEEDING IT. The station program is the same
-    // shader reading its geometry from a texture instead of from the instance
-    // row (see VS3D_STATIONS), so everything below - the AO prepass, the ink,
-    // the forty-odd uniforms - is identical and must not be forked. Only the
-    // program handle and the attribute binding differ.
-    // 🔴 AND ONLY WHILE THE TABLE IS CURRENT. A rebuild replaces the mesh and
-    // leaves the stations describing the frame before it; drawing from them
-    // then puts a correct picture's flags and colours on the previous frame's
-    // geometry. Measured at 18.8% of pixels the first time a rebuild followed a
-    // decline. The rebuild marks them stale and the draw falls back until a
-    // caller installs again.
-    const useStations = !!(stationDraw && progStations && residentStations
-        && !residentStations.stale);
-    const useClean = !useStations && canUseCleanCartoon(wantAO);
-    ensureCartoonProgs(!!(P0.ink || residentHasContacts), useClean);
-    const activeClean = useClean && !cleanProgsFailed && !!prog3Clean;
-    const P = useStations ? progStations : (activeClean ? prog3Clean : prog3);
-    // WHICH OF THE TWO PROGRAMS DREW, for a probe. They are different shaders
-    // over different buffers, and a frame that falls back to the fill program
-    // draws the ribbon from rows the station path does not build.
-    if (typeof window !== 'undefined') {
-        _DBG.drawProgram = useStations ? 'stations' : 'fill';
-        _DBG.drawStale = residentStations ? !!residentStations.stale : null;
-    }
-    gl.useProgram(P);
-    const dstFbo = layerTargetFbo || null;
-    const dstVX = dstFbo ? 0 : activeVX;
-    const dstVY = dstFbo ? 0 : activeVY;
-    const dstToScreen = !dstFbo;
-    if (dstFbo) gl.bindFramebuffer(gl.FRAMEBUFFER, dstFbo);
-    setActiveViewport(dstVX, dstVY, activeW, activeH, dstToScreen);
-    gl.enable(gl.DEPTH_TEST);
-    gl.depthFunc(gl.LESS);
-    if (!composeKeepFrame) {
-        clearToPaper();
-        gl.clearDepth(1.0);
-        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    }
-    const stride = (useStations ? STATION_ROW : FILL_STRIDE) * 4;
-    const ul = getPDrawULocs(P);
-    const activeVbo = useStations ? residentStations.buf : buf3;
-    let activeVao = null;
-    if (useStations) {
-        activeVao = getOrCreateVAO(P, activeVbo, () => {
-            const bindVaoAttr = (name, size, off) => {
-                const l = aLoc(P, name);
-                if (l < 0) return;
-                gl.enableVertexAttribArray(l);
-                gl.vertexAttribPointer(l, size, gl.FLOAT, false, stride, off);
-                gl.vertexAttribDivisor(l, 1);
-            };
-            bindVaoAttr('aStation', 1, 0); bindVaoAttr('aSurf', 1, 4); bindVaoAttr('aPiece', 1, 8);
-            bindVaoAttr('aBase', 3, 12);
-            bindVaoAttr('aFlags0', 4, 24); bindVaoAttr('aFlags1', 4, 40); bindVaoAttr('aFlags2', 4, 56);
-        });
-    } else {
-        activeVao = getOrCreateVAO(P, activeVbo, () => bindPackedFillVAO(P, 0));
-    }
-    if (useStations) {
-        gl.activeTexture(gl.TEXTURE4);
-        gl.bindTexture(gl.TEXTURE_2D, residentStations.stationTex);
-        gl.uniform1i(ul.uStations, 4);
-        gl.uniform1f(ul.uStationW, residentStations.stationW);
-        gl.activeTexture(gl.TEXTURE5);
-        gl.bindTexture(gl.TEXTURE_2D, residentStations.pieceTex);
-        gl.uniform1i(ul.uPieces, 5);
-        gl.uniform1f(ul.uPieceW, residentStations.pieceW);
-        gl.activeTexture(gl.TEXTURE0);
-    }
-    const R = currentRot();
-    gl.uniformMatrix3fv(ul.uRot, false, setRotMat3(R));
-    setU2f(P, 56, ul.uSize, activeW, activeH);
-    setU2f(P, 58, ul.uViewportOrg, dstVX, dstVY);
-    const dzprog3 = shiftZ();
-    let zr3 = composeZ || [resident.zMin + dzprog3, resident.zMax + dzprog3];
-    if (!composeZ && P0.layerZPad) zr3 = P0.layerZPad(zr3);
-    activeZRange = zr3;
-    gl.uniform2f(ul.uZRange, zr3[0], zr3[1]);
-    gl.uniform3f(ul.uShift,
-        viewShift[0], viewShift[1], viewShift[2]);
-    if (P0.depthFloor < 1) {
-        const sr = shadeRange();
-        setU2f(P, 62, ul.uShadeRange, sr[0] + dzprog3, sr[1] + dzprog3);
-    } else {
-        setU2f(P, 62, ul.uShadeRange, 0, 1);
-    }
-    setU1f(P, 60, ul.uScale, drawScale());
-    uploadClip(P, drawScale());
-    setU1f(P, 21, ul.uPersp, isPersp() ? 1 : 0);
-    setU1f(P, 22, ul.uFL, focalLength());
-    setU1f(P, 23, ul.uShowRibbon, showRibbon ? 1 : 0);
-    setU1f(P, 24, ul.uShowSticks, showSticks ? 1 : 0);
-    setU1f(P, 45, ul.uDiscInk, P0.ink ? P0.inkWidth * pixelRatio : 0);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, visTex);
-    setU1i(P, 25, ul.uVis, 0);
-    setU1f(P, 53, ul.uVisW, (visTex && visData && !visData._isDefaultSolid) ? visW : 0);
-    setU1f(P, 54, ul.uVisN, (resMap && resMap.nBase) ? resMap.nBase : 1);
-    uploadStateUniforms(P, (prm && prm.renderer) || appOwner, false);
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, palTex);
-    setU1i(P, 26, ul.uPal, 1);
-    setU1f(P, 55, ul.uPalW, palTex ? palW : 0);
-    gl.activeTexture(gl.TEXTURE0);
-    setU1f(P, 28, ul.uFlatCull, P0.flatCull ? 1 : 0);
-    setU3f(P, 29, ul.uPaper, PAPER[0], PAPER[1], PAPER[2]);
-    const sp = P0;
-    bindPaper(P, cv, sp.pencil);
-    setU1f(P, 32, ul.uShadeAmt, sp.shadeAmt);
-    setU1f(P, 33, ul.uInnerShade, sp.innerShade);
-    setU1f(P, 34, ul.uTintK0, sp.tintK0);
-    setU1f(P, 35, ul.uTintK1, sp.tintK1);
-    setU1f(P, 36, ul.uHiGain, sp.hiGain);
-    setU1f(P, 37, ul.uKnee, sp.knee);
-    setU1f(P, 38, ul.uStickKnee, sp.stickKnee);
-    setU1f(P, 39, ul.uDepthFloor, sp.depthFloor);
-    setU1f(P, 40, ul.uCel, sp.cel);
-    setU1f(P, 41, ul.uExact, sp.exact ? 1 : 0);
-    setTimerOn((typeof window !== 'undefined' && _DBG.gpuTimers === true));
-    if (!activeVao) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, quadIdx);
-
-    if (wantAO) {
-        const tmZ = tmStart('c0-prepass');
-        gl.bindFramebuffer(gl.FRAMEBUFFER, zFbo);
-        setActiveViewport(0, 0, activeW, activeH);
-        setU2f(P, 58, ul.uViewportOrg, 0, 0);
-        gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
-        gl.clearColor(-1e9, 0, 0, 1);       // -1e9 is "no surface here"
-        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-        setU1f(P, 42, ul.uZOnly, 1);
-        gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_BYTE, 0,
-            capInstances(useStations ? residentStations.count : resident.count));
-        setU1f(P, 42, ul.uZOnly, 0);
-        tmEnd(tmZ);
-        if (activeVao) gl.bindVertexArray(null);
-        invalidateFbo(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);
-        runOcclusion(cv, prmAO);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, visTex);
-        gl.activeTexture(gl.TEXTURE1);
-        gl.bindTexture(gl.TEXTURE_2D, palTex);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, dstFbo);
-        setActiveViewport(dstVX, dstVY, activeW, activeH, dstToScreen);
-        setU2f(P, 58, ul.uViewportOrg, dstVX, dstVY);
-        gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
-        gl.useProgram(P);
-        if (activeVao) gl.bindVertexArray(activeVao);
-        gl.activeTexture(gl.TEXTURE3);
-        gl.bindTexture(gl.TEXTURE_2D, aoTex2);
-        setU1i(P, 27, ul.uAOTex, 3);
-        gl.uniform2f(ul.uSizeF, activeW, activeH);
-        gl.uniform2f(ul.uAOTexel, 1 / occTexW, 1 / occTexH);
-        gl.uniform2f(ul.uAOUVMax,
-            (activeW - 0.5) / occTexW, (activeH - 0.5) / occTexH);
-    } else {
-        setU1f(P, 42, ul.uZOnly, 0);
-    }
-    setU1f(P, 43, ul.uUseAO, wantAO ? 1 : 0);
-    setU1f(P, 44, ul.uAOAmt, wantAO && prmAO ? (typeof prmAO.amount === 'number' ? prmAO.amount : 0.8) : 0);
-
-    const tmS = tmStart('c1-surfaces');
-    gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_BYTE, 0,
-        capInstances(useStations ? residentStations.count : resident.count));
-    tmEnd(tmS);
-    if (useStations && residentStations.count < resident.count) {
-        const tailSpan = residentPartSpans && residentPartSpans[residentStationedSide ? 2 : 1];
-        const restAt = (tailSpan ? tailSpan.fillAt : residentStations.count * FILL_STRIDE) * 4;
-        if (!prog3) ensureCartoonProgs(false, false);
-        gl.useProgram(prog3);
-        getOrCreateVAO('rest:' + restAt, buf3, () => bindPackedFillVAO(prog3, restAt));
-        mirrorUniforms(P, prog3);
-        gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_BYTE, 0,
-            resident.count - residentStations.count);
-        if (restAt !== residentStations.count * FILL_BYTES) {
-            _DBG.tailSpanDiffered = (_DBG.tailSpanDiffered || 0) + 1;
-        }
-        gl.bindVertexArray(null);
-        gl.useProgram(P);
-    } else if (activeVao) {
-        gl.bindVertexArray(null);
-    }
-    if (sp.ink || residentHasContacts) drawInk(cv, sp);
-    if (wantAO) {
-        gl.bindFramebuffer(gl.FRAMEBUFFER, aoFbo2);
-        invalidateFbo(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0]);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, dstFbo);
-    }
-    if (prog) gl.useProgram(prog);
-}
 
 // The outline, over the depth buffer the fills just wrote. Nothing is uploaded
 // here - the edge buffer is resident and the view is a uniform, which is the
 // structural difference from the analytic pass: that one rebuilds its occluder
 // grid every frame (122 ms of 356 on 4UG0) because the grid is in SCREEN space
 // and every rotation invalidates it.
-function drawInk(cv, prm) {
-    const spI = prm || defaultParams();
-    if (!edgeCount) return;
-    const useClean = canUseCleanCartoon(false);
-    ensureCartoonProgs(true, useClean);
-    const PI = (useClean && !cleanProgsFailed && progInkClean) ? progInkClean : progInk;
-    gl.useProgram(PI);
-    gl.enable(gl.DEPTH_TEST);
-    gl.depthFunc(gl.LESS);
-    gl.depthMask(false);            // ink must not occlude ink
-    getOrCreateVAO(PI, bufInk, () => bindPackedInkVAO(PI));
-    const R = currentRot();
-    const ulI = getPInkULocs(PI);
-    gl.uniformMatrix3fv(ulI.uRot, false, setRotMat3(R));
-    setU2f(PI, 56, ulI.uSize, activeW, activeH);
-    const inkVX = layerTargetFbo ? 0 : activeVX;
-    const inkVY = layerTargetFbo ? 0 : activeVY;
-    setU2f(PI, 58, ulI.uViewportOrg, inkVX, inkVY);
-    const dzprogInk = shiftZ();
-    const zrInk = composeZ || (spI.layerZPad ? activeZRange : [resident.zMin + dzprogInk, resident.zMax + dzprogInk]);
-    gl.uniform2f(ulI.uZRange, zrInk[0], zrInk[1]);
-    gl.uniform3f(ulI.uShift,
-        viewShift[0], viewShift[1], viewShift[2]);
-    const inkFloorVal = 1 - (1 - (spI.depthFloor === undefined ? 1 : spI.depthFloor)) * 0.35;
-    if (inkFloorVal < 1) {
-        const srI = shadeRange();
-        setU2f(PI, 62, ulI.uShadeRange, srI[0] + dzprogInk, srI[1] + dzprogInk);
-    } else {
-        setU2f(PI, 62, ulI.uShadeRange, 0, 1);
-    }
-    setU1f(PI, 60, ulI.uScale, drawScale());
-    uploadClip(PI, drawScale());
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, visTex);
-    setU1i(PI, 25, ulI.uVis, 0);
-    setU1f(PI, 53, ulI.uVisW, (visTex && visData && !visData._isDefaultSolid) ? visW : 0);
-    setU1f(PI, 54, ulI.uVisN, (resMap && resMap.nBase) ? resMap.nBase : 1);
-    setU1f(PI, 21, ulI.uPersp, isPersp() ? 1 : 0);
-    setU1f(PI, 22, ulI.uFL, focalLength());
-    setU1f(PI, 23, ulI.uShowRibbon, showRibbon ? 1 : 0);
-    setU1f(PI, 24, ulI.uShowSticks, showSticks ? 1 : 0);
-    setU1f(PI, 46, ulI.uWidth, spI.inkWidth * pixelRatio);
-    setU1f(PI, 47, ulI.uBias, spI.inkBias);
-    setU1f(PI, 48, ulI.uInkTint, spI.outlineTint || 0);
-    setU1f(PI, 49, ulI.uHandoff, spI.handoff);
-    setU1f(PI, 50, ulI.uBiasMax, spI.biasMax);
-    setU1f(PI, 51, ulI.uInkBase, INK_BASE);
-    setU1f(PI, 52, ulI.uInkFloor, inkFloorVal);
-    setU3f(PI, 29, ulI.uPaperInk, PAPER[0], PAPER[1], PAPER[2]);
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, palTex);
-    setU1i(PI, 26, ulI.uPal, 1);
-    setU1f(PI, 55, ulI.uPalW, palTex ? palW : 0);
-    gl.activeTexture(gl.TEXTURE0);
-    bindPaper(PI, cv, spI.pencil);
-    const tmI = tmStart('c2-ink');
-    gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_BYTE, 0,
-        capInstances(edgeCount));
-    tmEnd(tmI);
-    tmCollect();
-    gl.bindVertexArray(null);
-    gl.depthMask(true);
-}
 /* ============================================================== THE APP ENTRY
  * Everything above is the port. This is the one function core/mol.js calls,
  * and its whole job is to answer three questions: what parameters does this
@@ -3975,52 +1090,6 @@ function modelPositions(pos) {
 // weight drift to 1.45x; anything the 2D module names, this reads rather than
 // repeats. Fallbacks are the values it exports today, so an older
 // cartoon/geom.js still renders.
-function ref() {
-    return (window.py2dmolCartoon && window.py2dmolCartoon.SHADING) || {};
-}
-
-function _numOr(v, d) {
-    return (typeof v === 'number' && isFinite(v)) ? v : d;
-}
-function fillParamsInto(r, out) {
-    const rich = r.cartoonRichardson === true;
-    const C = ref();
-    const fade = Math.max(0, Math.min(1, _numOr(Number(r.cartoonFade), 0)));
-    const outlineW = _numOr(r.relativeOutlineWidth, 0);
-    const inkOn = outlineW > 0 && r.outlineMode !== 'none';
-    const zoomW = Math.max(0.35, Math.min(1.5,
-        (r.viewerState && r.viewerState.zoom) || 1));
-    out.rich = rich;
-    out.frame = 'welded';
-    out.ink = inkOn;
-    out.creaseDeg = 180;
-    out.flatCull = (typeof window !== 'undefined' && _DBG.flatCull === true);
-    out.exact = false;
-    out.cel = r.cartoonSmooth === true ? 0.0 : 1.0;
-    out.shadeAmt = _numOr(r.cartoonShade, 1);
-    out.hiGain = _numOr(r.cartoonHighlight, 1);
-    out.innerShade = 0.22;
-    out.tintK0 = _numOr(C.RICH_TINT_K0, 0.15);
-    out.tintK1 = _numOr(C.RICH_TINT_K1, 0.6);
-    out.knee = rich ? _numOr(C.RICH_HI_KNEE, 0.25) : _numOr(C.HI_KNEE, 0.55);
-    out.stickKnee = _numOr(C.HI_KNEE, 0.55);
-    out.depthFloor = 1 - fade;
-    out.ortho = r.viewerState && r.viewerState.ortho !== undefined
-        ? r.viewerState.ortho : 1;
-    out.pencil = r.cartoonPencil !== undefined ? r.cartoonPencil : (rich ? 1 : 0);
-    out.inkWidth = Math.max(_numOr(C.INK_W_MIN, 0.35),
-        outlineW * zoomW * _numOr(C.INK_W_MUL, 0.55))
-        * (r._exportPxScale || 1);
-    out.handoff = _numOr(r.cartoonHandoff, HANDOFF_TOL);
-    out.inkBias = 0.002;
-    out.biasMax = 0.004;
-    out.outlineTint = _numOr(r.cartoonOutlineTint, 0);
-    return out;
-}
-
-function paramsFromRenderer(r) {
-    return fillParamsInto(r, {});
-}
 
 // CONTACTS ARE GEOMETRY, and an EDIT to one is invisible in a count. Their
 // endpoints, weight and colour are baked into the mesh when it is built, so the
@@ -4033,70 +1102,6 @@ function paramsFromRenderer(r) {
  * contact is on screen and has to be able to force a rebuild - taking the
  * current object's alone, editing a contact in the other one changed nothing.
  */
-function _mixContact(h, code) {
-    return Math.imul(h ^ (code & 0xffff), 16777619) >>> 0;
-}
-
-function _mixContactStr(h, s) {
-    h = _mixContact(h, s.length);
-    for (let i = 0; i < s.length; i++) {
-        h = _mixContact(h, s.charCodeAt(i));
-    }
-    return _mixContact(h, 0xff);
-}
-
-function _hashContactVal(h, v, depth) {
-    if (v === undefined) return _mixContact(h, 0);
-    if (v === null) return _mixContact(h, 1);
-    const t = typeof v;
-    if (t === 'number') {
-        h = _mixContact(h, 3);
-        const q = Number.isFinite(v) ? (Math.round(v * 1000) | 0) : 0x7fffffff;
-        h = _mixContact(h, q & 0xffff);
-        return _mixContact(h, (q >>> 16) & 0xffff);
-    }
-    if (t === 'boolean') return _mixContact(h, v ? 5 : 6);
-    if (t === 'string') return _mixContactStr(_mixContact(h, 4), v);
-    if (Array.isArray(v)) {
-        h = _mixContact(h, 7);
-        h = _mixContact(h, v.length);
-        if (depth >= 4) return h;
-        for (let i = 0; i < v.length; i++) {
-            h = _hashContactVal(h, v[i], depth + 1);
-        }
-        return h;
-    }
-    if (t === 'object') {
-        h = _mixContact(h, 8);
-        if (depth >= 4) return h;
-        const keys = Object.keys(v).sort();
-        h = _mixContact(h, keys.length);
-        for (let i = 0; i < keys.length; i++) {
-            const k = keys[i];
-            h = _mixContactStr(h, k);
-            h = _hashContactVal(h, v[k], depth + 1);
-        }
-        return h;
-    }
-    return _mixContactStr(_mixContact(h, 9), String(v));
-}
-
-function contactKeyOf(renderer) {
-    const names = (renderer && renderer.drawnObjects) ? renderer.drawnObjects()
-        : (renderer && renderer.currentObjectName ? [renderer.currentObjectName] : []);
-    let h = 2166136261 >>> 0;
-    let n = 0;
-    for (const nm of names) {
-        const o = (renderer.objectsData || {})[nm];
-        if (!o || !Array.isArray(o.contacts) || !o.contacts.length) continue;
-        n += o.contacts.length;
-        h = _mixContactStr(h, String(nm));
-        for (const c of o.contacts) {
-            h = _hashContactVal(h, c, 0);
-        }
-    }
-    return n ? (n + ':' + h.toString(36)) : 'none';
-}
 
 /* WHAT BOTH GEOMETRY KEYS HAVE TO SAY.
  *
@@ -4120,336 +1125,19 @@ function contactKeyOf(renderer) {
  * the CURRENT object alone and would not have noticed a second merged object's
  * backbone being hidden.
  */
-function pluginKeyOf(r) {
-    return (typeof window !== 'undefined' && window.py2dmolPlugins
-        && window.py2dmolPlugins.key) ? window.py2dmolPlugins.key(r) : '';
-}
-
-function sharedGeometryKey(r, topological) {
-    const o = (r.objectsData || {})[r.currentObjectName];
-    const bb = r.backboneHiddenSet ? r.backboneHiddenSet()
-        : ((o && o.hiddenBackbone) || null);
-    return [
-        r.currentObjectName,
-        // INVARIANT: WHAT THE COORDINATE ARRAY HOLDS AND WHAT IS IN IT, in the renderer's own words (core/mol.js:_coordsKey): every drawn object...
-        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l4413-what-the-coordinate-array-ho
-        topological && r._topologyKey ? r._topologyKey()
-            : r._coordsKey ? r._coordsKey()
-            : (r.currentFrame + '|' + ((r.multiState && r.multiState.enabled
-                && r.multiState.sourceNames) ? r.multiState.sourceNames.join(',') : '')
-               + '|' + coordsProbe(r.coords, r._coordsVersion || 0)),
-        r.segmentIndices && r.segmentIndices.length,
-        // THE MASK BY WHAT IS IN IT. It is rebuilt from the objects' own
-        // records whenever the drawn set changes, so an identical picture
-        // arrives as a different Set - and by identity that rebuilt everything
-        // for nothing on every eye toggle.
-        setKeyOf(r.visiblePositions),
-        // 🔴 LINE WIDTH IS NOT TOPOLOGY EITHER. widthScale = lineWidth / 3 is
-        // the RIBBON's own half-width, not just the sticks' - which is why it
-        // is in this key at all - and a half-width is slot 3 of a station. It
-        // leaves the piece, station and face counts alone at every value:
-        // 196/449/1019 on 1UBQ at 1.5, 3, 4.5 and 6, and 234/543/1238 on 1EHZ.
-        // See tests/topology_survey.py, which asks the renderer rather than
-        // remembering the answer.
-        //
-        // OUT OF THE TOPOLOGICAL KEY ONLY. It stays in the full signature,
-        // because the mesh a repaint would reuse really is different geometry,
-        // and it stays in both for the TUBE path - line 7554 calls this
-        // function with no topological argument, so that key is unaffected.
-        ...(topological ? [] : [r.lineWidth]),
-        // per-residue side chains change the segment list
-        r.sidechainMap ? r.sidechainMap.size : 0,
-        // 🔴 BY CONTENT, LIKE THE MASK ABOVE, AND IT USED TO BE BY IDENTITY.
-        // The argument is the mask's, word for word: the app rebuilds its
-        // per-object sets whenever the drawn set changes, so an identical
-        // picture arrives as a Set with a new identity and the spare mesh is
-        // thrown away for a picture it has already built. Measured on two
-        // objects, hiding one and showing it again: 0 rebuilds bare, 1 with a
-        // hidden backbone in play. tests/rebuild_returns.py.
-        (bb && bb.size) ? 'nobb' + setKeyOf(bb) : 'bb',
-        // CONTACTS ARE GEOMETRY. Their endpoints, weight and colour are all
-        // baked in when the mesh is built - a contact's width is CONTACT_WIDTH
-        // times its own stored weight, in Angstrom - so the width slider and
-        // the colour swatch both need a rebuild to be seen.
-        contactKeyOf(r),
-        // A PLUGIN'S GEOMETRY IS GEOMETRY OF THE MESH: its strokes and faces are
-        // built into it, so the registry states a KEY that moves whenever what
-        // its plugins would emit moves. Without this term a plugin that
-        // registers, changes an option or is handed a new payload never
-        // appears - the signature is the only thing that asks for a rebuild.
-        // Excluded from the topological key so per-frame plugins and live
-        // plugin updates can rewrite the `other` span via refreshSticksFrom
-        // on the station fast path without forcing a full mesh rebuild.
-        ...(topological ? [] : [pluginKeyOf(r)]),
-        // INVARIANT: THE STRAND SET IS NOT IN HERE, and it was for an hour.
-        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l4482-the-strand-set-is-not-in-her
-    ];
-}
-
-
 
 // THREE SAMPLES OF A COORDINATE ARRAY. Enough to notice that the geometry
 // moved - an alignment moves everything - and cheap enough to ask every frame.
-function coordsProbe(co, ver = 0) {
-    if (!co || !co.length) return '0';
-    const n = co.length;
-    let s = '';
-    for (const i of [0, n >> 1, n - 1]) {
-        const p = co[i];
-        if (p) s += (((p.x + p.y * 3 + p.z * 7) * 1000) | 0) + ',';
-    }
-    return n + ':' + s + (ver ? '|v' + ver : '');
-}
 
 // WHAT FORCES A REBUILD. Deliberately generous: a signature that misses
 // something shows up as a stale picture, which is far worse than a rebuild that
 // was not strictly needed. Colour is the one thing kept OUT of it, because the
 // palette is a texture and repainting is an upload against a mesh that never
 // moves.
-function signatureOf(r, w, h, colors, topological) {
-    const o = r.objectsData && r.objectsData[r.currentObjectName];
-    return sharedGeometryKey(r, topological).concat([
-        // the extent of what is DRAWN - the merge has its own, and the camera
-        // scale is built from it.
-        //
-        // 🔴 NOT WHEN THE VIEW SPAN IS SET. With viewerState.extent set - by
-        // the app, or by the orient flight and focus mode through setViewSpan -
-        // the scale is built from THAT (_viewHalfSpan: `extent || maxExtent`)
-        // and maxExtent reaches nothing that is drawn, so it is not topology and
-        // stays out of the topological key. Measured on protein_fighter, which
-        // pins its camera and steps two chains with replaceFrame: the held
-        // extent grows a quarter at a time as the fight spreads, and each
-        // grow step was one full rebuild - the first jump of a round (the apex
-        // is the highest point yet reached) and the fighters walking apart
-        // each landed one, 50-95 ms a hitch on the jump itself. With the term
-        // out those frames take the station path like every other.
-        (topological && r.viewerState && r.viewerState.extent > 0) ? 'pinned'
-            : ((r.drawnStats && r.drawnStats()) || o || {}).maxExtent,
-        ...(topological ? [] : [w, h]),
-        // INVARIANT: THICKNESS AND FLATNESS ARE NOT TOPOLOGY, so they are left out of the topological key - the one the station fast path compares.
-        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l4542-thickness-and-flatness-are-n
-        ...(topological ? [] : [r.cartoonThickness, r.cartoonSheetFlat]),
-        // 🔴 AND ANY NEW PER-STATION KNOB BELONGS ON THAT LINE, NOT OUTSIDE
-        // THE SIGNATURE ALTOGETHER. A quantity that moves the half-width or
-        // half-thickness and nothing else - not the station count, not the
-        // piece cuts, not the face list - goes in the full signature and out of
-        // the topological one, and the station path then answers it with two
-        // texture writes instead of a rebuild. Left out of BOTH, renderApp
-        // takes the `sig === appSig` early-out and draws the resident mesh
-        // unchanged: measured at 0.000% of pixels across the whole range of the
-        // knob, which is what "zero rebuilds" looks like when it means "zero
-        // effect". The SS morph was built and removed here; that is the lesson
-        // it left. See the SS axis sections in docs/archive/PERF_NOTES.md.
-        r.cartoonDetail,
-        // 🔴 THE STICK LEVEL OF DETAIL, AND IT IS THE ANSWER IN HERE, NOT THE
-        // ZOOM. cartoon/geom.js draws a stick thinner than two pixels as one
-        // double-sided quad instead of a six-face box, and that decision is
-        // baked into the resident mesh - while the zoom that moves it is a
-        // REDRAW and rebuilds nothing (the capture is taken at the live zoom
-        // and the draw divides it out again). Left out, a nucleosome built
-        // while small stayed flat all the way in, which is the fault the
-        // sampling rule in geom.js already refuses by name. A boolean, so a
-        // crossing costs exactly one rebuild and zooming inside a regime
-        // costs nothing.
-        (window.py2dmolCartoon && window.py2dmolCartoon.stickLodFlat
-            && typeof r._viewportScale === 'function')
-            ? window.py2dmolCartoon.stickLodFlat(r, r._viewportScale(w, h, o))
-            : false,
-        r.cartoonArrows,
-        // INVARIANT: RICHARDSON STAYS, AND IT IS THE COUNTEREXAMPLE TO THE WHOLE RULE ABOVE.
-        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l4587-richardson-stays-and-it-is
-        r.cartoonRichardson,
-        r.cartoonStyle,
-        // NOT colorMode. Colour is a texture: three texels per segment against
-        // a mesh that never moves, and putting the mode in here made every
-        // scheme change a full rebuild - 45 to 95 ms where the upload is under
-        // one. What DOES belong is the half-bond table, because element colour
-        // is not a colour at all as far as the geometry is concerned: the
-        // RENDERER cuts a bond at its midpoint when the palette carries
-        // `halves`, and that happens at capture.
-        colors && colors.halves ? 'halves:' + colors.halves.length : 'nohalves',
-        // INVARIANT: ...and the thing that makes a colour change GEOMETRY.
-        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l4613-and-the-thing-that-makes
-        (function () {
-            // ANY DRAWN OBJECT'S per-position colours, not the current one's:
-            // the mesh is captured for the whole picture, and a second
-            // object's overrides cut its bonds just as the first one's do.
-            const names = r.drawnObjects ? r.drawnObjects() : [r.currentObjectName];
-            for (const nm of names) {
-                const c = ((r.objectsData || {})[nm] || {}).color;
-                if (c && c.type === 'advanced' && c.value
-                    && (c.value.position || c.value.chain)) return true;
-            }
-            return false;
-        }()),
-        // INVARIANT: THE OUTLINE IS 91% OF A BUILD AND IS SKIPPED WHEN IT IS OFF, so switching it ON is a rebuild by construction and deliberately...
-        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l4643-the-outline-is-91-of-a-buil
-        (((r.relativeOutlineWidth || 0) > 0 && r.outlineMode !== 'none')
-            || !!(residentEdges && residentEdges.ed && residentEdges.ed.length)),
-        // FORCED SECONDARY STRUCTURE IS GEOMETRY. objectsData[name].sse maps a
-        // position to 'H', 'E' or 'C' and wins over the assignment, so editing
-        // it turns a loop into a strand - a different ribbon, not a different
-        // colour. The 2D pass folds the same digest into its own secKey.
-        (window.py2dmolCartoon && window.py2dmolCartoon.sseKey
-            ? window.py2dmolCartoon.sseKey(r) : ''),
-        // FORCED BASE PAIRING IS GEOMETRY. objectsData[name].pairs maps
-        // paired nucleotide indices, which places the rungs and flips the normals.
-        (window.py2dmolCartoon && window.py2dmolCartoon.pairsKey
-            ? window.py2dmolCartoon.pairsKey(r) : ''),
-        // A BASE PLATE IS GEOMETRY, and which residues have one is a per-object
-        // set the 2D pass reads while it builds them (baseShown). Nothing else
-        // here moves when it changes - a plate is drawn from the ribbon frame,
-        // not from a position - so hiding a base rebuilt nothing and the GPU
-        // went on drawing the plate from the cached mesh. BY CONTENT: this said
-        // "by identity, like the visibility mask", and the mask had already been
-        // moved off identity for the reason above - a comment naming a fix that
-        // had been superseded, holding the bug it was copied from.
-        (() => { const b = r.mergedObjectSet ? r.mergedObjectSet('bases')
-            : (o && o.bases); return b ? 'b' + setKeyOf(b) : 'ball'; })(),
-        // ELEMENT COLOURS ARE GEOMETRY, for the reason the halves term above
-        // gives: a bond whose ends differ is CUT at its midpoint when the mesh
-        // is captured. Switching elements off uncuts it, and the halves term
-        // cannot see that - it is a length, and the array keeps its length
-        // whatever is in it. BY CONTENT, for the reason the backbone term
-        // gives: setElementsFor assigns a new Set every time, and so does
-        // mergedObjectSet on any change to which objects are drawn.
-        (() => { const e = r.mergedObjectSet ? r.mergedObjectSet('elements')
-            : (o && o.elements); return e ? 'e' + setKeyOf(e) : 'eall'; })(),
-        // THE NUCLEIC TRACE SMOOTHING IS GEOMETRY: it moves the rails, the
-        // plates and the rungs together (see smoothNucleicTrace), so switching
-        // it rebuilds rather than repaints.
-        // 🔴 NA SMOOTH MOVES THE TRACE, NOT THE MAPPING. It leaves the piece,
-        // station and face counts alone on a nucleic chain - 234/543/1238 on
-        // 1EHZ at both values - which is the same shape of answer thickness
-        // and line width give, and a moved trace is exactly what a station's
-        // `mid` carries. tests/topology_survey.py names it; the line stands or
-        // falls on tests/station_controls.py, because richardson looks
-        // identical on the counts and is not carried.
-        ...(topological ? [] : [r.naSmooth === false ? 'naraw' : 'nasmooth']),
-        r.cartoonBasePlates === false ? 'noplates' : 'plates',
-    ]).join('|');
-}
 
 // ONE 2D RENDER WITH THE PAINTER SWITCHED OFF. The three hooks are set and
 // cleared around it so a renderer that is also being drawn normally is never
 // left in probe mode.
-function captureFrom(renderer, w, h, colors) {
-    // ONE 2D GEOMETRY PASS PER FRAME IS THE CLAIM heldCapture MAKES. Counted,
-    // because it is the most expensive thing a fast frame does - the whole
-    // ribbon pipeline, assignment and all - and a second one would double it
-    // without changing a pixel. tests/capture_once.py divides by frames.
-    if (typeof window !== 'undefined') {
-        _DBG.captures2D = (_DBG.captures2D || 0) + 1;
-    }
-    const keep = {
-        noViewCull: renderer._noViewCull, frameProbe: renderer._frameProbe,
-        probeOnly: renderer._probeOnly, primProbe: renderer._primProbe,
-        posProbe: renderer._posProbe, traceProbe: renderer._traceProbe,
-        pencil: renderer.cartoonPencil, zoom: renderer.viewerState.zoom,
-        noFoldCuts: renderer._noFoldCuts,
-        thick: renderer.cartoonThickness, hxRel: renderer.cartoonHelixThRel,
-        clipNear: renderer.clipNear, clipFar: renderer.clipFar,
-    };
-    // NOTHING IS CLIPPED WHILE CAPTURING, for the same reason nothing is
-    // view-culled: this is harvesting GEOMETRY, not painting a frame. The 2D
-    // pass drops whole primitives outside the slab - it cannot cut one - so a
-    // mesh built while a clip was on would be missing every piece that straddles
-    // a plane, and the shader would then cut what was left. Measured: a mesh
-    // rebuilt under a slab drew 40,617 ink pixels where the same slab over a
-    // complete mesh drew 41,520, and the missing 2% were exactly the boundary
-    // pieces. The shader does the cutting; the mesh holds everything.
-    // HOW MANY TIMES THE 2D PASS HAS BEEN RUN TO HARVEST GEOMETRY. This is the
-    // expensive half of both a rebuild and a station frame, so "once per frame"
-    // is a claim worth being able to check rather than assume.
-    if (typeof window !== 'undefined') {
-        _DBG.captures = (_DBG.captures || 0) + 1;
-    }
-    renderer.clipNear = null;
-    renderer.clipFar = null;
-    // INVARIANT: GIVE THE FLAT PIECES A REAL THICKNESS, on this path only.
-    // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l4743-give-the-flat-pieces-a-real
-    const rich = renderer.cartoonRichardson === true;
-    const ribThick = typeof renderer.cartoonGpuRibbonThick === 'number'
-        ? renderer.cartoonGpuRibbonThick : GPU_RIBBON_THICK;
-    const hxTh = typeof renderer.cartoonGpuHelixTh === 'number'
-        ? renderer.cartoonGpuHelixTh : GPU_RICH_HELIX_TH;
-    if (rich) {
-        if (hxTh > 0) renderer.cartoonHelixThRel = hxTh;
-    } else if (ribThick > 0) {
-        // 🔴 WHAT THE READER ASKED FOR SURVIVES THE FLOOR, because geom.js's
-        // stick rule reads INTENT off this number - see _thickAsAsked there.
-        renderer._thickAsAsked = renderer.cartoonThickness;
-        renderer.cartoonThickness = Math.max(renderer.cartoonThickness || 0, ribThick);
-    }
-    // INVARIANT: AND NO ORIENTATION-FOLD CUTS, ON THIS PATH, ALWAYS.
-    // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l4771-and-no-orientation-fold-cuts
-    renderer._noFoldCuts = renderer._keepFoldCuts !== true;
-    renderer._noViewCull = true;
-    renderer._frameProbe = true;
-    renderer._probeOnly = true;
-    renderer._primProbe = null;
-    renderer._posProbe = null;        // ...and the DRAWN position of each residue
-    // ...AND THE CENTRE LINE BETWEEN THEM, which the selection mark traces so
-    // it follows the ribbon's curve rather than chording it.
-    //
-    // 🔴 ASKED FOR ON EVERY BUILD, NOT ONLY WHEN SOMETHING IS SELECTED. This
-    // path captures on a mesh REBUILD and selecting does not rebuild - that is
-    // the whole point of the mesh cache - so a probe gated on the selection is
-    // asked for at exactly the moments the answer is not wanted, and never at
-    // the moment it is. It is recorded whenever the cartoon builds and kept in
-    // the pre-rotation space, which is what makes it outlive the rebuild.
-    //
-    // Capped by size, and the renderer owns the cap: the 2D painter asks the
-    // same question on its own path, and one number in two files is the drift
-    // this codebase keeps paying for.
-    renderer._traceProbe = (renderer._wantRibbonTrace
-        && renderer._wantRibbonTrace()) ? null : undefined;
-    // INVARIANT: CAPTURED AT THE LIVE ZOOM, not at 1.
-    // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l4828-captured-at-the-live-zoom-n
-    const useRibCap = !stationDraw && !_DBG.gpuDiag && !_DBG.stationFaceProbes && renderer._keepFoldCuts !== true;
-    if (useRibCap) {
-        const segN = renderer.segmentIndices ? renderer.segmentIndices.length : 0;
-        _gpuRibCap.reset(segN > 1024 ? Math.min(262144, segN * 4) : 0);
-        renderer._gpuRibCollector = _gpuRibCap;
-    } else {
-        renderer._gpuRibCollector = null;
-    }
-    renderer.cartoonPencil = 0;
-    setCapturing(true);
-    try {
-        window.py2dmolCartoon.render(renderer, nullCtx(w, h), w, h, colors);
-        // READ THE PROBES HERE, inside the try. A return expression is
-        // evaluated before `finally` runs, and `finally` puts every hook back
-        // where it found it - so a caller reading renderer._posProbe afterwards
-        // gets the value from BEFORE the capture, which is undefined. The drawn
-        // positions were silently never collected, appPos stayed null, and the
-        // per-frame re-projection returned immediately: the selection halo and
-        // the sequence highlight kept whatever screen coordinates the last 2D
-        // render had left, and drifted the moment the model turned.
-        // ...and no capZoom: the zoom is inside the half-span the view span
-        // multiplier is built from, so recording it here and dividing it out
-        // at draw time would apply it twice.
-        return { prims: renderer._primProbe || [], ribCap: useRibCap ? _gpuRibCap : null, scale: renderer._viewScale,
-            pos: renderer._posProbe, trace: renderer._traceProbe };
-    } finally {
-        renderer._gpuRibCollector = null;
-        setCapturing(false);
-        renderer._noFoldCuts = keep.noFoldCuts;
-        renderer._noViewCull = keep.noViewCull;
-        renderer._frameProbe = keep.frameProbe;
-        renderer._probeOnly = keep.probeOnly;
-        renderer._primProbe = keep.primProbe;
-        renderer._traceProbe = keep.traceProbe;
-        renderer._posProbe = keep.posProbe;
-        renderer.cartoonPencil = keep.pencil;
-        renderer.viewerState.zoom = keep.zoom;
-        renderer.cartoonThickness = keep.thick;
-        renderer._thickAsAsked = undefined;
-        renderer.cartoonHelixThRel = keep.hxRel;
-        renderer.clipNear = keep.clipNear;
-        renderer.clipFar = keep.clipFar;
-    }
-}
 
 // Force the next render to rebuild. The app calls this when something changed
 // that the signature cannot see - a style object replaced wholesale, a new
@@ -4472,181 +1160,6 @@ function captureFrom(renderer, w, h, colors) {
  * Build and restore both go through it, and a piece that is not in `capture`
  * cannot be forgotten by one path and not the other: there is only one path.
  */
-function captureMesh(sig) {
-    if (!sig || !resident) return null;
-    const hasFill = !!(lastFill || (gl && buf3 && lastFillBytes > 0));
-    const stationsOnly = !hasFill && !!(residentStations && residentStations.count >= resident.count && resident.count > 0);
-    if (!hasFill && !stationsOnly) return null;
-    const hasEdges = edgeCount > 0 && !!(lastEdges || (gl && bufInk && lastEdgeBytes > 0));
-    const stationSnap = stationsSnapshot(residentStations);
-    return {
-        sig,
-        fill: lastFill,
-        edges: lastEdges,
-        hasEdges,
-        stationsOnly,
-        fillBytes: lastFillBytes,
-        edgeBytes: lastEdgeBytes,
-        owner: appOwner,
-        edgeCount,
-        resident,
-        pal: appPalComplete,
-        pos: appPos,
-        stdDev: sceneStdDev,
-        nBase: (resMap && resMap.nBase) || 0,
-        scMap: (resMap && resMap.sidechainMap) || null,
-        // 🔴 AND THE OUTLINE'S PROVENANCE AND LAYOUT, which are as much part of
-        // a mesh as its buffers. `edSrc` is what refreshEdgesFromStations
-        // rebuilds every edge row from, and the part spans are where each
-        // group's rows landed in them. Neither was kept, so a restored mesh got
-        // its own edge BUFFER back and then had it rewritten from the PREVIOUS
-        // mesh's provenance - measured on _traj_3ptb.pdb by playing forward and
-        // scrolling back to frame 0: the outline came back with 7,684 grey
-        // pixels where the same frame drawn forward has 9,442, a fifth of it
-        // simply missing.
-        edSrc: residentEdges ? residentEdges.edSrc : null,
-        edgeRich: edgeRichPreset,
-        spans: residentPartSpans,
-        // ...and WHICH ORDER those spans are in, which is as much part of a
-        // mesh as the spans themselves: ribbon, side chains, other when the
-        // table covers the side chains, and ribbon, other, side chains when it
-        // does not. Left behind, a restored mesh is read with the LAST built
-        // mesh's layout - the same shape of fault as the `edSrc` note above -
-        // and refreshSticksFrom then measures the station coverage against the
-        // wrong parts and refuses, which is a rebuild on every step.
-        stationedSide: residentStationedSide,
-        // a SNAPSHOT: the arrays without the GL handles - see stationsSnapshot
-        residentStations: stationSnap,
-        hasContacts: residentHasContacts,
-        pluginKey: residentPluginKey,
-        glFillBuf: (gl && buf3 && hasFill) ? buf3 : null,
-        glEdgeBuf: (gl && bufInk && hasEdges) ? bufInk : null,
-        glPalTex: (gl && palTex) ? palTex : null,
-        glPalW: palW,
-        glPalH: palH,
-        glPalSig: appPalSig,
-        srCache,
-        srKey,
-        bytes: lastFillBytes + lastEdgeBytes + (stationsOnly && stationSnap ? (stationSnap.bytes || 0) : 0),
-    };
-}
-
-function restoreMeshGL(m, hasEdges, skipUnsharedRelease) {
-    if (m.stationsOnly && !m.residentStations) return false;
-    const reuseFill = m.stationsOnly || isLiveGL(m.glFillBuf);
-    const reuseEdge = !hasEdges || isLiveGL(m.glEdgeBuf);
-    if (reuseFill && reuseEdge) {
-        const keepFill = m.stationsOnly ? null : m.glFillBuf;
-        const keepPal = isLiveGL(m.glPalTex) ? m.glPalTex : null;
-        if (!skipUnsharedRelease) {
-            releaseUnsharedLiveGL(keepFill, hasEdges ? m.glEdgeBuf : null, keepPal);
-        }
-        buf3 = keepFill;
-        bufInk = hasEdges ? m.glEdgeBuf : null;
-        palTex = keepPal;
-        palW = keepPal ? m.glPalW : 0;
-        palH = keepPal ? m.glPalH : 0;
-        appPalSig = keepPal ? (m.glPalSig || '') : '';
-        return true;
-    }
-    if ((!m.stationsOnly && !m.fill) || (hasEdges && !m.edges)) return false;
-    if (!m.stationsOnly && (!buf3 || isCachedHandle('glFillBuf', buf3))) buf3 = trackGL(gl.createBuffer());
-    if (hasEdges && (!bufInk || isCachedHandle('glEdgeBuf', bufInk))) bufInk = trackGL(gl.createBuffer());
-    if (palTex && isCachedHandle('glPalTex', palTex)) palTex = null;
-    palW = 0; palH = 0; appPalSig = '';
-    if (!m.stationsOnly) {
-        gl.bindBuffer(gl.ARRAY_BUFFER, buf3);
-        gl.bufferData(gl.ARRAY_BUFFER, m.fill, gl.STATIC_DRAW);
-    } else if (!skipUnsharedRelease && buf3 && !isCachedHandle('glFillBuf', buf3)) {
-        dropGLBuf(buf3);
-        buf3 = null;
-    } else if (m.stationsOnly) {
-        buf3 = null;
-    }
-    if (hasEdges && bufInk) {
-        gl.bindBuffer(gl.ARRAY_BUFFER, bufInk);
-        gl.bufferData(gl.ARRAY_BUFFER, m.edges, gl.STATIC_DRAW);
-    }
-    if (m._inMeshCache) adjustMeshEntryRefs(m, -1);
-    m.glFillBuf = m.stationsOnly ? null : buf3;
-    m.glEdgeBuf = hasEdges ? bufInk : null;
-    m.glPalTex = null; m.glPalW = 0; m.glPalH = 0; m.glPalSig = '';
-    if (m._inMeshCache) adjustMeshEntryRefs(m, 1);
-    return true;
-}
-
-function activateMesh(m, skipUnsharedRelease) {
-    if (!m || !gl) return false;
-    const hasEdges = !!(m.hasEdges || m.edges);
-    if (!restoreMeshGL(m, hasEdges, skipUnsharedRelease)) return false;
-    edgeCount = hasEdges ? m.edgeCount : 0;
-    // ...and the two things the edge refresh reads, which travel with the mesh
-    // they describe. See the note in captureMesh.
-    residentEdges = (hasEdges && m.edges && m.edSrc) ? { ed: m.edges, edSrc: m.edSrc } : null;
-    edgeRichPreset = !!m.edgeRich;
-    residentPartSpans = m.spans || [];
-    residentStationedSide = !!m.stationedSide;
-    // 🔴 ALWAYS, AND FROM DATA. This assigned the cached table only when there
-    // was one - so a mesh cached without a table left the OUTGOING table in
-    // place beside it - and assigned it by reference, handles and all.
-    if (residentStations || m.residentStations) activateStations(m.residentStations);
-    residentHasContacts = !!m.hasContacts;
-    residentPluginKey = m.pluginKey || '';
-    resident = m.resident;
-    appPalComplete = m.pal;
-    appPos = m.pos;
-    setStdDev(m.stdDev);
-    const rm = m._resMap || (m._resMap = { nBase: m.nBase, sidechainMap: m.scMap });
-    setResidueMap(rm);
-    if (!_deferVisAllocToApply && !visTex) ensureVisTexture(m.nBase || 1);
-    lastFill = m.fill;
-    lastEdges = m.edges;
-    lastFillBytes = m.fillBytes || (m.fill ? m.fill.byteLength : 0);
-    lastEdgeBytes = m.edgeBytes || (m.edges ? m.edges.byteLength : 0);
-    srCache = m.srCache || null;
-    srKey = m.srKey || '';
-    return true;
-}
-
-function collectLiveOwners() {
-    const owners = new Set();
-    if (typeof window === 'undefined' || !window.py2dmol_viewers) return owners;
-    for (const v of Object.values(window.py2dmol_viewers)) {
-        const r = v && v.renderer;
-        if (r && (!r.canvas || r.canvas.isConnected !== false)) owners.add(r);
-    }
-    return owners;
-}
-
-function evictMeshCache(protectedSig) {
-    if (meshCacheMaxEntries <= 0 || meshCacheMaxBytes <= 0) {
-        clearCacheEntries();
-        return;
-    }
-    if (meshCache.size <= meshCacheMaxEntries && meshCacheBytesTotal <= meshCacheMaxBytes) return;
-    const capEntries = effectiveMeshCacheMaxEntries();
-    if (meshCache.size <= capEntries && meshCacheBytesTotal <= meshCacheMaxBytes) return;
-    let liveOwners = null;
-    const dropEntry = (k, e) => {
-        meshCacheDelete(k);
-        if (spareMesh === e) spareMesh = null;
-        freeMeshGL(e);
-    };
-    // Pass 1: evict detached or superseded entries before touching active viewers' live meshes.
-    for (const [k, e] of meshCache.entries()) {
-        if (meshCache.size <= capEntries && meshCacheBytesTotal <= meshCacheMaxBytes) break;
-        if (k === protectedSig || k === appSig) continue;
-        if (!liveOwners) liveOwners = collectLiveOwners();
-        const owner = e && e.owner;
-        if (!(owner && liveOwners.has(owner) && owner._lastGpuSig === k)) dropEntry(k, e);
-    }
-    // Pass 2: enforce budget strictly by oldest LRU if active owners alone exceed caps.
-    for (const [k, e] of meshCache.entries()) {
-        if (meshCache.size <= capEntries && meshCacheBytesTotal <= meshCacheMaxBytes) break;
-        if (k === protectedSig || k === appSig) continue;
-        dropEntry(k, e);
-    }
-}
 
 /**
  * THE SPARE SLOT: one mesh, exchanged rather than read.
@@ -4655,271 +1168,11 @@ function evictMeshCache(protectedSig) {
  * out swaps places with the one going in - a slot that is only ever read
  * leaves every second toggle rebuilding.
  */
-function keepMesh(sig, protectedSig) {
-    if (appResized || meshCacheMaxEntries <= 0 || meshCacheMaxBytes <= 0) {
-        spareMesh = null;
-        return;
-    }
-    if (activeCacheEntry && activeCacheEntry.sig === sig && activeCacheEntry._inMeshCache
-        && (activeCacheEntry.stationsOnly ? !buf3 : activeCacheEntry.glFillBuf === buf3)
-        && activeCacheEntry.glEdgeBuf === bufInk
-        && activeCacheEntry.glPalTex === palTex) {
-        spareMesh = activeCacheEntry;
-        if (typeof window !== 'undefined') {
-            _DBG.spareMesh = activeCacheEntry._spareMeta
-                || (activeCacheEntry._spareMeta = { sig: activeCacheEntry.sig, bytes: activeCacheEntry.bytes });
-        }
-        return;
-    }
-    const m = captureMesh(sig);
-    if (!m || m.bytes > meshCacheMaxBytes) {
-        spareMesh = null;
-        return;
-    }
-    if (meshCache.has(sig)) {
-        const prev = meshCache.get(sig);
-        if (prev !== m) freeMeshGL(prev);
-        meshCacheDelete(sig);
-    }
-    spareMesh = m;
-    meshCacheSet(sig, m);
-    evictMeshCache(protectedSig);
-    if (typeof window !== 'undefined') {
-        _DBG.spareMesh = spareMesh
-            ? (spareMesh._spareMeta || (spareMesh._spareMeta = { sig: spareMesh.sig, bytes: spareMesh.bytes }))
-            : null;
-    }
-}
-
-function restoreMesh(sig) {
-    let m = (spareMesh && spareMesh.sig === sig) ? spareMesh : null;
-    if (!m && meshCache.has(sig)) {
-        m = meshCache.get(sig);
-    }
-    if (!m) return false;
-    // INVARIANT: A MESH CACHED BEFORE THE TABLE EXISTED IS NOT A RESTORE - IT IS THE TABLE THROWN AWAY.
-    // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l5135-a-mesh-cached-before-the-tab
-    if (m.stationsOnly && (!stationDraw || !m.residentStations)) return false;
-    if (stationDraw && residentStations && !m.residentStations) return false;
-    const capEntries = effectiveMeshCacheMaxEntries();
-    const canKeepInPlace = !!(!appResized && meshCache.has(sig)
-        && meshCache.size < capEntries && meshCacheBytesTotal <= meshCacheMaxBytes);
-    if (canKeepInPlace) {
-        const outReady = !!(activeCacheEntry && activeCacheEntry._inMeshCache
-            && (activeCacheEntry.stationsOnly ? !buf3 : activeCacheEntry.glFillBuf === buf3)
-            && activeCacheEntry.glEdgeBuf === bufInk
-            && activeCacheEntry.glPalTex === palTex);
-        if (!outReady && appSig && appSig !== sig) keepMesh(appSig, sig);
-        spareMesh = m;
-        const ok = activateMesh(m, outReady);
-        activeCacheEntry = (ok && m._inMeshCache) ? m : null;
-        if (!ok) spareMesh = null;
-        return ok;
-    }
-    // Remove `sig` before `keepMesh(appSig, sig)` so the newly active resident
-    // mesh does not occupy a cache slot during cyclic K+1 viewer switching.
-    if (meshCache.has(sig)) meshCacheDelete(sig);
-    // 🔴 AND IT DOES NOT CARRY THE STATION TABLE. The slot holds a mesh -
-    // fills, edges, centroids, the residue map - and on the station path the
-    // ribbon's GEOMETRY is not in any of those: it is in the station textures,
-    // which describe whatever frame was drawn last. So a restore is only half
-    // the picture, and the caller must not let it claim the signature until
-    // the other half has been written. See the note at the call site.
-    keepMesh(appSig, sig);         // the exchange
-    const ok = activateMesh(m, false);
-    activeCacheEntry = null;
-    spareMesh = ok ? m : null;
-    return ok;
-}
-
-function releaseOwner(renderer) {
-    liveOwnersCached = -1;
-    if (!renderer) return;
-    rendererFailCount.delete(renderer);
-    if (appOwner === renderer || (activeCacheEntry && activeCacheEntry.owner === renderer)) {
-        activeCacheEntry = null;
-    }
-    if (tubeOwner === renderer || (activeTubeEntry && activeTubeEntry.owner === renderer)) {
-        activeTubeEntry = null;
-    }
-    for (const [k, e] of [...meshCache.entries()]) {
-        if (e && e.owner === renderer) {
-            meshCacheDelete(k);
-            if (spareMesh === e) spareMesh = null;
-            freeMeshGL(e);
-        }
-    }
-    if (spareMesh && spareMesh.owner === renderer) {
-        freeMeshGL(spareMesh);
-        spareMesh = null;
-    }
-    for (const [k, e] of [...tubeCache.entries()]) {
-        if (e && e.owner === renderer) {
-            tubeCacheDelete(k);
-            if (spareTube === e) spareTube = null;
-            freeTubeGL(e);
-        }
-    }
-    if (spareTube && spareTube.owner === renderer) {
-        freeTubeGL(spareTube);
-        spareTube = null;
-    }
-    if (tubeOwner === renderer) {
-        if (bufTube && !isCachedTubeHandle('glTubeBuf', bufTube)) dropGLBuf(bufTube);
-        bufTube = gl ? trackGL(gl.createBuffer()) : null;
-        tubeOwner = null;
-        tubeSig = null;
-        tubeLive = null;
-        tubeCount = 0;
-    }
-    const ownedVisSlot = rendererVisSlots.get(renderer);
-    if (ownedVisSlot) {
-        if (visSlotRegistry) visSlotRegistry.unregister(ownedVisSlot);
-        if (ownedVisSlot.countedEpoch === glEpoch) {
-            visSlotCount = Math.max(0, visSlotCount - 1);
-            ownedVisSlot.countedEpoch = -1;
-        }
-        if (ownedVisSlot.tex && gl && isLiveGL(ownedVisSlot.tex)) dropGLTex(ownedVisSlot.tex);
-        if (visTex === ownedVisSlot.tex) {
-            visTex = null; visW = 0; visH = 0; visData = null; visStamp = ''; visStateStamp = '';
-        }
-        rendererVisSlots.delete(renderer);
-    }
-    if (appOwner === renderer) {
-        releaseUnsharedLiveGL(null, null, null);
-        buf3 = null; bufInk = null;
-        palTex = null; palW = 0; palH = 0; appPalSig = '';
-        edgeCount = 0;
-        clearResident();
-        setAppState(null);
-        lastFill = null; lastEdges = null;
-        lastFillBytes = 0; lastEdgeBytes = 0;
-    }
-    if (_DIRECT.getLastRenderOwner() === renderer) _DIRECT.setLastRenderOwner(null);
-    if (_DIRECT.getDirectOwner() === renderer) releaseDirect();
-    leaveViewportOverlay(renderer);
-    leaveDirectGroup(renderer);
-}
-
-function invalidateOwner(renderer) {
-    if (!renderer) return;
-    if (appOwner === renderer || (activeCacheEntry && activeCacheEntry.owner === renderer)) {
-        activeCacheEntry = null;
-    }
-    if (tubeOwner === renderer || (activeTubeEntry && activeTubeEntry.owner === renderer)) {
-        activeTubeEntry = null;
-    }
-    for (const [k, e] of [...meshCache.entries()]) {
-        if (e && e.owner === renderer) {
-            meshCacheDelete(k);
-            if (spareMesh === e) spareMesh = null;
-            freeMeshGL(e);
-        }
-    }
-    if (spareMesh && spareMesh.owner === renderer) {
-        freeMeshGL(spareMesh);
-        spareMesh = null;
-        if (typeof window !== 'undefined' && _DBG.spareMesh) _DBG.spareMesh = null;
-    }
-    for (const [k, e] of [...tubeCache.entries()]) {
-        if (e && e.owner === renderer) {
-            tubeCacheDelete(k);
-            if (spareTube === e) spareTube = null;
-            freeTubeGL(e);
-        }
-    }
-    if (spareTube && spareTube.owner === renderer) {
-        freeTubeGL(spareTube);
-        spareTube = null;
-    }
-    if (appOwner === renderer) {
-        setAppState(null);
-        appColourKey = ''; appPalComplete = true; appPalSig = '';
-        lastFill = null; lastEdges = null;
-        lastFillBytes = 0; lastEdgeBytes = 0;
-        ribbonPart = null; otherPart = null;
-        clearResident();
-        appOwner = null;
-    }
-    if (tubeOwner === renderer) {
-        tubeOwner = null;
-        tubeSig = null;
-        _TUBE.tubeTriKey = null;
-        tubeLive = null;
-        tubeCount = 0;
-    }
-}
-
-function invalidate() {
-    setAppState(null); appColourKey = ''; appPalComplete = true; appPalSig = '';
-    tubeSig = null; _TUBE.tubeTriKey = null;
-    clearMeshCache();
-    clearTubeCache();
-    lastFill = null; lastEdges = null;
-    ribbonPart = null;
-    otherPart = null;
-    clearResident();
-}
 
 // THE TWO NUMBERS THAT FRAME THE VIEW, read the way the 2D renderer reads
 // them (core/mol.js: the scale block, and _computeViewCentre). Orient writes
 // both; a pan writes the centre. The fallbacks are the renderer's own.
 const _viewSpanSlowScratch = { centre: [0, 0, 0], half: null };
-
-function viewSpanOf(renderer, canFast) {
-    const fs = renderer._gpuFastSpan;
-    const useFastCache = !!(canFast && !renderer.shownObjects && !(renderer.overlayState && renderer.overlayState.enabled));
-    if (useFastCache && fs) {
-        const o = renderer.objectsData && renderer.objectsData[renderer.currentObjectName];
-        const vs = renderer.viewerState;
-        const c = vs && vs.center;
-        if (fs.o === o && fs.vsCenter === c && fs.maxExtent === (o && o.maxExtent)
-            && fs.zoom === (vs && vs.zoom) && fs.ortho === (vs && vs.ortho)
-            && fs.extent === (vs && vs.extent) && fs.extAsp === (vs && vs.extentAspect)
-            && (!c || (fs.cx === c.x && fs.cy === c.y && fs.cz === c.z))) {
-            return fs.res;
-        }
-    }
-    const o = (renderer.drawnStats && renderer.drawnStats())
-        || (renderer.objectsData && renderer.objectsData[renderer.currentObjectName]);
-    let c = renderer.viewerState.center;
-    if (!c && renderer._computeViewCentre) c = renderer._computeViewCentre(o);
-    const fallbackExtent = (renderer.viewerState && renderer.viewerState.extent > 0)
-        ? renderer.viewerState.extent
-        : ((o && o.maxExtent > 0) ? o.maxExtent : 30.0);
-    const half = renderer._viewHalfSpan
-        ? renderer._viewHalfSpan(o)
-        : { x: fallbackExtent, y: fallbackExtent };
-    if (!useFastCache) {
-        _viewSpanSlowScratch.centre[0] = c ? c.x : 0;
-        _viewSpanSlowScratch.centre[1] = c ? c.y : 0;
-        _viewSpanSlowScratch.centre[2] = c ? c.z : 0;
-        _viewSpanSlowScratch.half = half;
-        return _viewSpanSlowScratch;
-    }
-    let res = fs ? fs.res : null;
-    if (!res) res = { centre: [0, 0, 0], half };
-    res.centre[0] = c ? c.x : 0;
-    res.centre[1] = c ? c.y : 0;
-    res.centre[2] = c ? c.z : 0;
-    res.half = half;
-    const rawO = renderer.objectsData && renderer.objectsData[renderer.currentObjectName];
-    const vs = renderer.viewerState;
-    const vc = vs && vs.center;
-    const rec = fs || (renderer._gpuFastSpan = {
-        o: null, vsCenter: null, cx: 0, cy: 0, cz: 0,
-        maxExtent: undefined, zoom: undefined, ortho: undefined,
-        extent: undefined, extAsp: undefined, res,
-    });
-    rec.o = rawO;
-    rec.vsCenter = vc;
-    rec.cx = vc ? vc.x : 0; rec.cy = vc ? vc.y : 0; rec.cz = vc ? vc.z : 0;
-    rec.maxExtent = rawO && rawO.maxExtent;
-    rec.zoom = vs && vs.zoom; rec.ortho = vs && vs.ortho;
-    rec.extent = vs && vs.extent; rec.extAsp = vs && vs.extentAspect;
-    rec.res = res;
-    return res;
-}
 
 const _aoOptsScratch = { scale: 1, strength: 0.5, intensity: 0.95, density: 0, selfBias: 0.8, amount: 0 };
 const _drawTubeOptsScratch = { outlineWidthPx: 0, hasOcclusion: false, displayWidth: 0, motionCoarse: false, layerZPad: null };
@@ -4935,22 +1188,6 @@ const _layerPassInput = {
 let _layerZPadLayers = null;
 let _layerZPadRenderer = null;
 let _layerZPadCentre = null;
-function _layerZPadFn(zr) {
-    return _layerZPadLayers.expandZRange(_layerZPadRenderer, zr, _layerZPadCentre);
-}
-function _fillLayerPassInput(fbo, w, h, vx, vy, displayWidth, displayHeight, rot, scale, centre, persp, fl, zRange, ca, paper, cNear, cFar, cFade, cPlanes) {
-    _layerClipScratch.near = cNear;
-    _layerClipScratch.far = cFar;
-    _layerClipScratch.fade = cFade;
-    const p = _layerPassInput;
-    p.fbo = fbo; p.w = w; p.h = h; p.vx = vx; p.vy = vy;
-    p.displayWidth = displayWidth; p.displayHeight = displayHeight;
-    p.rot = rot; p.scale = scale; p.centre = centre;
-    p.persp = persp; p.fl = fl; p.zRange = zRange;
-    p.clearAlpha = ca; p.paper = paper;
-    p.clip = _layerClipScratch; p.clipPlanes = cPlanes;
-    return p;
-}
 
 /**
  * What a view span fits to, up to the padding: `min(w / 2hx, h / 2hy)`.
@@ -4960,119 +1197,10 @@ function _fillLayerPassInput(fbo, w, h, vx, vy, displayWidth, displayHeight, rot
  * times a separate term for the shape times a third for the zoom - three ways
  * for a cached mesh to be drawn at the wrong size, and two of them were.
  */
-function spanFit(displayWidth, displayHeight, half) {
-    const hx = (half && half.x > 0) ? half.x : 1;
-    const hy = (half && half.y > 0) ? half.y : 1;
-    return Math.min(displayWidth / (hx * 2), displayHeight / (hy * 2));
-}
 
 // THE SAME PROJECTION THE 2D TAIL DOES, from the captured model-space drawn
 // positions. Display pixels, because that is the space every consumer of
 // screenX/screenY works in.
-function captureAppProjection(renderer, dw, dh) {
-    if (!appPos || !appPos.length) return null;
-    const R = currentRot();
-    let buf = renderer._appPickBuf;
-    if (!buf) {
-        buf = {
-            appPos,
-            rot: [[0, 0, 0], [0, 0, 0], [0, 0, 0]],
-            viewShift: [0, 0, 0],
-            persp: false,
-            fl: 0,
-            sc: 1,
-            dw: 0,
-            dh: 0,
-        };
-        renderer._appPickBuf = buf;
-    }
-    buf.appPos = appPos;
-    const br = buf.rot;
-    const b0 = br[0], b1 = br[1], b2 = br[2];
-    const r0 = R[0], r1 = R[1], r2 = R[2];
-    b0[0] = r0[0]; b0[1] = r0[1]; b0[2] = r0[2];
-    b1[0] = r1[0]; b1[1] = r1[1]; b1[2] = r1[2];
-    b2[0] = r2[0]; b2[1] = r2[1]; b2[2] = r2[2];
-    buf.viewShift[0] = viewShift[0];
-    buf.viewShift[1] = viewShift[1];
-    buf.viewShift[2] = viewShift[2];
-    buf.persp = isPersp();
-    buf.fl = focalLength();
-    buf.sc = drawScale() / pixelRatio;
-    buf.dw = dw;
-    buf.dh = dh;
-    return buf;
-}
-
-function projectPositions(renderer, dw, dh, snap, onlySet) {
-    const n = renderer.coords ? renderer.coords.length : 0;
-    const src = snap ? snap.appPos : appPos;
-    if (!src || !renderer.screenX || renderer.screenX.length < n) return false;
-    const R = snap ? snap.rot : currentRot();
-    const persp = snap ? snap.persp : isPersp();
-    const fl = snap ? snap.fl : focalLength();
-    // EXACTLY WHAT THE FILLS ARE DRAWN AT, in display pixels: the mesh's scale
-    // carries the zoom and the view span it was captured under, and drawScale
-    // divides both out and applies the live ones. A halo that used a different
-    // scale from the picture it sits on is a halo in the wrong place.
-    const sc = snap ? snap.sc : (drawScale() / pixelRatio);
-    const outW = snap ? snap.dw : dw;
-    const outH = snap ? snap.dh : dh;
-    const vs = snap ? snap.viewShift : viewShift;
-    const cx = outW / 2;
-    const cy = outH / 2;
-    renderer.screenFrameId++;
-    const fid = renderer.screenFrameId;
-    const mask = renderer.visiblePositions;
-    const marked = renderer.selectionInk ? renderer.selectionInk() : renderer.residueSelection;
-    const shown = (i) => !mask || (mask.has ? mask.has(i) : !!mask[i])
-        || !!(marked && marked.has(i));
-    const lw = (renderer.lineWidth || 3.0) * sc;
-    const projectOne = (i) => {
-        const o = i * 3;
-        if (o + 2 >= src.length || !(src[o] === src[o])) {
-            renderer.screenValid[i] = 0;
-            return;
-        }
-        if (!shown(i)) { renderer.screenValid[i] = 0; return; }
-        const x = src[o] + vs[0];
-        const y = src[o + 1] + vs[1];
-        const z = src[o + 2] + vs[2];
-        const vx = R[0][0] * x + R[0][1] * y + R[0][2] * z;
-        const vy = R[1][0] * x + R[1][1] * y + R[1][2] * z;
-        const vz = R[2][0] * x + R[2][1] * y + R[2][2] * z;
-        let pe = 1;
-        if (persp) {
-            const dz = fl - vz;
-            if (dz <= 0.1) { renderer.screenValid[i] = 0; return; }
-            pe = fl / dz;
-        }
-        renderer.screenX[i] = cx + vx * sc * pe;
-        renderer.screenY[i] = cy - vy * sc * pe;
-        const rr = renderer._positionRadiiPx
-            ? renderer._positionRadiiPx(i, lw, 0.5, pe, sc) : null;
-        renderer.screenRadius[i] = rr ? rr.pick : Math.max(2, lw * 0.25 * pe);
-        if (rr && renderer.screenDrawRadius) renderer.screenDrawRadius[i] = rr.drawn;
-        renderer.screenValid[i] = fid;
-    };
-    if (onlySet && onlySet.size) {
-        projectMarkCalls++;
-        for (const i of onlySet) {
-            if (i >= 0 && i < n) projectOne(i);
-        }
-        return true;
-    }
-    projectCalls++;
-    for (let i = 0; i < n; i++) projectOne(i);
-    renderer._pickIdx = null;
-    if (renderer._appPickPending === snap) renderer._appPickPending = null;
-    return true;
-}
-
-function projectPending(renderer, snap, onlySet) {
-    if (!renderer || !snap) return false;
-    return projectPositions(renderer, snap.dw, snap.dh, snap, onlySet);
-}
 
 /* The entry itself. Returns true if it drew, false if the caller should fall
  * back to the 2D path - which it must be able to do, because WebGL2 can be
@@ -5102,1078 +1230,6 @@ function projectPending(renderer, snap, onlySet) {
 // asks for 16,000 px; a laptop's limit is often 8,192 or 16,384. Where it does
 // not fit, this says so and the 2D path draws the export instead - which is
 // what it did for every export before this.
-function bufferFits(w, h) {
-    if (!gl) return true;                 // nothing made yet; the caller inits
-    return gl.drawingBufferWidth >= w && gl.drawingBufferHeight >= h;
-}
-
-function wakeTrackedViewers(reason, extraViewers) {
-    const toWake = new Set(extraViewers || []);
-    if (_DIRECT.getDirectOwner()) toWake.add(_DIRECT.getDirectOwner());
-    if (_DIRECT.getLastRenderOwner()) toWake.add(_DIRECT.getLastRenderOwner());
-    for (const g of _DIRECT.getDirectGroups().values()) {
-        for (const v of g.viewers) toWake.add(v);
-    }
-    for (const v of _DIRECT.getVoViewers()) toWake.add(v);
-    for (const v of _DIRECT.getVoKnownViewers()) toWake.add(v);
-    if (typeof window !== 'undefined' && window.py2dmol_viewers) {
-        for (const entry of Object.values(window.py2dmol_viewers)) {
-            if (entry && entry.renderer) toWake.add(entry.renderer);
-        }
-    }
-    const sched = (typeof window !== 'undefined') ? window.py2dmolScheduler : null;
-    for (const v of toWake) {
-        if (!v || v._disposed || (v.canvas && v.canvas.isConnected === false)) continue;
-        if (sched && typeof sched.markDirty === 'function') sched.markDirty(v, reason);
-        else if (typeof v.renderSoon === 'function') v.renderSoon(reason);
-    }
-}
-
-function createAppCanvas(w, h, compose, forceVO, renderer, ctx) {
-    const cv = document.createElement('canvas');
-    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
-        let useVO = !!(_DIRECT.getViewportOverlayOn() || forceVO);
-        if (!useVO && !compose && _DIRECT.getDirectWant() && _DIRECT.getDirectHolds() <= 0 && _DIRECT.getDirectGroups().size === 0
-            && window.py2dmol_viewers) {
-            let gpuCount = 0;
-            for (const k in window.py2dmol_viewers) {
-                const r = window.py2dmol_viewers[k] && window.py2dmol_viewers[k].renderer;
-                if (r && r.useGPU !== false && !r._disposed
-                    && r._gpuDirectMode !== 'blit' && r._gpuDirectMode !== 'scratch') {
-                    if (++gpuCount >= 2) { useVO = true; break; }
-                }
-            }
-        }
-        if (useVO) {
-            const de = (!forceVO && document.documentElement) ? document.documentElement : null;
-            const vwCss = Math.max(1, (de && de.clientWidth) || window.innerWidth || 1);
-            const vhCss = Math.max(1, (de && de.clientHeight) || window.innerHeight || 1);
-            const dpr = window.devicePixelRatio || 1;
-            const scaleMul = softwareGL ? Math.min(1, 1.0 / Math.max(1, dpr)) : 1;
-            cv.width = Math.max(1, Math.round(vwCss * dpr * scaleMul));
-            cv.height = Math.max(1, Math.round(vhCss * dpr * scaleMul));
-        } else if (w > 0 && h > 0) {
-            // Single direct-present viewer uses exact canvas size w x h immediately so ANGLE doesn't resize the GL swapchain on frame 0.
-            if (renderer && ctx && canPresent(renderer, ctx, compose)) {
-                cv.width = w;
-                cv.height = h;
-            } else {
-                cv.width = bucketDim(w);
-                cv.height = bucketDim(h);
-            }
-        }
-    }
-    cv.addEventListener('webglcontextlost', (e) => {
-        e.preventDefault();
-        if (cv !== appCv) return;
-        const tracked = [];
-        if (_DIRECT.getDirectOwner()) tracked.push(_DIRECT.getDirectOwner());
-        for (const g of _DIRECT.getDirectGroups().values()) {
-            for (const v of g.viewers) tracked.push(v);
-        }
-        for (const v of _DIRECT.getVoViewers()) tracked.push(v);
-        for (const v of _DIRECT.getVoKnownViewers()) tracked.push(v);
-        releaseViewportOverlay();
-        releaseDirect();
-        for (const g of _DIRECT.getDirectGroups().values()) {
-            if (appCv && g.layerWrap && appCv.parentNode === g.layerWrap) {
-                g.layerWrap.removeChild(appCv);
-            }
-            if (g.layerWrap) g.layerWrap.style.display = 'none';
-            g.needsClear = true;
-            g.geomDirty = true;
-            g._lastAppCss = '';
-            g._lastAppW = 0; g._lastAppH = 0; g._lastDprX = 0; g._lastDprY = 0;
-        }
-        _DIRECT.setDirectGroupShown(false);
-        _DIRECT.setActiveDirectGroup(null);
-        _DIRECT.getDirectGroupDrew().clear();
-        if (appCv && appCv.parentNode) appCv.parentNode.removeChild(appCv);
-        _DIRECT.setDirectShown(false); _DIRECT.setDirectGeom('');
-        appCv = null; setAppState(null); tubeSig = null; clearResident(); clearGL();
-        wakeTrackedViewers('webglcontextlost', tracked);
-    });
-    return cv;
-}
-
-function prewarmVO() {
-    if (gl || !available() || !_DIRECT.getDirectWant() || _DIRECT.getDirectHolds() > 0 || _DIRECT.getDirectGroups().size > 0) return false;
-    if (!appCv) appCv = createAppCanvas(0, 0, null, true);
-    return initGL(appCv);
-}
-
-function prewarmGL(opts) {
-    if (!available()) return false;
-    const cfg = (opts && typeof opts === 'object') ? opts : {};
-    const mode = cfg.prewarm || 'cartoon';
-    const prewarmOpts = {
-        prewarm: mode,
-        wantAO: cfg.wantAO === true,
-        wantInk: cfg.wantInk !== false,
-        clean: cfg.clean === true,
-    };
-    if (typeof cfg.antialias === 'boolean') prewarmOpts.antialias = cfg.antialias;
-    const maxCap = Math.min(2048, maxGLBackingDim());
-    const rawW = (typeof cfg.minW === 'number' && Number.isFinite(cfg.minW) && cfg.minW > 0)
-        ? Math.min(maxCap, Math.round(cfg.minW)) : 0;
-    const rawH = (typeof cfg.minH === 'number' && Number.isFinite(cfg.minH) && cfg.minH > 0)
-        ? Math.min(maxCap, Math.round(cfg.minH)) : 0;
-    const targetW = rawW > 0 ? bucketDim(rawW) : 0;
-    const targetH = rawH > 0 ? bucketDim(rawH) : 0;
-    if (!appCv) {
-        appCv = createAppCanvas(0, 0, null, false);
-        if (targetW > 0 && targetH > 0) {
-            appCv.width = targetW;
-            appCv.height = targetH;
-        }
-    } else if (targetW > 0 && targetH > 0
-        && !appOwner && !_DIRECT.getDirectShown() && !_DIRECT.getDirectGroupShown() && !_DIRECT.getViewportOverlayShown()) {
-        if (appCv.width < targetW) appCv.width = targetW;
-        if (appCv.height < targetH) appCv.height = targetH;
-    }
-    if (!gl) return initGL(appCv, prewarmOpts);
-    prewarmAppProgs(prewarmOpts);
-    return true;
-}
-
-function _appPrewarmOpts(renderer, prewarmMode) {
-    const mode = prewarmMode || 'cartoon';
-    const wantAO = mode === 'tube'
-        ? (!renderer || renderer.shadowEnabled !== false)
-        : !!(renderer && renderer.cartoonAO === true && renderer.shadowEnabled !== false);
-    const wantInk = !renderer || (renderer.outlineMode !== 'none' && (renderer.relativeOutlineWidth || 0) > 0);
-    const hasClip = !!(renderer && ((renderer.clipSlabOn && renderer.clipSlabOn())
-        || (renderer.clipPlanes && renderer.clipPlanes.length > 0)));
-    const hasOp = !!(renderer && ((typeof renderer.drawnOpacity === 'function'
-        && renderer.drawnOpacity() && renderer.drawnOpacity().size > 0)
-        || (renderer._highlightState && renderer._highlightState.dimUnmarked)));
-    return {
-        prewarm: mode,
-        wantAO,
-        wantInk,
-        clean: mode === 'cartoon' && !wantAO && !hasClip && !hasOp,
-    };
-}
-
-function ensureAppCanvasAndGL(renderer, ctx, w, h, compose, prewarmMode) {
-    if (!appCv) appCv = createAppCanvas(w, h, compose, false, renderer, ctx);
-    if (gl) return true;
-    if (!initGL(appCv, _appPrewarmOpts(renderer, prewarmMode))) return false;
-    return true;
-}
-
-function checkDeferredSoftwareGL(renderer, ctx, w, h, compose, prewarmMode) {
-    if (softwareGLChecked || !gl || !renderer || !renderer._glColdRendered) return null;
-    detectSoftwareGL(gl);
-    if (softwareGL && !swAaDropped) {
-        swAaDropped = true;
-        try {
-            const ext = gl.getExtension('WEBGL_lose_context');
-            if (ext) ext.loseContext();
-        } catch (_) {}
-        if (appCv && appCv.parentNode) appCv.parentNode.removeChild(appCv);
-        clearGL();
-        appCv = createAppCanvas(w, h, compose, false, renderer, ctx);
-        const nextInfo = prepareRenderTarget(renderer, ctx, w, h, compose);
-        if (!nextInfo) return false;
-        if (!initGL(appCv, { antialias: false, ..._appPrewarmOpts(renderer, prewarmMode) })) {
-            availCache = false;
-            return false;
-        }
-        if (typeof window !== 'undefined' && window.py2dmol_viewers) {
-            for (const entry of Object.values(window.py2dmol_viewers)) {
-                const other = entry && entry.renderer;
-                if (other && other !== renderer && !other._disposed && other._glColdRendered && typeof other.renderSoon === 'function') {
-                    other.renderSoon('sw-gl-reset');
-                }
-            }
-        }
-        return nextInfo;
-    }
-    return null;
-}
-
-function makePalSourceFn(renderer) {
-    if (renderer._gpuPalFn) return renderer._gpuPalFn;
-    const fn = () => {
-        const C = window.py2dmolCartoon;
-        const live = (C && C.resolveSegmentColors)
-            ? C.resolveSegmentColors(renderer, appColors) : null;
-        return live || appColors;
-    };
-    renderer._gpuPalFn = fn;
-    return fn;
-}
-
-function hasActivePlugin(r) {
-    if (typeof window === 'undefined') return false;
-    const P = window.py2dmolPlugins;
-    if (!P) return false;
-    if (P.list) return P.list.length > 0;
-    return !!(P.key && P.key(r));
-}
-
-function fastMatchGpuSnap(r, w, h, colors) {
-    const s = r._gpuFastSnap;
-    if (!s || stationDraw) return null;
-    if (hasActivePlugin(r)) return null;
-    if (r.shownObjects != null || (r.overlayState && r.overlayState.enabled)
-        || (r.multiState && r.multiState.enabled)) return null;
-    if (s.w !== w || s.h !== h || s.objName !== r.currentObjectName) return null;
-    const objs = r.objectsData;
-    const o = objs && objs[r.currentObjectName];
-    if (s.o !== o || s.frame !== r.currentFrame) return null;
-    if (o && (o.color || o.sse || o.pairs || (o.contacts && o.contacts.length > 0))) return null;
-    const fi = r.currentFrame >= 0 ? r.currentFrame : 0;
-    const fr = o && o.frames && o.frames[fi];
-    if (s.frObj !== fr || (fr && fr.color)) return null;
-    const co = r.coords;
-    const coLen = co ? co.length : 0;
-    if (s.coords !== co || s.coordsLen !== coLen || s.coordsVer !== (r._coordsVersion || 0)) return null;
-    if (coLen > 0) {
-        const p0 = co[0];
-        const pm = co[coLen >> 1];
-        const pe = co[coLen - 1];
-        if (s.p0 !== p0 || s.pm !== pm || s.pe !== pe) return null;
-        if (p0 && (p0.x !== s.p0x || p0.y !== s.p0y || p0.z !== s.p0z)) return null;
-        if (pm && (pm.x !== s.pmx || pm.y !== s.pmy || pm.z !== s.pmz)) return null;
-        if (pe && (pe.x !== s.pex || pe.y !== s.pey || pe.z !== s.pez)) return null;
-    }
-    const segLen = r.segmentIndices ? r.segmentIndices.length : -1;
-    if (s.segLen !== segLen) return null;
-    const vp = r.visiblePositions;
-    if (s.visPos !== vp || s.visPosSize !== (vp ? vp.size : -1)) return null;
-    const scSize = r.sidechainMap ? r.sidechainMap.size : 0;
-    if (s.scMap !== r.sidechainMap || s.scSize !== scSize) return null;
-    const shownSc = r.shownSidechainSet ? r.shownSidechainSet() : null;
-    if (s.shownSc !== shownSc || s.shownScSize !== (shownSc ? shownSc.size : -1)) return null;
-    const bb = r.backboneHiddenSet ? r.backboneHiddenSet() : (o && o.hiddenBackbone);
-    if (s.bb !== bb || s.bbSize !== (bb ? bb.size : -1)) return null;
-    const vs = r.viewerState;
-    if (s.zoom !== (vs && vs.zoom) || s.ortho !== (vs && vs.ortho)
-        || s.vsExtent !== (vs && vs.extent) || s.extAsp !== (vs && vs.extentAspect)
-        || s.maxExtent !== (o && o.maxExtent)) return null;
-    if (s.lineWidth !== r.lineWidth || s.thick !== r.cartoonThickness
-        || s.flat !== r.cartoonSheetFlat || s.detail !== r.cartoonDetail
-        || s.arrows !== r.cartoonArrows || s.rich !== r.cartoonRichardson
-        || s.cstyle !== r.cartoonStyle || s.row !== r.relativeOutlineWidth
-        || s.omode !== r.outlineMode || s.naSmooth !== r.naSmooth
-        || s.plates !== r.cartoonBasePlates || s.showSticks !== r.showSticks
-        || s.contactWidth !== r.contactWidth || s.exportPx !== r._exportPxScale) return null;
-    const wantInk = (r.relativeOutlineWidth || 0) > 0 && r.outlineMode !== 'none';
-    const hasResEd = !!(residentEdges && residentEdges.ed && residentEdges.ed.length);
-    if (s.wantInk !== wantInk || (!wantInk && s.sigHasEdge !== hasResEd)) return null;
-    if (s.oBases !== (o && o.bases) || s.oBasesSize !== (o && o.bases ? o.bases.size : -1)) return null;
-    if (s.oElems !== (o && o.elements) || s.oElemsSize !== (o && o.elements ? o.elements.size : -1)) return null;
-    if (s.colors !== colors || s.halvesLen !== (colors && colors.halves ? colors.halves.length : 0)) return null;
-    if (s.colorMode !== r.colorMode || s.ssPalette !== r.ssPalette) return null;
-    const effMode = r._getEffectiveColorMode ? r._getEffectiveColorMode() : (r.colorMode || '');
-    if (s.effMode !== effMode) return null;
-    return s;
-}
-
-function recordGpuSnap(r, w, h, colors, sigBody, sig, palSig, colourKey, modelCenter) {
-    if (stationDraw) return;
-    if (hasActivePlugin(r)) return;
-    if (r.shownObjects != null || (r.overlayState && r.overlayState.enabled)
-        || (r.multiState && r.multiState.enabled)) return;
-    const o = r.objectsData && r.objectsData[r.currentObjectName];
-    if (o && (o.color || o.sse || o.pairs || (o.contacts && o.contacts.length > 0))) return;
-    const fi = r.currentFrame >= 0 ? r.currentFrame : 0;
-    const fr = o && o.frames && o.frames[fi];
-    if (fr && fr.color) return;
-    const co = r.coords;
-    const coLen = co ? co.length : 0;
-    const p0 = coLen > 0 ? co[0] : null;
-    const pm = coLen > 0 ? co[coLen >> 1] : null;
-    const pe = coLen > 0 ? co[coLen - 1] : null;
-    const vp = r.visiblePositions;
-    const shownSc = r.shownSidechainSet ? r.shownSidechainSet() : null;
-    const bb = r.backboneHiddenSet ? r.backboneHiddenSet() : (o && o.hiddenBackbone);
-    const vs = r.viewerState;
-    const wantInk = (r.relativeOutlineWidth || 0) > 0 && r.outlineMode !== 'none';
-    const hasResEd = !!(residentEdges && residentEdges.ed && residentEdges.ed.length);
-    const mc = [modelCenter[0], modelCenter[1], modelCenter[2]];
-    let resMapObj = r._gpuResMap;
-    if (!resMapObj) resMapObj = (r._gpuResMap = { nBase: coLen, sidechainMap: r.sidechainMap || null });
-    else { resMapObj.nBase = coLen; resMapObj.sidechainMap = r.sidechainMap || null; }
-    r._gpuFastSnap = {
-        w, h,
-        objName: r.currentObjectName, o,
-        frame: r.currentFrame, frObj: fr,
-        coords: co, coordsLen: coLen, coordsVer: r._coordsVersion || 0,
-        p0, pm, pe,
-        p0x: p0 ? p0.x : 0, p0y: p0 ? p0.y : 0, p0z: p0 ? p0.z : 0,
-        pmx: pm ? pm.x : 0, pmy: pm ? pm.y : 0, pmz: pm ? pm.z : 0,
-        pex: pe ? pe.x : 0, pey: pe ? pe.y : 0, pez: pe ? pe.z : 0,
-        segLen: r.segmentIndices ? r.segmentIndices.length : -1,
-        visPos: vp, visPosSize: vp ? vp.size : -1,
-        scMap: r.sidechainMap, scSize: r.sidechainMap ? r.sidechainMap.size : 0,
-        shownSc, shownScSize: shownSc ? shownSc.size : -1,
-        bb, bbSize: bb ? bb.size : -1,
-        zoom: vs && vs.zoom, ortho: vs && vs.ortho,
-        vsExtent: vs && vs.extent, extAsp: vs && vs.extentAspect,
-        maxExtent: o && o.maxExtent,
-        lineWidth: r.lineWidth, thick: r.cartoonThickness,
-        flat: r.cartoonSheetFlat, detail: r.cartoonDetail,
-        arrows: r.cartoonArrows, rich: r.cartoonRichardson,
-        cstyle: r.cartoonStyle, row: r.relativeOutlineWidth,
-        omode: r.outlineMode, naSmooth: r.naSmooth,
-        plates: r.cartoonBasePlates, showSticks: r.showSticks,
-        contactWidth: r.contactWidth, exportPx: r._exportPxScale,
-        wantInk, sigHasEdge: wantInk || hasResEd,
-        oBases: o && o.bases, oBasesSize: o && o.bases ? o.bases.size : -1,
-        oElems: o && o.elements, oElemsSize: o && o.elements ? o.elements.size : -1,
-        colors, halvesLen: colors && colors.halves ? colors.halves.length : 0,
-        colorMode: r.colorMode, ssPalette: r.ssPalette,
-        effMode: r._getEffectiveColorMode ? r._getEffectiveColorMode() : (r.colorMode || ''),
-        sigBody, sig, palSig, colourKey,
-        modelCenter: mc, resMap: resMapObj,
-        palSourceFn: makePalSourceFn(r),
-    };
-}
-
-function syncActiveOwnerBindings(renderer, fastSnap, displayWidth, displayHeight, prmGetter, sig) {
-    let rm = fastSnap ? fastSnap.resMap : renderer._gpuResMap;
-    if (!rm) rm = (renderer._gpuResMap = { nBase: renderer.coords.length, sidechainMap: renderer.sidechainMap || null });
-    else if (!fastSnap) { rm.nBase = renderer.coords.length; rm.sidechainMap = renderer.sidechainMap || null; }
-    if (resMap !== rm) setResidueMap(rm);
-    setPaletteSource(fastSnap ? fastSnap.palSourceFn : makePalSourceFn(renderer));
-    setDefaultParams(prmGetter);
-    setSize(displayWidth, displayHeight);
-    if (sig && (appOwner !== renderer || appSig !== sig)) {
-        appOwner = renderer || null;
-        renderer._lastGpuSig = sig;
-    }
-}
-
-function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) {
-    if (!window.py2dmolCartoon || typeof document === 'undefined') return false;
-    if (renderer && (rendererFailCount.get(renderer) || 0) >= GPU_RENDERER_FAIL_LIMIT) return false;
-    // ONE PAINTER OF A COMPOSED FRAME, when the caller says so: do not clear
-    // what the other one drew, share its depth range, and leave the blit to
-    // whoever goes last. See composeKeepFrame.
-    composeKeepFrame = !!(compose && compose.keep);
-    composeZ = (compose && compose.z) || null;
-    // ANY 2D CANVAS, AT ITS OWN SIZE - the screen's, or the one saveImage makes
-    // for an export. An SVG context is still the 2D path's: there is no vector
-    // to hand back from a raster. See appSizeFor for the rest of the argument.
-    if (!ctx || !ctx.canvas || !ctx.drawImage || ctx.getSerializedSvg) return false;
-    const w = ctx.canvas.width;
-    const h = ctx.canvas.height;
-    if (!(w > 0 && h > 0)) return false;
-    // INVARIANT: DO NOT BUILD A MESH FOR A SIZE NOBODY CHOSE.
-    // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l5913-do-not-build-a-mesh-for-a-si
-    if (ctx.canvas.__viewportProvisional && !compose) return false;
-    try {
-        let hadGl = !!gl;
-        if (gl && (w > maxGLBackingDim() || h > maxGLBackingDim())) return false;
-        if (!ensureAppCanvasAndGL(renderer, ctx, w, h, compose, 'cartoon')) { availCache = false; return false; }
-        if (w > maxGLBackingDim() || h > maxGLBackingDim()) return false;
-        let targetInfo = prepareRenderTarget(renderer, ctx, w, h, compose);
-        if (!targetInfo) return false;
-        const swTarget = checkDeferredSoftwareGL(renderer, ctx, w, h, compose, 'cartoon');
-        if (swTarget === false) return false;
-        if (swTarget) { targetInfo = swTarget; hadGl = false; }
-        syncDirectGroupSurface(renderer, targetInfo);
-        if (!hadGl) setAppState(null);
-        // INVARIANT: ...and the SPARE IS DROPPED, because it holds a mesh captured on the old canvas and the slot is found by SIGNATURE.
-        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l5943-and-the-spare-is-dropped
-
-        if (!bufferFits(activeW, activeH)) { restoreExportTarget(renderer, targetInfo); return false; }
-        setRot(renderer.viewerState.rotation);
-        setOrtho(renderer.viewerState && renderer.viewerState.ortho);
-        setZoomExact((renderer.viewerState && renderer.viewerState.zoom) || 1);
-        setPixelRatio(displayWidth > 0 ? activeW / displayWidth : 1);
-        setClearAlpha(renderer.isTransparent ? 0 : 1);
-        setFocalLength(renderer.viewerState && renderer.viewerState.focalLength);
-        // the clip slab, in the same view space the geometry is drawn in
-        setClipSlab(renderer.clipSlabOn && renderer.clipSlabOn() ? renderer.clipNear : 0,
-            renderer.clipSlabOn && renderer.clipSlabOn() ? renderer.clipFar : 0,
-            renderer.clipFadeWidth ? renderer.clipFadeWidth() : 0);
-        // dark mode is the renderer's background, exactly as the 2D pass reads it
-        const dark = renderer.backgroundColor === '#000000';
-        setPaper(dark ? [0, 0, 0] : [255, 255, 255], dark ? 255 : 0);
-        const prm = fillParamsInto(renderer, renderer._gpuPrm || (renderer._gpuPrm = {}));
-        const prmGetter = renderer._gpuPrmFn || (renderer._gpuPrmFn = () => prm);
-
-        // 🔴 THE CANVAS IS THE LAST TERM AND IT IS SEPARABLE, so a frame that
-        // differs ONLY by the size of the box can be told apart from one that
-        // differs by anything else. Everything else in the key describes the
-        // mesh; the size describes the camera.
-        const fastSnap = fastMatchGpuSnap(renderer, w, h, colors);
-        const sigBody = fastSnap ? fastSnap.sigBody : signatureOf(renderer, 0, 0, colors);
-        const ownerTag = objIdOf(renderer);
-        const ownerSigBody = ownerTag + '|' + sigBody;
-        const sig = fastSnap ? fastSnap.sig : (ownerSigBody + '|wh' + w + 'x' + h);
-        // ...and if that is all that moved, the mesh already in hand IS this
-        // frame's mesh. Adopt the key and fall through to the draw - no
-        // rebuild, no station update, nothing to go stale, because nothing
-        // about the geometry has changed. tests/resize_reuse.py measures the
-        // picture this produces against the same frame rebuilt.
-        if (sig !== appSig && resident && appSig && appOwner === renderer
-            && String(appSig).slice(0, String(appSig).lastIndexOf('|wh')) === ownerSigBody) {
-            setAppState(sig, renderer, true);
-        }
-        // ...and the topology-only key only when something could use it. It is a
-        // second full key built from a dozen terms, every frame, and with the
-        // station path off nothing ever compares it.
-        let topoSig = stationDraw ? (ownerTag + '|' + signatureOf(renderer, w, h, colors, true)) : null;
-        // ...AND IS IT THE ONE WE PUT DOWN A MOMENT AGO? Switching an object
-        // off and on again alternates between two meshes, and rebuilding each
-        // time runs the whole 2D pass and the outline pass for geometry that
-        // has not changed. Coming back to a mesh already built is two uploads.
-        // WORTH KEEPING A MESH AT ALL? Only where an eye can switch one off
-        // and on again, which means more than one object on the page.
-        // ...on always: MESH_KEEP_MAX_BYTES is the cap that matters, and a
-        // single-object page alternates as much as a multi-object one.
-        setKeepMeshArrays(true);
-        // INVARIANT: A TRAJECTORY GETS THE STATION TABLE WITHOUT BEING ASKED, and it is a claim about nothing: where the face-to-station mapping...
-        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6009-a-trajectory-gets-the-statio
-        const stationOwnerKey = ownerTag + ':' + (renderer.currentObjectName || '');
-        if (stationGaveUpFor !== null
-            && stationGaveUpFor !== stationOwnerKey) {
-            stationGaveUpFor = null;
-        }
-        if (!stationDraw && renderer._autoStationTable !== false
-            && stationGaveUpFor !== stationOwnerKey) {
-            const ob = (renderer.objectsData || {})[renderer.currentObjectName];
-            if (ob && ((ob.frames && ob.frames.length > 1) || ob._stationEligible)) {
-                setStationDraw(true);
-                stationAuto = true;
-                stationTries = 0;
-                stationEverFast = false;
-                // 🔴 AND THE TOPOLOGICAL KEY WITH IT, OR THE FIRST FRAME OF A
-                // TRAJECTORY COSTS TWO REBUILDS. It is computed above, where
-                // stationDraw was still false, so it was null - and the build
-                // that follows records a null key. The next frame then finds
-                // "there was no previous topological key to compare against"
-                // and rebuilds a second time to record one. Two builds at the
-                // start of every playback, which is how it was reported:
-                // "video still rebuilding at times when first played".
-                topoSig = ownerTag + '|' + signatureOf(renderer, w, h, colors, true);
-            }
-        }
-        // INVARIANT: A RESTORED MESH DOES NOT CLAIM THE SIGNATURE WHILE THE STATION TABLE STILL DESCRIBES ANOTHER FRAME.
-        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6070-a-restored-mesh-does-not-cla
-        const prevDeferVis = _deferVisAllocToApply;
-        _deferVisAllocToApply = true;
-        let restored = false;
-        try {
-            restored = sig !== appSig && restoreMesh(sig);
-        } finally {
-            _deferVisAllocToApply = prevDeferVis;
-        }
-        // ...and the probe's escape hatch, so the gate can put the fault back
-        // and watch itself fail. tests/outline_sync.py --stale-restore.
-        const stationsOwe = restored && stationDraw && !!residentStations
-            && !_DBG.allowStaleRestore;
-        if (restored) {
-            if (!stationsOwe) setAppState(sig, renderer);
-            else {
-                appOwner = renderer || null;
-                appResized = false;
-                if (renderer) renderer._lastGpuSig = sig;
-            }
-            appTopoSig = topoSig;
-            appColors = colors;
-            appColourKey = fastSnap ? fastSnap.colourKey : colourKeyOf(colors);
-            setPaletteSource(fastSnap ? fastSnap.palSourceFn : makePalSourceFn(renderer));
-            setDefaultParams(prmGetter);
-            let rm = fastSnap ? fastSnap.resMap : renderer._gpuResMap;
-            if (!rm) rm = (renderer._gpuResMap = { nBase: renderer.coords.length, sidechainMap: renderer.sidechainMap || null });
-            else if (!fastSnap) { rm.nBase = renderer.coords.length; rm.sidechainMap = renderer.sidechainMap || null; }
-            setResidueMap(rm);
-            setSize(displayWidth, displayHeight);
-            const wantPalSig = fastSnap ? fastSnap.palSig : palSigOf(renderer, colors);
-            if (!palTex || appPalSig !== wantPalSig) {
-                recolour();
-                appPalSig = wantPalSig;
-            }
-        }
-        currentModelCenter = fastSnap ? fastSnap.modelCenter : modelCenterInto(renderer, _modelCenterScratch);
-        currentCapCentre = viewSpanOf(renderer, !stationDraw).centre;
-        let stationFast = false;
-        stationDecline = null;
-        // ...and the cover count with it: it describes THIS frame's table and
-        // a stale one would let a build skip rows that will be drawn.
-        stationCoverCount = -1;
-        stationCoverMesh = null;
-        // never across a frame boundary - see heldCapture
-        heldCapture = null;
-        // 🔴 AND THE STATION MESH THE FAST PATH BUILT, for the rebuild that may
-        // follow. A declining step used to capture the frame THREE times: once
-        // for the mapping comparison, once for the rebuild, and once more to
-        // reinstall the table afterwards. The third is this one, and the mesh
-        // it needs has already been computed - from the same prims, by the same
-        // function - a few hundred lines above.
-        let stationMeshThisFrame = null;
-        // INVARIANT: THE TRAJECTORY FAST PATH, AND IT ARMS ITSELF.
-        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6138-the-trajectory-fast-path-an
-        if (!stationDraw) {
-            stationDecline = 'the station path is off (setStationDraw)';
-        } else if (!appTopoSig) {
-            stationDecline = 'there was no previous topological key to compare'
-                + ' against - the last frame did not leave one';
-        }
-        if (stationDraw && topoSig !== appTopoSig && appTopoSig) {
-            const a = String(appTopoSig).split('|');
-            const b = String(topoSig).split('|');
-            const at = [];
-            for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
-                if (a[i] !== b[i]) at.push(`${i}: ${a[i]} -> ${b[i]}`);
-            }
-            _DBG.topoMoved = at;
-            stationDecline = 'the topological key moved at ' + at.join('; ');
-        }
-        // INVARIANT: AND THE TABLE MUST COVER THE WHOLE MESH, NOT A PREFIX OF IT.
-        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6199-and-the-table-must-cover-the
-        const tail = resident ? resident.count - (residentStations
-            ? residentStations.count : 0) : 0;
-        // 🔴 A CONTACT OR A PLUGIN LINE IS ALL EDGES AND NO FILL, so on a
-        // structure with no ligand `tail` is 0 and the tail was never rebuilt:
-        // every contact and plugin line stayed where the mesh was built while
-        // the ribbon moved on (tests/station_tail.py, 1,890 and 4,316 px).
-        // A plugin whose key moved needs no term of its own here - anything it
-        // drew is already fill or edges, and one that starts drawing changes
-        // the prim count, which fails the station mapping and rebuilds.
-        const tailEdges = (residentPartSpans && residentPartSpans.length >= 3)
-            ? (residentStationedSide
-                ? residentPartSpans[2].edgeLen
-                : residentPartSpans[1].edgeLen + residentPartSpans[2].edgeLen)
-            : 0;
-        const pluginNow = pluginKeyOf(renderer);
-        const pluginMoved = pluginNow !== residentPluginKey;
-        const hasTail = tail > 0 || tailEdges > 0;
-        // 🔴 EVERY WAY PAST THIS BRANCH HAS TO HAVE A NAME. The four conditions
-        // below are each a decline, and two of them - no resident mesh, no
-        // station table - were not named by anything above: a frame that
-        // rebuilt for one of those reported "no reason recorded", which is the
-        // fault stationDecline was added to fix, one layer further in.
-        if (sig !== appSig && !stationDecline) {
-            if (!resident) {
-                stationDecline = 'there is no resident mesh to update';
-            } else if (!residentStations) {
-                stationDecline = 'there is no station table: '
-                    + (stationRefusal || 'installStations did not run');
-            }
-        }
-        // 🔴 WHY THIS GATE SAID NO, named. A frame that takes neither the
-        // station path nor a rebuild draws the PREVIOUS frame's geometry under
-        // this frame's coordinates, and the counters for the two paths both
-        // read zero - so the reason has to be recorded where the decision is
-        // made. See tests/outline_sync.py --play, the first wrap after Play.
-        if (typeof window !== 'undefined' && _DBG.gateProbe) {
-            _DBG.gateWhy = {
-                // the two strings themselves, because "they are equal" is not
-                // the same fact as "they should have been"
-                sigNow: String(sig), sigWas: String(appSig),
-                sigSame: sig === appSig,
-                noResident: !resident,
-                noStations: !residentStations,
-                notDrawing: !stationDraw,
-                topoMoved: topoSig !== appTopoSig,
-            };
-        }
-        // INVARIANT: A RESIZE IS A REDRAW FOR THE RIBBON AND NOT YET FOR THE TAIL.
-        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6268-a-resize-is-a-redraw-for-the
-        const canvasMoved = !!resident && resident.capW !== undefined
-            && (resident.capW !== displayWidth || resident.capH !== displayHeight);
-        if (stationDraw && canvasMoved && hasTail && !stationDecline) {
-            stationDecline = `the canvas moved to ${displayWidth}x${displayHeight}`
-                + ` and ${tail} rows (${tailEdges / ED_FLOATS} edges) are a tail, which is rebuilt by unprojecting`
-                + " this frame's capture at the MESH's scale and cannot follow";
-        }
-        if (sig !== appSig && resident && residentStations && stationDraw
-            && topoSig === appTopoSig && !(canvasMoved && hasTail)) {
-            const mesh = stationMeshNow(renderer, displayWidth, displayHeight, colors);
-            stationMeshThisFrame = mesh;
-            // 🔴 AND THE TAIL IS REBUILT BEFORE THE RIBBON IS TOUCHED. The
-            // station table describes rib prims; side chains, ligands and
-            // contacts have no stations and were being issued from the frame
-            // the mesh was built at - 1.53% of the frame on 1TIM with 74 side
-            // chains out. refreshSticksFrom rewrites just those two parts.
-            //
-            // FIRST, because it is the one that can refuse: it validates every
-            // span before it writes, so a refusal leaves the buffers untouched
-            // and this falls back to a full rebuild with nothing half-applied.
-            // updateStations, by contrast, has already rewritten the textures
-            // by the time it can tell you it worked.
-            lastStickRefresh = null;
-            // ...and the cheap question first: if the ribbon's own mapping has
-            // moved this frame rebuilds regardless, and rebuilding the sticks
-            // on the way to finding that out is pure waste.
-            const matched = !!mesh && stationsMatch(mesh);
-            // ...and when it did not match, what a splice would have been.
-            // Recorded whether or not anything acts on it, so the shape of the
-            // decline can be sized before it is relied on.
-            _STATIONS.lastSplicePlan = matched ? null : stationSplicePlan(mesh);
-            if (!mesh) {
-                stationDecline = 'the capture produced no mesh: '
-                    + (stationRefusal || 'stationMeshOf returned nothing');
-            } else if (!matched) {
-                stationDecline = 'the station mapping moved: '
-                    + (lastStationUpdate || 'no reason recorded');
-            }
-            // 🔴 AT THE SCALE THE CAPTURE WAS TAKEN AT, NOT THE MESH'S. The
-            // tail - ligands, base plates, contacts - is rebuilt by
-            // unprojecting THIS frame's prims, and `unproject` divides by the
-            // scale that projected them. Handed `resident.scale` it divided
-            // by the scale of the BUILD, so every tail coordinate came out
-            // multiplied by live/built: at zoom 1 the two are equal and
-            // nothing shows, and at any other zoom the ligand is thrown that
-            // many times further from the centre. Reported as distortion
-            // after zooming in, playing, and zooming out - which is exactly
-            // the sequence that plays frames at a zoom the mesh was not built
-            // at. Measured on an AlphaFold 3 fold: 11,218 of 498,436 pixels
-            // against a rebuild of the same frame at zoom 3, 14,111 at 3.5,
-            // 51 at zoom 1. The model space the rows land in is the same
-            // either way; only the number that gets them there was wrong.
-            const tailOk = !matched || !hasTail
-                || refreshSticksFrom(mesh.prims, mesh.capScale || resident.scale, prm);
-            if (!tailOk) {
-                stationRefusal = `${tail} of ${resident.count} rows (${tailEdges / ED_FLOATS} edges) are not`
-                    + ' described by stations, and rebuilding them failed: '
-                    + (lastStickRefresh ? lastStickRefresh.why : 'no mesh');
-                stationDecline = stationRefusal;
-            }
-            if (mesh && matched && tailOk && updateStations(mesh)) {
-                // 🔴 AND THE OVERLAY MOVES WITH THE PICTURE. Committed only on
-                // the branch that actually took the step: on the other one the
-                // frame is rebuilt below and fills these itself.
-                const np = modelPositions(mesh.pos);
-                if (np) { appPos = np; _DBG.gpuPosCount = mesh.pos.length; }
-                setAppState(sig, renderer);
-                residentPluginKey = pluginNow;
-                appColors = colors;
-                // INVARIANT: AND THE COLOURS ARE UPLOADED, NOT MERELY RECORDED.
-                // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6356-and-the-colours-are-uploaded
-                const stationKey = colourKeyOf(colors);
-                if (stationKey !== appColourKey) {
-                    appColourKey = stationKey;
-                    appColors = colors;
-                    if (appPalComplete) {
-                        recolour();
-                        appPalSig = palSigOf(renderer, colors);
-                    } else {
-                        // Baked colours: the mesh carries them per instance, so
-                        // there is no texture to repaint and this frame has to
-                        // be built. Same answer the colour-only branch gives.
-                        setAppState(null);
-                        appPalSig = '';
-                        heldCapture = null;
-                        return renderApp(renderer, ctx, displayWidth,
-                                         displayHeight, colors);
-                    }
-                }
-                stationFast = true;
-                stationEverFast = true;   // it paid once; it stays for good
-                // ...and the capture goes with it: nothing below will rebuild,
-                // and the prims are the largest thing a frame holds.
-                heldCapture = null;
-                _DBG.stationFastPath = (_DBG.stationFastPath || 0) + 1;
-            } else {
-                _DBG.stationSlowPath = (_DBG.stationSlowPath || 0) + 1;
-                if (!stationDecline) {
-                    stationDecline = 'updateStations refused after the mapping'
-                        + ' matched: ' + (lastStationUpdate || 'no reason'
-                            + ' recorded');
-                }
-            }
-        }
-        // INVARIANT: A DECLINE ON A STRUCTURE THE TABLE HAS NEVER HELPED.
-        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6408-a-decline-on-a-structure-the
-        if (stationAuto && renderer._autoStationTable !== false
-            && stationDraw && !stationFast && !stationEverFast
-            && sig !== appSig) {
-            if (topoSig !== appTopoSig || pluginMoved) stationTries = 0;
-            else stationTries += 1;
-            if (stationTries >= STATION_TRY_LIMIT) {
-                stationGaveUpFor = stationOwnerKey;
-                stationAuto = false;
-                stationTries = 0;
-                setStationDraw(false);
-                clearResidentStations();
-                if (typeof window !== 'undefined') {
-                    _DBG.stationGaveUp = (_DBG.stationGaveUp || 0) + 1;
-                }
-            }
-        }
-        // 🔴 IT FALLS THROUGH TO THE ORDINARY ENDING, and does not draw for
-        // itself. drawResident and the blit are forty lines below with the AO
-        // options and the compose rules beside them; a fast path that returned
-        // early would be a second copy of all of that, drifting from the first
-        // the moment either is touched. All it does is skip the rebuild.
-        let syncedOwner = false;
-        if (!stationFast && (sig !== appSig || !resident)) {
-            // ...and whatever the station path was holding describes the mesh
-            // about to be replaced. See useStations in drawResident.
-            if (residentStations) residentStations.stale = true;
-            // the mesh about to be replaced goes in the spare slot, so the way
-            // back is an upload rather than a build
-            keepMesh(appSig);
-            // THE ONE THING ON THIS PATH THAT DOES NEED rotatedCoords. The
-            // renderer skips its rotation loop when it expects the GPU to take
-            // the frame (see _renderToContext), and a steady frame here never
-            // touches the array - but a REBUILD does, twice: the scene radius
-            // below is measured from it, and captureFrom runs the whole 2D
-            // renderer, which is built on it. Settle the debt before either.
-            if (typeof renderer._ensureRotated === 'function') renderer._ensureRotated();
-            // THE RESIDUE MAP, so a side-chain face knows which residue owns it.
-            // The app numbers side-chain positions above the backbone and keeps
-            // the mapping on the renderer, which is the same shape the harness
-            // builds for itself.
-            let rm = renderer._gpuResMap;
-            if (!rm) rm = (renderer._gpuResMap = { nBase: renderer.coords.length, sidechainMap: renderer.sidechainMap || null });
-            else { rm.nBase = renderer.coords.length; rm.sidechainMap = renderer.sidechainMap || null; }
-            setResidueMap(rm);
-            setSize(displayWidth, displayHeight);
-            setPaletteSource(makePalSourceFn(renderer));
-            setDefaultParams(prmGetter);
-            appColors = colors;
-            appColourKey = colourKeyOf(colors);
-            // THE SCENE'S RADIUS, which is what sets the focal length and so the
-            // whole perspective. RMS about the centroid, the renderer's own
-            // measure - see focalLength().
-            const co = renderer.rotatedCoords;
-            let cx = 0; let cy = 0; let cz = 0;
-            const n = renderer.coords.length;
-            for (let i = 0; i < n; i++) { cx += co[i].x; cy += co[i].y; cz += co[i].z; }
-            if (n > 0) { cx /= n; cy /= n; cz /= n; }
-            let sq = 0;
-            for (let i = 0; i < n; i++) {
-                const dx = co[i].x - cx; const dy = co[i].y - cy; const dz = co[i].z - cz;
-                sq += dx * dx + dy * dy + dz * dz;
-            }
-            setStdDev(n > 0 ? Math.sqrt(sq / n) : 30);
-
-            // DISPLAY PIXELS, not device. The capture is a real call into the
-            // 2D renderer, and it sizes its projection from the width it is
-            // handed: given the device size it centred at 448 instead of 299
-            // and computed a scale 1.5x too large, so the unprojection came
-            // back with model coordinates that were both offset and oversized -
-            // the structure drawn half again too big and off to one side. The
-            // ratio is applied ONCE, at the draw, and nowhere else.
-            const RB = (_DBG.rebuild = { t0: performance.now() });
-            // LIVE BYTES AT EACH STAGE, and nothing at all when nobody is
-            // asking: this is the hot path, and a closure and an object per
-            // build to hold numbers no one reads is exactly the kind of cost
-            // a diagnostic must not have. `window.gc` needs
-            // --js-flags=--expose-gc or the reading is garbage, not retention.
-            const hm = _DBG.heapProbe ? (() => {
-                const HS = (_DBG.heapStages = {});
-                return (k, extra) => {
-                    if (window.gc) { window.gc(); window.gc(); }
-                    HS[k] = Math.round(
-                        ((performance.memory || {}).usedJSHeapSize || 0) / 1e6);
-                    if (extra !== undefined) HS[k + 'N'] = extra;
-                };
-            })() : () => {};
-            hm('start');
-            // 🔴 THE STATION PATH'S CAPTURE, WHERE IT MADE ONE AND WAS THEN
-            // DECLINED. Same renderer, same size, same colours, same frame -
-            // it is this frame's capture, and capturing again is paying twice
-            // for one answer. See heldCapture.
-            const reuse = heldCapture;
-            heldCapture = null;
-            const { prims, ribCap, scale, pos, trace } = reuse || captureFrom(renderer,
-                displayWidth, displayHeight, colors);
-            // WHERE THE RIBBON RAN, handed straight to the renderer: the
-            // capture puts `_traceProbe` back the way it found it, so without
-            // this the samples exist for a moment and are dropped. Stored in
-            // the pre-rotation space by _storeRibbonTrace, because THIS is the
-            // path where the mesh outlives the rotation it was captured at.
-            if (trace && renderer._storeRibbonTrace) {
-                renderer._storeRibbonTrace(trace);
-            }
-            hm('afterCapture', prims.length + (ribCap ? ribCap.pieceCount : 0));
-            RB.capture = +(performance.now() - RB.t0).toFixed(1);
-            if (!prims.length && !(ribCap && ribCap.pieceCount)) return false;
-            // 🔴 THE STATION TABLE'S MESH, FROM THESE PRIMS, BEFORE facesOf
-            // EATS THEM. facesOf(consume) nulls each prim as it reads it and
-            // the array is emptied straight after, so this is the last moment
-            // the prims exist. Building it here rather than at the install
-            // below is what stops a frame with no fast-path mesh - the one that
-            // INSTALLS the table - capturing the same frame a second time.
-            if (stationDraw && !stationMeshThisFrame) {
-                stationMeshThisFrame = stationMeshFrom(renderer, { prims, pos }, currentModelCenter);
-            }
-            // ...and how many faces it covers, for makeResident to decide with.
-            stationCoverCount = (stationDraw && stationMeshThisFrame)
-                ? stationMeshThisFrame.faceCount : -1;
-            stationCoverMesh = (stationCoverCount >= 0) ? stationMeshThisFrame : null;
-            if (_DBG.stationFloatProbe && stationCoverMesh) {
-                _DBG.lastStations = Float32Array.from(stationCoverMesh.stations);
-                _DBG.lastPieces = Float32Array.from(stationCoverMesh.pieces);
-            }
-            const { faces, lines, paletteComplete } = facesOf(prims, prm, true);
-            // 🔴 THE REBUILD COUNTER, AND THIS IS THE LINE THAT DEFINES ONE.
-            // Not "renderApp ran" and not "the signature changed" - a rebuild
-            // is the capture turned into faces and a mesh, which is the work
-            // the station path exists to skip. dev.html's rebuild light reads
-            // this, and tests/station_* divide by it: __labelsHeld and friends
-            // accumulate PER BUILD, so a probe dividing by frames instead
-            // reports a multiple of the truth, which one of mine did.
-            _DBG.faceBuilds = (_DBG.faceBuilds || 0) + 1;
-            hm('afterFaces', faces.length);
-            // DROPPED AS SOON AS THE FACES EXIST. The capture's primitive list
-            // is the single largest thing this build allocates - 288,611 prims
-            // and 541 MB on a 135,780-position assembly - and nothing reads it
-            // again. It stayed reachable through the whole of makeResident
-            // simply because the binding was still in scope, so its cost was
-            // part of the peak rather than part of a stage. Emptying the array
-            // releases every prim the faces did not keep a reference to.
-            prims.length = 0;
-            hm('primsDropped');
-            RB.facesOf = +(performance.now() - RB.t0).toFixed(1);
-            const prevDeferVis = _deferVisAllocToApply;
-            _deferVisAllocToApply = true;
-            try {
-                makeResident(faces, scale, prm, lines, ribCap);
-            } finally {
-                _deferVisAllocToApply = prevDeferVis;
-            }
-            hm('afterMesh');
-            // ...and the stage-1 measurement, when a probe asks. Here as well
-            // as after a station update, because a structure that never moves
-            // never takes that path and would report nothing.
-            if (_DBG.edgeTopology && stationCoverMesh) {
-                _DBG.edgeTopologyResult = edgeTopology(stationCoverMesh);
-            }
-            RB.total = +(performance.now() - RB.t0).toFixed(1);
-            // the mesh's scale already carries the zoom it was captured at, so
-            // the draw multiplies by the RATIO rather than by the zoom itself
-            if (resident) {
-                const capFr = viewSpanOf(renderer);
-                resident.capCentre = [currentModelCenter[0], currentModelCenter[1], currentModelCenter[2]];
-                resident.capHalf = { x: capFr.half.x, y: capFr.half.y };
-                resident.capW = displayWidth;
-                resident.capH = displayHeight;
-            }
-            // THE DRAWN POSITIONS, in model space. Everything on top of the
-            // canvas - the selection halo, the sequence hover, click-picking -
-            // reads renderer.screenX/screenY, and the 2D pass fills them at the
-            // END of a render that the GPU path no longer runs every frame. So
-            // the positions are captured once and re-projected per frame, which
-            // is exactly what that tail does.
-            // a diagnostic, and the one that matters: zero here means the
-            // overlay has nothing to project and will silently go stale
-            _DBG.gpuPosCount = pos ? pos.length : 0;
-            appPos = modelPositions(pos);
-            setAppState(sig, renderer);
-            residentPluginKey = pluginNow;
-            // ...and what the mesh's TOPOLOGY was, which is what the trajectory
-            // fast path above compares against. Recorded here and nowhere else:
-            // this is the only place a mesh is actually built.
-            appTopoSig = topoSig;
-            // CAN THIS MESH BE REPAINTED AT ALL? Only if every face knows which
-            // slot of `colors` it took. A prim whose colour did NOT come from
-            // the palette - an ss-mode colour, or any per-residue override,
-            // which is what a SELECTION is - reports ciPalette false and
-            // carries a baked colour instead. Recolouring such a mesh changes
-            // nothing, which is exactly how selecting a residue stopped
-            // showing: the ribbon kept the colour it was captured with. Where
-            // the palette is incomplete a colour change rebuilds instead.
-            // 🔴 AND THE STATION TABLE IS REBUILT WITH THE MESH. Without this
-            // the path can only ever be installed by hand: a rebuild marks the
-            // table stale and nothing puts it back, so the first frame that
-            // needs one falls back for good. Costs a second capture, on the
-            // path that was already the slow one - and there are none of those
-            // in a trajectory once the topology holds.
-            if (stationDraw && stationFillRows) {
-                // ...from the mesh this frame already built where there is one.
-                // It came from the same prims the rebuild above just used - the
-                // capture is shared through heldCapture - so it describes this
-                // frame's faces, which is exactly what the table has to
-                // describe. Only a frame that never tried the fast path
-                // captures here.
-                const sm = stationMeshThisFrame
-                    || stationMeshNow(renderer, displayWidth, displayHeight, colors);
-                if (sm) installStations(sm, stationFillRows);
-                // INVARIANT: AND THE RIBBON'S SHARE OF THE DEPTH RANGE IS RETAKEN FROM THE TABLE, because that is where every LATER frame takes it from.
-                // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6644-and-the-ribbon-s-share-of-th
-                if (sm && resident && residentStations && residentStations.count > 0
-                    && resident.centroids
-                    && resident.centroids.length >= residentStations.count * 3) {
-                    const sr = stationBoundsInto(sm, resident.centroids,
-                        residentStations.count);
-                    if (sr > 0) {
-                        const radius = Math.max(sr, resident.tailRad || 0);
-                        resident.zMin = -radius;
-                        resident.zMax = radius;
-                        resident.rad = radius;
-                        invalidateShadeRange(false);
-                    }
-                }
-            }
-            appPalComplete = paletteComplete !== false;
-            appPalSig = palSigOf(renderer, colors);
-            // ...reported, because it decides whether a colour change is an
-            // upload or a rebuild, and one baked face out of a hundred
-            // thousand is the difference. tests/gpu_recolour.py reads it.
-            if (typeof window !== 'undefined') {
-                _DBG.palComplete = appPalComplete;
-                // ...and the signature itself, so a probe can say WHICH term
-                // moved rather than that something did. Same trick __topoMoved
-                // plays for the topology key.
-                _DBG.lastSig = sig;
-            }
-        } else {
-            // Ensure current owner's palette source, residue map, params, and size are always active on same-sig or station hits.
-            syncActiveOwnerBindings(renderer, fastSnap, displayWidth, displayHeight, prmGetter, sig);
-            syncedOwner = true;
-            // A COLOUR CHANGE IS AN UPLOAD, not a rebuild - three texels per
-            // segment against a mesh that never moves.
-            const key = fastSnap ? fastSnap.colourKey : colourKeyOf(colors);
-            const wantPalSig = fastSnap ? fastSnap.palSig : palSigOf(renderer, colors);
-            if (key !== appColourKey || wantPalSig !== appPalSig) {
-                appColors = colors;
-                appColourKey = key;
-                if (appPalComplete) {
-                    recolour();
-                    appPalSig = wantPalSig;
-                } else {
-                    setAppState(null);
-                    appPalSig = '';
-                    return renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose);
-                }
-            } else if (colors !== appColors) {
-                appColors = colors;
-            }
-        }
-        if (!resident) return false;
-        if (!syncedOwner) {
-            syncActiveOwnerBindings(renderer, fastSnap, displayWidth, displayHeight, prmGetter, sig);
-        }
-        if (!fastSnap) {
-            recordGpuSnap(renderer, w, h, colors, sigBody, sig, appPalSig, appColourKey, currentModelCenter);
-        }
-        const fr = viewSpanOf(renderer, !stationDraw);
-        const capC = resident.capCentre || currentModelCenter;
-        const ignoreCapCanvas = (typeof window !== 'undefined' && _DBG.ignoreCapCanvas);
-        const capCanvasW = ignoreCapCanvas ? displayWidth : (resident.capW || displayWidth);
-        const capCanvasH = ignoreCapCanvas ? displayHeight : (resident.capH || displayHeight);
-        _viewShiftScratch[0] = capC[0] - fr.centre[0];
-        _viewShiftScratch[1] = capC[1] - fr.centre[1];
-        _viewShiftScratch[2] = capC[2] - fr.centre[2];
-        setViewTransform(spanFit(displayWidth, displayHeight, fr.half)
-            / spanFit(capCanvasW, capCanvasH, resident.capHalf || fr.half),
-            _viewShiftScratch);
-        // ...and tell the renderer what the picture is actually drawn at. A pan
-        // converts its drag from pixels to Angstrom with this, and on a GPU
-        // frame the 2D block that normally sets it never runs - so without this
-        // a pan after an Orient moves by the wrong amount. The tube GPU path
-        // sets it for the same reason (core/mol.js).
-        renderer._viewScale = drawScale() / pixelRatio;
-        // THE CARTOON'S OWN OCCLUSION, when it is asked for. GPU only, and off
-        // OFF UNTIL ASKED FOR, renderer.cartoonAO === true. It works and it is
-        // calibrated (see CARTOON_AO_DENSITY), but it is a look being invented
-        // rather than a pass being ported: the 2D cartoon has no occlusion, so
-        // with it on by default the GPU switch would change the drawing.
-        //
-        // Its two constants are not the tube's. Density is the areal weight of
-        // the kernel and a ribbon covers far more Angstrom per drawn thing than
-        // a tube does; the self-bias is what stops a surface shading itself, so
-        // for a slab it is about half the thickness rather than a tube radius -
-        // with a floor, because the ribbon preset's thickness is 0.
-        const rawWantAO = renderer.cartoonAO === true
-            && renderer.shadowEnabled !== false
-            // ...and never in a composed frame: see the tube's copy of this
-            && !(compose && compose.z);
-        const coarseAO = rawWantAO && isMotionCoarse(renderer, ctx, compose);
-        const wantAO = rawWantAO && !coarseAO;
-        if (coarseAO) {
-            aoSkipsMotion++;
-            renderer._needsAOSettle = true;
-            if (typeof renderer._scheduleAOSettle === 'function') renderer._scheduleAOSettle();
-        } else if (wantAO) {
-            aoPasses++;
-            renderer._needsAOSettle = false;
-        }
-        let aoOpts = null;
-        if (wantAO) {
-            aoOpts = _aoOptsScratch;
-            aoOpts.scale = drawScale();
-            aoOpts.strength = typeof renderer.shadowStrength === 'number' ? renderer.shadowStrength : 0.5;
-            aoOpts.intensity = typeof renderer.shadowIntensity === 'number' ? renderer.shadowIntensity : 0.95;
-            aoOpts.density = typeof renderer.cartoonAODensity === 'number' ? renderer.cartoonAODensity : CARTOON_AO_DENSITY;
-            aoOpts.selfBias = typeof renderer.cartoonAOSelfBias === 'number'
-                ? renderer.cartoonAOSelfBias
-                : Math.max(0.8, (renderer.cartoonThickness || 0) * 0.5 + 0.5);
-            aoOpts.amount = typeof renderer.cartoonAOAmount === 'number' ? renderer.cartoonAOAmount : CARTOON_AO_AMOUNT;
-        }
-        // GHOSTED RESIDUES, WRITTEN INTO THE TEXTURE THE MESH IS ALREADY
-        // TESTED AGAINST. Here rather than where the opacity is SET, because
-        // the texture belongs to the mesh: ensureVisTexture fills it solid
-        // whenever the structure's size changes, so a fade set before a
-        // rebuild would be quietly undone. Applying it on the frame, against a
-        // stamp, costs one comparison when nothing has moved.
-        applyResidueOpacity(renderer);
-        prm.renderer = renderer;
-        const layers = (typeof window !== 'undefined') ? window.py2dmolLayers : null;
-        const layersActive = !!(layers && typeof layers.hasActiveLayers === 'function' && layers.hasActiveLayers(renderer));
-        const voVisible = !(targetInfo.mode === 'viewport-overlay' && !targetInfo.visible);
-        if (voVisible) {
-            const frCur = viewSpanOf(renderer, !stationDraw);
-            setClipPlanes(renderer._viewSpaceClipPlanes ? renderer._viewSpaceClipPlanes(frCur.centre, currentRot()) : null);
-            layerTargetFbo = layersActive ? layers.beginSceneTarget(activeW, activeH, renderer, compose, clipPlanesMeta) : null;
-            if (layersActive) {
-                _layerZPadLayers = layers; _layerZPadRenderer = renderer; _layerZPadCentre = frCur.centre;
-                prm.layerZPad = _layerZPadFn;
-            } else {
-                prm.layerZPad = null;
-            }
-            try {
-                drawResident(appCv, prm, aoOpts);
-                if (layersActive && !(compose && compose.deferPresent)) {
-                    layers.compositeAndPresent(renderer, _fillLayerPassInput(
-                        layerTargetFbo, activeW, activeH, activeVX, activeVY,
-                        displayWidth, displayHeight, currentRot(), drawScale(), frCur.centre,
-                        isPersp(), focalLength(), activeZRange, clearAlpha, PAPER,
-                        clipNear, clipFar, clipFade, clipPlanesMeta
-                    ));
-                }
-            } finally {
-                layerTargetFbo = null;
-                prm.layerZPad = null;
-                _layerZPadLayers = null; _layerZPadRenderer = null; _layerZPadCentre = null;
-                _layerPassInput.rot = null; _layerPassInput.centre = null; _layerPassInput.zRange = null; _layerPassInput.clipPlanes = null;
-            }
-        }
-        if (!compose) renderer._pickPending = null;
-        renderer._appPickPending = voVisible ? captureAppProjection(renderer, displayWidth, displayHeight) : null;
-        // ...and onto the canvas the app owns, under whatever transform it is
-        // holding, which is why this saves and restores it - or, presenting
-        // directly, the layer is placed under that canvas and nothing is copied.
-        finishRenderTarget(renderer, ctx, compose, targetInfo);
-        if (renderer && rendererFailCount.has(renderer)) rendererFailCount.delete(renderer);
-        return true;
-    } catch (err) {
-        // A FAILURE HERE FALLS BACK, it does not break the viewer. The 2D path
-        // is still complete and still correct; the GPU is an accelerator.
-        if (window.console) window.console.warn('cartoon GPU path unavailable:', err);
-        _DBG.gpuLastError = String((err && err.message) || err);
-        const contextLost = !gl || (typeof gl.isContextLost === 'function' && gl.isContextLost());
-        if (contextLost) {
-            releaseViewportOverlay();
-            releaseDirect();
-            setAppState(null);
-            clearResident();
-            clearGL();
-            if (appCv && appCv.parentNode) appCv.parentNode.removeChild(appCv);
-            appCv = null;
-        } else {
-            if (renderer) rendererFailCount.set(renderer, (rendererFailCount.get(renderer) || 0) + 1);
-            try {
-                gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-                gl.disable(gl.SCISSOR_TEST);
-            } catch (_) {}
-            activeClip = false;
-            layerTargetFbo = null;
-        }
-        return false;
-    }
-}
 
 /* ------------------------------------------------- the tube instance buffer
  * One instance per drawn segment: its two ends in MODEL space, its radius in
@@ -6244,21 +1300,6 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
  * members is about half a millisecond, once.
  */
 const visDigests = new WeakMap();
-function setKeyOf(set) {
-    if (!set) return 'all';
-    let d = visDigests.get(set);
-    if (d === undefined) {
-        let a = set.size >>> 0;
-        let b = 2166136261 >>> 0;
-        for (const i of set) {
-            a = (a + Math.imul(i | 0, 2654435761)) >>> 0;
-            b = (b ^ (i | 0)) >>> 0;
-        }
-        d = 'v' + set.size + ':' + a.toString(36) + ':' + b.toString(36);
-        visDigests.set(set, d);
-    }
-    return d;
-}
 /* WHAT A COLOUR ARRAY CONTAINS, cached against the array.
  *
  * The tube's instances carry their own colours, so a recolour is a rebuild -
@@ -6270,35 +1311,6 @@ function setKeyOf(set) {
  * hashing it per frame 9 ms of a 20 ms frame at 320,000 positions.
  */
 const colourDigests = new WeakMap();
-function colourKeyOf(colors, renderer) {
-    if (!colors || !colors.length) return 'nocol';
-    const ends = (renderer && typeof renderer._tubeEndpointColors === 'function')
-        ? renderer._tubeEndpointColors(colors) : null;
-    const digestKey = ends || colors;
-    let d = colourDigests.get(digestKey);
-    if (d === undefined) {
-        const halves = ends ? null : (colors.halves || null);
-        let a = colors.length >>> 0;
-        const mixC = (c) => {
-            if (!c) { a = (a * 31 + 7) >>> 0; return; }
-            a = (Math.imul(a, 16777619) ^ (((c.r | 0) << 16) | ((c.g | 0) << 8) | (c.b | 0))) >>> 0;
-        };
-        for (let i = 0; i < colors.length; i++) {
-            const c = colors[i];
-            mixC(c);
-            if (ends) {
-                mixC(ends.near[i]);
-                mixC(ends.far[i]);
-            } else if (halves && halves[i]) {
-                mixC(halves[i].a);
-                mixC(halves[i].b);
-            }
-        }
-        d = 'c' + colors.length + ':' + a.toString(36);
-        colourDigests.set(digestKey, d);
-    }
-    return d;
-}
 // GPU tube builder, cache, and render path moved to src/cartoon/paintgl_tube.js.
 
 /* ------------------------------------------------------ direct presentation
@@ -6335,6 +1347,526 @@ function colourKeyOf(colors, renderer) {
  * screenFrame, which core/mol.js calls around every screen frame.
  */
 // Direct presentation, directGroups, and Viewport Overlay live in src/cartoon/paintgl_direct.js.
+const _H = {
+    get APP_SHRINK_FRAMES() { return APP_SHRINK_FRAMES; },
+    get CARTOON_AO_AMOUNT() { return CARTOON_AO_AMOUNT; },
+    get CARTOON_AO_DENSITY() { return CARTOON_AO_DENSITY; },
+    get EDGE_BYTES() { return EDGE_BYTES; },
+    get ED_FLOATS() { return ED_FLOATS; },
+    get ED_SRC() { return ED_SRC; },
+    get EMPTY_FILL() { return EMPTY_FILL; },
+    get FBLUR() { return FBLUR; },
+    get FILL_BYTES() { return FILL_BYTES; },
+    get FILL_PAL_AT() { return FILL_PAL_AT; },
+    get FILL_STRIDE() { return FILL_STRIDE; },
+    get FS() { return FS; },
+    get FSAO() { return FSAO; },
+    get FSCOPY() { return FSCOPY; },
+    get FSINK() { return FSINK; },
+    get FSINK_CLEAN() { return FSINK_CLEAN; },
+    get FSTUBE() { return FSTUBE; },
+    get FS_CLEAN() { return FS_CLEAN; },
+    get GPU_RENDERER_FAIL_LIMIT() { return GPU_RENDERER_FAIL_LIMIT; },
+    get GPU_RIBBON_THICK() { return GPU_RIBBON_THICK; },
+    get GPU_RICH_HELIX_TH() { return GPU_RICH_HELIX_TH; },
+    get HANDOFF_TOL() { return HANDOFF_TOL; },
+    get INK_BASE() { return INK_BASE; },
+    get MESH_KEEP_MAX_BYTES() { return MESH_KEEP_MAX_BYTES; },
+    get P3_ATTR_NAMES() { return P3_ATTR_NAMES; },
+    get P3_ATTR_OFFS() { return P3_ATTR_OFFS; },
+    get PAPER() { return PAPER; },
+    get PERSPECTIVE_MAX_MULT() { return PERSPECTIVE_MAX_MULT; },
+    get PERSPECTIVE_MIN_MULT() { return PERSPECTIVE_MIN_MULT; },
+    get PINK_ATTR_NAMES() { return PINK_ATTR_NAMES; },
+    get SPIN_BUDGET_MS() { return SPIN_BUDGET_MS; },
+    get SPIN_DAMP() { return SPIN_DAMP; },
+    get SPIN_SMOOTH() { return SPIN_SMOOTH; },
+    get SPIN_STEP() { return SPIN_STEP; },
+    get SPIN_STOP() { return SPIN_STOP; },
+    get STATION_ROW() { return STATION_ROW; },
+    get STATION_TRY_LIMIT() { return STATION_TRY_LIMIT; },
+    get STD_DEV_MULT() { return STD_DEV_MULT; },
+    get UNIFORM_SETTERS() { return UNIFORM_SETTERS; },
+    get UNIFORM_ZERO() { return UNIFORM_ZERO; },
+    get VS() { return VS; },
+    get VS3D_PACKED() { return VS3D_PACKED; },
+    get VS3D_STATIONS() { return VS3D_STATIONS; },
+    get VSINK_PACKED() { return VSINK_PACKED; },
+    get VSQUAD() { return VSQUAD; },
+    get VSTUBE() { return VSTUBE; },
+    get _DBG() { return _DBG; },
+    get _DIRECT() { return _DIRECT; },
+    get _STATIONS() { return _STATIONS; },
+    get _TUBE() { return _TUBE; },
+    get _aoOptsScratch() { return _aoOptsScratch; },
+    get _clipPlaneMetaPool() { return _clipPlaneMetaPool; },
+    get _deferVisAllocToApply() { return _deferVisAllocToApply; }, set _deferVisAllocToApply(v) { _deferVisAllocToApply = v; },
+    get _gpuRibCap() { return _gpuRibCap; },
+    get _layerClipScratch() { return _layerClipScratch; },
+    get _layerPassInput() { return _layerPassInput; },
+    get _layerZPadCentre() { return _layerZPadCentre; }, set _layerZPadCentre(v) { _layerZPadCentre = v; },
+    get _layerZPadLayers() { return _layerZPadLayers; }, set _layerZPadLayers(v) { _layerZPadLayers = v; },
+    get _layerZPadRenderer() { return _layerZPadRenderer; }, set _layerZPadRenderer(v) { _layerZPadRenderer = v; },
+    get _modelCenterScratch() { return _modelCenterScratch; },
+    get _ribHashFromCollector() { return _ribHashFromCollector; },
+    get _unpackEdgeRows() { return _unpackEdgeRows; },
+    get _unpackFillRows() { return _unpackFillRows; },
+    get _viewShiftScratch() { return _viewShiftScratch; },
+    get _viewSpanSlowScratch() { return _viewSpanSlowScratch; },
+    get aLocCache() { return aLocCache; },
+    get activateStations() { return activateStations; },
+    get activeCacheEntry() { return activeCacheEntry; }, set activeCacheEntry(v) { activeCacheEntry = v; },
+    get activeClip() { return activeClip; }, set activeClip(v) { activeClip = v; },
+    get activeFences() { return activeFences; },
+    get activeH() { return activeH; }, set activeH(v) { activeH = v; },
+    get activeScH() { return activeScH; },
+    get activeScW() { return activeScW; },
+    get activeScX() { return activeScX; },
+    get activeScY() { return activeScY; },
+    get activeTubeEntry() { return activeTubeEntry; }, set activeTubeEntry(v) { activeTubeEntry = v; },
+    get activeVX() { return activeVX; }, set activeVX(v) { activeVX = v; },
+    get activeVY() { return activeVY; }, set activeVY(v) { activeVY = v; },
+    get activeW() { return activeW; }, set activeW(v) { activeW = v; },
+    get activeZRange() { return activeZRange; }, set activeZRange(v) { activeZRange = v; },
+    get aoFbo() { return aoFbo; }, set aoFbo(v) { aoFbo = v; },
+    get aoFbo2() { return aoFbo2; }, set aoFbo2(v) { aoFbo2 = v; },
+    get aoLocs() { return aoLocs; }, set aoLocs(v) { aoLocs = v; },
+    get aoPasses() { return aoPasses; }, set aoPasses(v) { aoPasses = v; },
+    get aoSkipsMotion() { return aoSkipsMotion; }, set aoSkipsMotion(v) { aoSkipsMotion = v; },
+    get aoTex() { return aoTex; }, set aoTex(v) { aoTex = v; },
+    get aoTex2() { return aoTex2; }, set aoTex2(v) { aoTex2 = v; },
+    get appColors() { return appColors; }, set appColors(v) { appColors = v; },
+    get appColourKey() { return appColourKey; }, set appColourKey(v) { appColourKey = v; },
+    get appCv() { return appCv; }, set appCv(v) { appCv = v; },
+    get appOwner() { return appOwner; }, set appOwner(v) { appOwner = v; },
+    get appPalComplete() { return appPalComplete; }, set appPalComplete(v) { appPalComplete = v; },
+    get appPalSig() { return appPalSig; }, set appPalSig(v) { appPalSig = v; },
+    get appPos() { return appPos; }, set appPos(v) { appPos = v; },
+    get appResized() { return appResized; }, set appResized(v) { appResized = v; },
+    get appResizes() { return appResizes; }, set appResizes(v) { appResizes = v; },
+    get appShrinkFrames() { return appShrinkFrames; }, set appShrinkFrames(v) { appShrinkFrames = v; },
+    get appShrinkMaxH() { return appShrinkMaxH; }, set appShrinkMaxH(v) { appShrinkMaxH = v; },
+    get appShrinkMaxW() { return appShrinkMaxW; }, set appShrinkMaxW(v) { appShrinkMaxW = v; },
+    get appSig() { return appSig; },
+    get appTopoSig() { return appTopoSig; }, set appTopoSig(v) { appTopoSig = v; },
+    get availCache() { return availCache; }, set availCache(v) { availCache = v; },
+    available,
+    get boundPaperTex() { return boundPaperTex; }, set boundPaperTex(v) { boundPaperTex = v; },
+    get buf() { return buf; }, set buf(v) { buf = v; },
+    get buf3() { return buf3; }, set buf3(v) { buf3 = v; },
+    get bufInk() { return bufInk; }, set bufInk(v) { bufInk = v; },
+    get bufTube() { return bufTube; }, set bufTube(v) { bufTube = v; },
+    get bufVaoMap() { return bufVaoMap; },
+    get buildMeshPart() { return buildMeshPart; },
+    get buildRibbonMeshFromCollector() { return buildRibbonMeshFromCollector; },
+    get cTex() { return cTex; }, set cTex(v) { cTex = v; },
+    get cachedMeshRefs() { return cachedMeshRefs; },
+    get cachedTubeRefs() { return cachedTubeRefs; },
+    get canPresent() { return canPresent; },
+    get capH() { return capH; },
+    get capInstances() { return capInstances; },
+    get capW() { return capW; },
+    get cleanProgsFailed() { return cleanProgsFailed; }, set cleanProgsFailed(v) { cleanProgsFailed = v; },
+    get clearAlpha() { return clearAlpha; },
+    clearGL,
+    clearResident,
+    get clearResidentStations() { return clearResidentStations; },
+    clearToPaper,
+    get clipFade() { return clipFade; }, set clipFade(v) { clipFade = v; },
+    get clipFar() { return clipFar; }, set clipFar(v) { clipFar = v; },
+    get clipNear() { return clipNear; }, set clipNear(v) { clipNear = v; },
+    get clipPlaneCount() { return clipPlaneCount; }, set clipPlaneCount(v) { clipPlaneCount = v; },
+    get clipPlanesArr() { return clipPlanesArr; },
+    get clipPlanesMeta() { return clipPlanesMeta; },
+    get colourDigests() { return colourDigests; },
+    get commonULocCache() { return commonULocCache; },
+    get composeKeepFrame() { return composeKeepFrame; }, set composeKeepFrame(v) { composeKeepFrame = v; },
+    get composeZ() { return composeZ; }, set composeZ(v) { composeZ = v; },
+    get currentCapCentre() { return currentCapCentre; }, set currentCapCentre(v) { currentCapCentre = v; },
+    get currentModelCenter() { return currentModelCenter; }, set currentModelCenter(v) { currentModelCenter = v; },
+    get currentRot() { return currentRot; },
+    get defaultParams() { return defaultParams; },
+    get defaultSolidVisData() { return defaultSolidVisData; }, set defaultSolidVisData(v) { defaultSolidVisData = v; },
+    get defaultSolidVisTex() { return defaultSolidVisTex; }, set defaultSolidVisTex(v) { defaultSolidVisTex = v; },
+    get deferredProgChecks() { return deferredProgChecks; }, set deferredProgChecks(v) { deferredProgChecks = v; },
+    get drawScale() { return drawScale; },
+    get edgeCount() { return edgeCount; }, set edgeCount(v) { edgeCount = v; },
+    get edgeRichPreset() { return edgeRichPreset; }, set edgeRichPreset(v) { edgeRichPreset = v; },
+    get edgeTopology() { return edgeTopology; },
+    get ensureOcc() { return ensureOcc; },
+    get evictTubeCache() { return evictTubeCache; },
+    get facesOf() { return facesOf; },
+    get finishRenderTarget() { return finishRenderTarget; },
+    get flOverride() { return flOverride; }, set flOverride(v) { flOverride = v; },
+    get gFbo() { return gFbo; }, set gFbo(v) { gFbo = v; },
+    get gl() { return gl; }, set gl(v) { gl = v; },
+    get glEpoch() { return glEpoch; }, set glEpoch(v) { glEpoch = v; },
+    get glRotX() { return glRotX; },
+    get glRotY() { return glRotY; },
+    get groupFrames() { return groupFrames; }, set groupFrames(v) { groupFrames = v; },
+    get heldCapture() { return heldCapture; }, set heldCapture(v) { heldCapture = v; },
+    get hullBudgetResetMs() { return hullBudgetResetMs; }, set hullBudgetResetMs(v) { hullBudgetResetMs = v; },
+    get hullBuildBudget() { return hullBuildBudget; }, set hullBuildBudget(v) { hullBuildBudget = v; },
+    get installStations() { return installStations; },
+    get isPersp() { return isPersp; },
+    get keepArrays() { return keepArrays; }, set keepArrays(v) { keepArrays = v; },
+    get lastEdgeBytes() { return lastEdgeBytes; }, set lastEdgeBytes(v) { lastEdgeBytes = v; },
+    get lastEdges() { return lastEdges; }, set lastEdges(v) { lastEdges = v; },
+    get lastFill() { return lastFill; }, set lastFill(v) { lastFill = v; },
+    get lastFillBytes() { return lastFillBytes; }, set lastFillBytes(v) { lastFillBytes = v; },
+    get lastGroupFrameToken() { return lastGroupFrameToken; }, set lastGroupFrameToken(v) { lastGroupFrameToken = v; },
+    get lastStationUpdate() { return lastStationUpdate; },
+    get lastStickRefresh() { return lastStickRefresh; }, set lastStickRefresh(v) { lastStickRefresh = v; },
+    get layerTargetFbo() { return layerTargetFbo; }, set layerTargetFbo(v) { layerTargetFbo = v; },
+    get leaveDirectGroup() { return leaveDirectGroup; },
+    get leaveViewportOverlay() { return leaveViewportOverlay; },
+    get len3() { return len3; },
+    get liveGLHandles() { return liveGLHandles; },
+    get liveOwnersCached() { return liveOwnersCached; }, set liveOwnersCached(v) { liveOwnersCached = v; },
+    get liveOwnersVoSize() { return liveOwnersVoSize; }, set liveOwnersVoSize(v) { liveOwnersVoSize = v; },
+    get locCol() { return locCol; }, set locCol(v) { locCol = v; },
+    get locPos() { return locPos; }, set locPos(v) { locPos = v; },
+    get locZ() { return locZ; }, set locZ(v) { locZ = v; },
+    get matMul() { return matMul; },
+    get matT() { return matT; },
+    get maxBackingCache() { return maxBackingCache; }, set maxBackingCache(v) { maxBackingCache = v; },
+    get meshCache() { return meshCache; },
+    get meshCacheBytesTotal() { return meshCacheBytesTotal; }, set meshCacheBytesTotal(v) { meshCacheBytesTotal = v; },
+    get meshCacheMaxBytes() { return meshCacheMaxBytes; }, set meshCacheMaxBytes(v) { meshCacheMaxBytes = v; },
+    get meshCacheMaxEntries() { return meshCacheMaxEntries; }, set meshCacheMaxEntries(v) { meshCacheMaxEntries = v; },
+    get meshCacheUserCap() { return meshCacheUserCap; }, set meshCacheUserCap(v) { meshCacheUserCap = v; },
+    modelPositions,
+    nullCtx,
+    objIdOf,
+    get occExtChecked() { return occExtChecked; }, set occExtChecked(v) { occExtChecked = v; },
+    get occH() { return occH; }, set occH(v) { occH = v; },
+    get occOk() { return occOk; }, set occOk(v) { occOk = v; },
+    get occShrinkFrames() { return occShrinkFrames; }, set occShrinkFrames(v) { occShrinkFrames = v; },
+    get occShrinkMaxH() { return occShrinkMaxH; }, set occShrinkMaxH(v) { occShrinkMaxH = v; },
+    get occShrinkMaxW() { return occShrinkMaxW; }, set occShrinkMaxW(v) { occShrinkMaxW = v; },
+    get occTexH() { return occTexH; },
+    get occTexW() { return occTexW; },
+    get occW() { return occW; }, set occW(v) { occW = v; },
+    get orthoVal() { return orthoVal; },
+    get otherPart() { return otherPart; }, set otherPart(v) { otherPart = v; },
+    get p3ALocCache() { return p3ALocCache; },
+    get pDrawULocCache() { return pDrawULocCache; },
+    get pInkALocCache() { return pInkALocCache; },
+    get palH() { return palH; }, set palH(v) { palH = v; },
+    get palScratch() { return palScratch; }, set palScratch(v) { palScratch = v; },
+    palSigOf,
+    get palTex() { return palTex; }, set palTex(v) { palTex = v; },
+    get palW() { return palW; }, set palW(v) { palW = v; },
+    get paletteSource() { return paletteSource; },
+    get paperCache() { return paperCache; },
+    get paperTex() { return paperTex; }, set paperTex(v) { paperTex = v; },
+    get pendingExportRestore() { return pendingExportRestore; }, set pendingExportRestore(v) { pendingExportRestore = v; },
+    get pixelRatio() { return pixelRatio; },
+    get prepareRenderTarget() { return prepareRenderTarget; },
+    get prog() { return prog; }, set prog(v) { prog = v; },
+    get prog3() { return prog3; }, set prog3(v) { prog3 = v; },
+    get prog3Clean() { return prog3Clean; }, set prog3Clean(v) { prog3Clean = v; },
+    get progAO() { return progAO; }, set progAO(v) { progAO = v; },
+    get progBlur() { return progBlur; }, set progBlur(v) { progBlur = v; },
+    get progCopy() { return progCopy; }, set progCopy(v) { progCopy = v; },
+    get progInk() { return progInk; }, set progInk(v) { progInk = v; },
+    get progInkClean() { return progInkClean; }, set progInkClean(v) { progInkClean = v; },
+    get progStations() { return progStations; }, set progStations(v) { progStations = v; },
+    get progTube() { return progTube; }, set progTube(v) { progTube = v; },
+    get projectCalls() { return projectCalls; }, set projectCalls(v) { projectCalls = v; },
+    get projectMarkCalls() { return projectMarkCalls; }, set projectMarkCalls(v) { projectMarkCalls = v; },
+    get quadIdx() { return quadIdx; }, set quadIdx(v) { quadIdx = v; },
+    recolour,
+    get refreshSticksFrom() { return refreshSticksFrom; },
+    get releaseDirect() { return releaseDirect; },
+    get releaseViewportOverlay() { return releaseViewportOverlay; },
+    get rendererFailCount() { return rendererFailCount; },
+    get rendererVisSlots() { return rendererVisSlots; },
+    get resMap() { return resMap; },
+    get resident() { return resident; }, set resident(v) { resident = v; },
+    get residentEdges() { return residentEdges; }, set residentEdges(v) { residentEdges = v; },
+    get residentHasContacts() { return residentHasContacts; }, set residentHasContacts(v) { residentHasContacts = v; },
+    get residentPartSpans() { return residentPartSpans; }, set residentPartSpans(v) { residentPartSpans = v; },
+    get residentPluginKey() { return residentPluginKey; }, set residentPluginKey(v) { residentPluginKey = v; },
+    get residentStationedSide() { return residentStationedSide; }, set residentStationedSide(v) { residentStationedSide = v; },
+    get residentStations() { return residentStations; }, set residentStations(v) { residentStations = v; },
+    get restoreExportTarget() { return restoreExportTarget; },
+    get ribbonPart() { return ribbonPart; }, set ribbonPart(v) { ribbonPart = v; },
+    get rotMat3() { return rotMat3; },
+    get rotYawPitch() { return rotYawPitch; },
+    get sceneStdDev() { return sceneStdDev; },
+    setAppState,
+    setCapturing,
+    setClearAlpha,
+    setDefaultParams,
+    setOrtho,
+    setPaletteSource,
+    setPaper,
+    setPixelRatio,
+    setResidueMap,
+    setRot,
+    setSize,
+    get setStationDraw() { return setStationDraw; },
+    setStdDev,
+    get setTimerOn() { return setTimerOn; },
+    get shiftZ() { return shiftZ; },
+    get showRibbon() { return showRibbon; }, set showRibbon(v) { showRibbon = v; },
+    get showSticks() { return showSticks; }, set showSticks(v) { showSticks = v; },
+    get softwareGL() { return softwareGL; }, set softwareGL(v) { softwareGL = v; },
+    get softwareGLChecked() { return softwareGLChecked; }, set softwareGLChecked(v) { softwareGLChecked = v; },
+    get spareMesh() { return spareMesh; }, set spareMesh(v) { spareMesh = v; },
+    get spareTube() { return spareTube; }, set spareTube(v) { spareTube = v; },
+    get spinRAF() { return spinRAF; }, set spinRAF(v) { spinRAF = v; },
+    get spinX() { return spinX; }, set spinX(v) { spinX = v; },
+    get spinY() { return spinY; }, set spinY(v) { spinY = v; },
+    get srCache() { return srCache; }, set srCache(v) { srCache = v; },
+    get srKey() { return srKey; }, set srKey(v) { srKey = v; },
+    get standaloneVisData() { return standaloneVisData; }, set standaloneVisData(v) { standaloneVisData = v; },
+    get standaloneVisH() { return standaloneVisH; }, set standaloneVisH(v) { standaloneVisH = v; },
+    get standaloneVisTex() { return standaloneVisTex; }, set standaloneVisTex(v) { standaloneVisTex = v; },
+    get standaloneVisW() { return standaloneVisW; }, set standaloneVisW(v) { standaloneVisW = v; },
+    get stationAuto() { return stationAuto; }, set stationAuto(v) { stationAuto = v; },
+    get stationBoundsInto() { return stationBoundsInto; },
+    get stationCoverCount() { return stationCoverCount; }, set stationCoverCount(v) { stationCoverCount = v; },
+    get stationCoverMesh() { return stationCoverMesh; }, set stationCoverMesh(v) { stationCoverMesh = v; },
+    get stationDecline() { return stationDecline; }, set stationDecline(v) { stationDecline = v; },
+    get stationDraw() { return stationDraw; },
+    get stationEverFast() { return stationEverFast; }, set stationEverFast(v) { stationEverFast = v; },
+    get stationFillFaces() { return stationFillFaces; }, set stationFillFaces(v) { stationFillFaces = v; },
+    get stationFillRows() { return stationFillRows; }, set stationFillRows(v) { stationFillRows = v; },
+    get stationGaveUpFor() { return stationGaveUpFor; }, set stationGaveUpFor(v) { stationGaveUpFor = v; },
+    get stationLinkError() { return stationLinkError; }, set stationLinkError(v) { stationLinkError = v; },
+    get stationMeshFrom() { return stationMeshFrom; },
+    get stationMeshNow() { return stationMeshNow; },
+    get stationProgAttempted() { return stationProgAttempted; }, set stationProgAttempted(v) { stationProgAttempted = v; },
+    get stationRefusal() { return stationRefusal; }, set stationRefusal(v) { stationRefusal = v; },
+    get stationSplicePlan() { return stationSplicePlan; },
+    get stationTries() { return stationTries; }, set stationTries(v) { stationTries = v; },
+    get stationsMatch() { return stationsMatch; },
+    get stationsSnapshot() { return stationsSnapshot; },
+    get swAaDropped() { return swAaDropped; }, set swAaDropped(v) { swAaDropped = v; },
+    get syncDirectGroupSurface() { return syncDirectGroupSurface; },
+    get tmCollect() { return tmCollect; },
+    get tmEnd() { return tmEnd; },
+    get tmStart() { return tmStart; },
+    get toneOf() { return toneOf; },
+    get tubeCache() { return tubeCache; },
+    get tubeCacheBytesTotal() { return tubeCacheBytesTotal; }, set tubeCacheBytesTotal(v) { tubeCacheBytesTotal = v; },
+    get tubeCount() { return tubeCount; }, set tubeCount(v) { tubeCount = v; },
+    get tubeLive() { return tubeLive; }, set tubeLive(v) { tubeLive = v; },
+    get tubeOwner() { return tubeOwner; }, set tubeOwner(v) { tubeOwner = v; },
+    get tubeSig() { return tubeSig; }, set tubeSig(v) { tubeSig = v; },
+    get uLocCache() { return uLocCache; },
+    get uniformShadow() { return uniformShadow; },
+    get updateStations() { return updateStations; },
+    get viewRot() { return viewRot; }, set viewRot(v) { viewRot = v; },
+    get viewScaleMul() { return viewScaleMul; }, set viewScaleMul(v) { viewScaleMul = v; },
+    get viewShift() { return viewShift; }, set viewShift(v) { viewShift = v; },
+    get viewZoom() { return viewZoom; }, set viewZoom(v) { viewZoom = v; },
+    get visData() { return visData; }, set visData(v) { visData = v; },
+    get visDigests() { return visDigests; },
+    get visH() { return visH; }, set visH(v) { visH = v; },
+    get visSlotCount() { return visSlotCount; }, set visSlotCount(v) { visSlotCount = v; },
+    get visSlotRegistry() { return visSlotRegistry; },
+    get visStamp() { return visStamp; }, set visStamp(v) { visStamp = v; },
+    get visStateStamp() { return visStateStamp; }, set visStateStamp(v) { visStateStamp = v; },
+    get visStateUploads() { return visStateUploads; }, set visStateUploads(v) { visStateUploads = v; },
+    get visTex() { return visTex; }, set visTex(v) { visTex = v; },
+    get visW() { return visW; }, set visW(v) { visW = v; },
+    get voTickActive() { return voTickActive; },
+    get zFbo() { return zFbo; }, set zFbo(v) { zFbo = v; },
+    get zRb() { return zRb; }, set zRb(v) { zRb = v; },
+    get zTex() { return zTex; }, set zTex(v) { zTex = v; },
+};
+const _PROGS = window.py2dmolPaintGLProgs(_H);
+Object.assign(_H, _PROGS);
+const {
+    getP3AttrLocs,
+    bindPackedFillVAO,
+    getPInkAttrLocs,
+    bindPackedInkVAO,
+    getPDrawULocs,
+    getPInkULocs,
+    getPTubeULocs,
+    setRotMat3,
+    uLoc,
+    getCommonULocs,
+    uCacheOf,
+    setU1f,
+    setU1i,
+    setU2f,
+    setU3f,
+    setU4f,
+    aLoc,
+    getOrCreateVAO,
+    trackGL,
+    dropGLBuf,
+    dropGLTex,
+    isLiveGL,
+    incRef,
+    decRef,
+    adjustMeshEntryRefs,
+    adjustTubeEntryRefs,
+    isCachedHandle,
+    isCachedTubeHandle,
+    freeTubeGL,
+    meshCacheSet,
+    meshCacheDelete,
+    meshCacheClear,
+    tubeCacheSet,
+    tubeCacheDelete,
+    tubeCacheClear,
+    clearTubeCache,
+    countLiveOwnersFast,
+    effectiveMeshCacheMaxEntries,
+    freeMeshGL,
+    releaseUnsharedLiveGL,
+    clearCacheEntries,
+    clearMeshCache,
+    meshCacheStats,
+    setMeshCacheConfig,
+    setKeepMeshArrays,
+    noteGroupFramePresented,
+    isMotionCoarse,
+    maxGLBackingDim,
+    bucketDim,
+    growCanvasBucket,
+    setActiveViewport,
+    pruneGpuFences,
+    markGpuFrameEnd,
+    clearGpuFences,
+    detectSoftwareGL,
+    linkProgs,
+    clearDeferredProgRef,
+    flushDeferredProgChecks,
+    ensureLegacyProg,
+    ensureCartoonProgs,
+    ensureStationProg,
+    buildTubeFS,
+    ensureTubeProg,
+    ensureOccProgs,
+    ensureCopyProg,
+    prewarmAppProgs,
+    initGL,
+    paintGPU,
+} = _PROGS;
+const _SCENE = window.py2dmolPaintGLScene(_H);
+Object.assign(_H, _SCENE);
+const {
+    unproject,
+    rotateView,
+    setViewYawPitch,
+    setFocalLength,
+    focalLength,
+    orthoAmount,
+    viewVecAt,
+    noteDragVelocity,
+    stopInertia,
+    inertiaStep,
+    startInertia,
+    ensurePaperTexture,
+    bindPaper,
+    makeDefaultVisData,
+    visHasPartialFade,
+    canUseCleanCartoon,
+    initVisTexStorageFor,
+    ensureDefaultSolidVisTex,
+    ensureVisTexture,
+    ensureWritableStandaloneVis,
+    setResidueVisible,
+    setResidueOpacity,
+    setResidueCover,
+    setAllResiduesVisible,
+    setAllResiduesOpacity,
+    setAllResiduesCover,
+    getOrAllocRendererVisSlot,
+    writeRendererVisSlot,
+    applyResidueOpacity,
+    uploadStateUniforms,
+    setPalette,
+    setVisible,
+    modelCenterInto,
+    modelCenterOf,
+    setViewTransform,
+    setClipSlab,
+    setClipPlanes,
+    uploadClip,
+    setZoom,
+    setZoomExact,
+    zoomBy,
+    _ribbonHdrHash,
+    ribbonHashOf,
+    linesKeyOf,
+    faceGroup,
+} = _SCENE;
+const _DRAW = window.py2dmolPaintGLDraw(_H);
+Object.assign(_H, _DRAW);
+const {
+    makeResident,
+    patchPalette,
+    _appendPartEdgeSrc,
+    installParts,
+    canBuildCentroidHull,
+    invalidateShadeRange,
+    buildCentroidHull,
+    shadeRange,
+    invalidateFbo,
+    runOcclusion,
+    shadowUniforms,
+    mirrorUniforms,
+    drawResident,
+    drawInk,
+} = _DRAW;
+const _CACHE = window.py2dmolPaintGLCache(_H);
+Object.assign(_H, _CACHE);
+const {
+    ref,
+    _numOr,
+    fillParamsInto,
+    paramsFromRenderer,
+    _mixContact,
+    _mixContactStr,
+    _hashContactVal,
+    contactKeyOf,
+    pluginKeyOf,
+    sharedGeometryKey,
+    coordsProbe,
+    signatureOf,
+    captureFrom,
+    captureMesh,
+    restoreMeshGL,
+    activateMesh,
+    collectLiveOwners,
+    evictMeshCache,
+    keepMesh,
+    restoreMesh,
+    releaseOwner,
+    invalidateOwner,
+    invalidate,
+    viewSpanOf,
+    _layerZPadFn,
+    _fillLayerPassInput,
+    spanFit,
+    captureAppProjection,
+    projectPositions,
+    projectPending,
+    bufferFits,
+    wakeTrackedViewers,
+    createAppCanvas,
+    prewarmVO,
+    prewarmGL,
+    _appPrewarmOpts,
+    ensureAppCanvasAndGL,
+    checkDeferredSoftwareGL,
+    makePalSourceFn,
+    hasActivePlugin,
+    fastMatchGpuSnap,
+    recordGpuSnap,
+    syncActiveOwnerBindings,
+    renderApp,
+    setKeyOf,
+    colourKeyOf,
+} = _CACHE;
 const _DIRECT = window.py2dmolPaintGLDirect({
     setActiveViewport,
     growCanvasBucket,

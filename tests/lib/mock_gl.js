@@ -446,6 +446,10 @@ module.exports = function loadMockGL(treeOrOpts, maybeOpts) {
     run('src/cartoon/paintgl_debug.js');
     run('src/cartoon/paintgl_stations.js');
     run('src/cartoon/paintgl_tube.js');
+    run('src/cartoon/paintgl_progs.js');
+    run('src/cartoon/paintgl_scene.js');
+    run('src/cartoon/paintgl_draw.js');
+    run('src/cartoon/paintgl_cache.js');
     run('src/cartoon/paintgl.js');
     if (opts.layers) {
         for (const f of [

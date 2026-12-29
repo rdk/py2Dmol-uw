@@ -177,6 +177,10 @@ MODULES = [
     Mod('paintgl-debug',      'src/cartoon/paintgl_debug.js',      ['web']),
     Mod('paintgl-stations',   'src/cartoon/paintgl_stations.js',   ['web']),
     Mod('paintgl-tube',       'src/cartoon/paintgl_tube.js',       ['web']),
+    Mod('paintgl-progs',      'src/cartoon/paintgl_progs.js',      ['web']),
+    Mod('paintgl-scene',      'src/cartoon/paintgl_scene.js',      ['web']),
+    Mod('paintgl-draw',       'src/cartoon/paintgl_draw.js',       ['web']),
+    Mod('paintgl-cache',      'src/cartoon/paintgl_cache.js',      ['web']),
     Mod('paintgl',            'src/cartoon/paintgl.js',            ['web']),
     Mod('paintgl-layers-aux',     'src/cartoon/paintgl_layers_aux.js',     ['web']),
     Mod('paintgl-layers-shaders', 'src/cartoon/paintgl_layers_shaders.js', ['web']),
@@ -228,7 +232,8 @@ _CORE_COMMON = [
 _IO_PARSE = ['bcif', 'parse-pdb', 'parse-cif', 'biounit', 'parse', 'parse-bcif', 'workerpool']
 _GPU_PAINTER = [
     'paintgl-shaders', 'paintgl-pack', 'paintgl-mesh', 'paintgl-direct',
-    'paintgl-debug', 'paintgl-stations', 'paintgl-tube', 'paintgl',
+    'paintgl-debug', 'paintgl-stations', 'paintgl-tube',
+    'paintgl-progs', 'paintgl-scene', 'paintgl-draw', 'paintgl-cache', 'paintgl',
 ]
 _GPU_LAYERS = [
     'colormaps', 'surface-mesher', 'surface-cache', 'surface', 'pointcloud', 'shapes',

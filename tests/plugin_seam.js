@@ -903,7 +903,8 @@ reset();
 
 // ---- the GPU's cached part is keyed on what a plugin line IS, noInk and all -------------------------------
 {
-    const text = L.read('src/cartoon/paintgl.js');
+    const text = ['paintgl_progs.js', 'paintgl_scene.js', 'paintgl_draw.js', 'paintgl_cache.js', 'paintgl.js']
+        .map((f) => L.read('src/cartoon/' + f)).join('\n');
     const a = text.indexOf('function linesKeyOf(');
     const b = text.indexOf('\n}\n', a);
     const linesKeyOf = new Function('return ' + text.slice(a, b + 2))();

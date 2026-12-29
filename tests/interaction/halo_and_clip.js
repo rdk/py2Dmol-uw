@@ -876,6 +876,10 @@ t('every projection sizes a position through the same rule', () => {
     // write this is counting moved into the second one.
     const files = [...L.SOURCES,
         ...L.CARTOON,
+        'src/cartoon/paintgl_progs.js',
+        'src/cartoon/paintgl_scene.js',
+        'src/cartoon/paintgl_draw.js',
+        'src/cartoon/paintgl_cache.js',
         'src/cartoon/paintgl.js'];
     let writes = 0;
     for (const f of files) {
