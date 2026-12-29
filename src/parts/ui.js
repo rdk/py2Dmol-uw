@@ -163,106 +163,7 @@ function prepareNotebookFrame(frame) {
     return frame;
 }
 
-function wireViewerUI(containerElement, viewerId, Pseudo3DRenderer) {
-// ============================================================================
-// PAE RENDERER
-// ============================================================================
-// HeatmapRenderer class moved to panels/heatmap.js
-// Use window.HeatmapRenderer if available (loaded from panels/heatmap.js)
-
-// ============================================================================
-// MAIN APP & COLAB COMMUNICATION
-// ============================================================================
-
-// 1. Get config - check viewer-specific config first (Python), then global (web app)
-const baseConfig = window.viewerConfig || {};
-const initialViewerId = viewerId || baseConfig.viewer_id || containerElement?.id || null;
-const registryConfig = initialViewerId && window.py2dmol_configs ? window.py2dmol_configs[initialViewerId] : null;
-const config = normalizeConfig(registryConfig || baseConfig);
-
-// Resolve viewerId even when caller omits the second argument (standalone web app)
-const resolvedViewerId = viewerId
-    || config.viewer_id
-    || containerElement?.id
-    || `py2dmol_${Math.random().toString(36).slice(2, 10)}`;
-config.viewer_id = resolvedViewerId;
-viewerId = resolvedViewerId;
-
-// Replace any prior mounted instance using the same logical viewerId cleanly.
-if (viewerId && window.py2dmol_viewers && window.py2dmol_viewers[viewerId]) {
-    const prevEntry = window.py2dmol_viewers[viewerId];
-    if (prevEntry && prevEntry.renderer && !prevEntry.renderer._disposed) {
-        try { prevEntry.renderer.dispose(); } catch (_) {}
-    }
-}
-
-// Persist normalized config for any downstream consumers
-window.viewerConfig = config;
-
-// 2. The canvas, sized for this display - and 3. the renderer that draws on
-// it. The sizing lives in parts/viewport.js because the embed needs exactly
-// that much and none of the panel below.
-// THE SLOTS FIRST - before the canvas is measured, because they move the box
-// it is measured in and tell setupViewport that CSS sizes it now. See
-// parts/slots.js; a shell with nothing to put in a second slot is untouched.
-const slotLayout = window.py2dmolSlots ? window.py2dmolSlots.prepare(containerElement, config) : null;
-const viewport = setupViewport(containerElement, config);
-if (!viewport) return;
-const { canvas, ctx, dpr: currentDPR, width: displayWidth, height: displayHeight } = viewport;
-
-const renderer = new Pseudo3DRenderer(canvas, config);
-renderer.viewerId = viewerId;  // Store viewerId for config access
-if (registryConfig) renderer._registryConfig = registryConfig;
-viewport.attach(renderer);
-// ...bound now, and asked from the render loop from here on: the heatmap and
-// scatter panels are built further down (one of them possibly after its
-// script arrives), and the slots notice each the frame it exists.
-if (slotLayout) window.py2dmolSlots.bind(renderer, slotLayout);
-
-// INVARIANT: THE STYLE PANEL IS BUILT, NOT WRITTEN OUT - and built HERE, before anything below reaches for a control inside it.
-// Full note: docs/INCIDENT_HISTORIES.md#ui-l213-the-style-panel-is-built-no
-if (!containerElement.querySelector('#stylePanel') && window.py2dmolPanel) {
-    const mount = containerElement.querySelector('#stylePanelMount');
-    if (mount) mount.appendChild(window.py2dmolPanel.buildStylePanel());
-}
-
-// INVARIANT: ...AND THE SELECTION PANEL, the same way and for the same reason.
-// Full note: docs/INCIDENT_HISTORIES.md#ui-l234-and-the-selection-panel
-if (renderer.selectionEnabled
-    && !containerElement.querySelector('#selectionPanel') && window.py2dmolPanel
-    && window.py2dmolPanel.buildSelectionPanel) {
-    const mount = containerElement.querySelector('#selectionPanelMount');
-    if (mount) {
-        // INVARIANT: THE SKIN TRAVELS WITH THE ROWS, and it is scoped to this container.
-        // Full note: docs/INCIDENT_HISTORIES.md#ui-l236-the-skin-travels-with-the-rows-and-it-is-scoped-
-        const id = containerElement.id;
-        const releaseSelectionCss = window.py2dmolPanel.installSelectionPanelCSS(
-            id ? '#' + (window.CSS && CSS.escape ? CSS.escape(id) : id) : '');
-        if (typeof releaseSelectionCss === 'function') {
-            renderer._onDispose(releaseSelectionCss);
-        }
-        mount.appendChild(window.py2dmolPanel.buildSelectionPanel());
-    }
-}
-
-// INVARIANT: AND NOW THE CANVAS IS MEASURED AGAINST THE FINISHED SHELL.
-// Full note: docs/INCIDENT_HISTORIES.md#ui-l260-and-now-the-canvas-is-measured-against-the-finis
-viewport.settle(renderer);
-// INVARIANT: The listeners, once the panel is somewhere - whether this built it or the
-// Full note: docs/INCIDENT_HISTORIES.md#ui-l275-the-listeners-once-the-panel-is-somewhere-whethe
-if (typeof wireSelectionPanel === 'function'
-    && containerElement.querySelector('#selectionPanel')) {
-    // ...AND WHICH PANEL IS THIS VIEWER'S. Two viewers with chrome on one
-    // page are two panels with the same ids, and getElementById answers
-    // with whichever is first in the document - so one viewer's click
-    // opened the other's panel while its own stayed shut. Named per
-    // viewer, and re-named here on every wire, which is what makes the
-    // last viewer to be built the one its own controls drive.
-    _bindSelectionHost(renderer, containerElement, wireSelectionPanel);
-}
-
-// INVARIANT: 4. Setup the heatmap panel (if enabled).
-// Full note: docs/INCIDENT_HISTORIES.md#ui-l296-4-setup-the-heatmap-panel-if-enabled
+function _wirePanelsAndScatter(config, renderer, containerElement, currentDPR) {
 if (config.plddt?.enabled && window.Plddt && window.Plddt.initialize) {
     window.Plddt.initialize(renderer);
 }
@@ -488,6 +389,9 @@ if (config.scatter && config.scatter.enabled) {
     }
 }
 
+}
+
+function _wireStyleAndPresetControls(containerElement, renderer, config) {
 // 5. Setup general controls
 // HOW A SELECTION IS MARKED. A shared-panel row, so it appears in all three
 // shells - and wired HERE, once, because a control the panel shows and one
@@ -695,16 +599,15 @@ if (styleToggle && stylePanel) {
 // _applyLookDefaults on every style switch.
 renderer._syncStyleControls = () => {
     const set = (el, v) => { if (el && v !== undefined) el.value = v; };
-    set(lineWidthSlider, renderer.lineWidth);
-    set(thicknessSlider, renderer.cartoonThickness);
-    set(highlightSlider, renderer.cartoonHighlight);
-    set(outlineTintSlider, renderer.cartoonOutlineTint);
-    set(sheetFlatSlider, renderer.cartoonSheetFlat);
-    set(pencilSlider, renderer.cartoonPencil);
-    if (smoothCheckbox) smoothCheckbox.checked = renderer.cartoonSmooth === true;
-    // queried at call time: these elements are set up after this closure
-    // is defined, and a lookup here can never hit a TDZ.
     const qs = (id) => containerElement.querySelector(id);
+    set(qs('#lineWidthSlider'), renderer.lineWidth);
+    set(qs('#thicknessSlider'), renderer.cartoonThickness);
+    set(qs('#highlightSlider'), renderer.cartoonHighlight);
+    set(qs('#outlineTintSlider'), renderer.cartoonOutlineTint);
+    set(qs('#sheetFlatSlider'), renderer.cartoonSheetFlat);
+    set(qs('#pencilSlider'), renderer.cartoonPencil);
+    const smoothCb = qs('#smoothCheckbox');
+    if (smoothCb) smoothCb.checked = renderer.cartoonSmooth === true;
     set(qs('#outlineWidthSlider'), renderer.relativeOutlineWidth);
     set(qs('#detailSlider'), renderer.cartoonDetail);
     set(qs('#shadeSlider'), renderer.cartoonShade);
@@ -941,6 +844,10 @@ if (outlineModeButton) {
 const colorblindCheckbox = containerElement.querySelector('#colorblindCheckbox');
 colorblindCheckbox.checked = renderer.colorblindMode; // Set default from renderer
 
+    return { syncStylePanel, outlineModeButton, outlineModeSelect, colorblindCheckbox };
+}
+
+function _wirePlaybackAndActionControls(containerElement, renderer, syncStylePanel, outlineModeButton, outlineModeSelect, colorblindCheckbox, config, canvas, viewerId) {
 // INVARIANT: 6. Setup animation and object controls
 // Full note: docs/INCIDENT_HISTORIES.md#ui-l1031-6-setup-animation-and-object-controls
 const controlsContainer = containerElement.querySelector('#controlsContainer');
@@ -1321,6 +1228,10 @@ if (baseSeq >= 0 && typeof window !== 'undefined' && window.__py2dmolTx
     }
 }
 
+    return { applyShownObjects, applyOrientRequest, applyClipSelector, applySidechainRequests, applyFocus, staticFramesByObj, orthoSlider, baseSeq, appliedSeqs, latestMetaFieldSeq, latestViewerFieldSeq, frameOpsByObj, hasOooHistoryByObj };
+}
+
+function _loadInitialViewerData(viewerId, renderer, config, applyShownObjects, applyOrientRequest, applyClipSelector, applySidechainRequests, applyFocus, staticFramesByObj, orthoSlider) {
 // 7. Load initial data
 if ((window.py2dmol_staticData && window.py2dmol_staticData[viewerId]) && (window.py2dmol_staticData[viewerId]).length > 0) {
     // === STATIC MODE (from show()) ===
@@ -1573,6 +1484,114 @@ if (orthoSlider) {
 }
 
 
+}
+
+function wireViewerUI(containerElement, viewerId, Pseudo3DRenderer) {
+// ============================================================================
+// PAE RENDERER
+// ============================================================================
+// HeatmapRenderer class moved to panels/heatmap.js
+// Use window.HeatmapRenderer if available (loaded from panels/heatmap.js)
+
+// ============================================================================
+// MAIN APP & COLAB COMMUNICATION
+// ============================================================================
+
+// 1. Get config - check viewer-specific config first (Python), then global (web app)
+const baseConfig = window.viewerConfig || {};
+const initialViewerId = viewerId || baseConfig.viewer_id || containerElement?.id || null;
+const registryConfig = initialViewerId && window.py2dmol_configs ? window.py2dmol_configs[initialViewerId] : null;
+const config = normalizeConfig(registryConfig || baseConfig);
+
+// Resolve viewerId even when caller omits the second argument (standalone web app)
+const resolvedViewerId = viewerId
+    || config.viewer_id
+    || containerElement?.id
+    || `py2dmol_${Math.random().toString(36).slice(2, 10)}`;
+config.viewer_id = resolvedViewerId;
+viewerId = resolvedViewerId;
+
+// Replace any prior mounted instance using the same logical viewerId cleanly.
+if (viewerId && window.py2dmol_viewers && window.py2dmol_viewers[viewerId]) {
+    const prevEntry = window.py2dmol_viewers[viewerId];
+    if (prevEntry && prevEntry.renderer && !prevEntry.renderer._disposed) {
+        try { prevEntry.renderer.dispose(); } catch (_) {}
+    }
+}
+
+// Persist normalized config for any downstream consumers
+window.viewerConfig = config;
+
+// 2. The canvas, sized for this display - and 3. the renderer that draws on
+// it. The sizing lives in parts/viewport.js because the embed needs exactly
+// that much and none of the panel below.
+// THE SLOTS FIRST - before the canvas is measured, because they move the box
+// it is measured in and tell setupViewport that CSS sizes it now. See
+// parts/slots.js; a shell with nothing to put in a second slot is untouched.
+const slotLayout = window.py2dmolSlots ? window.py2dmolSlots.prepare(containerElement, config) : null;
+const viewport = setupViewport(containerElement, config);
+if (!viewport) return;
+const { canvas, ctx, dpr: currentDPR, width: displayWidth, height: displayHeight } = viewport;
+
+const renderer = new Pseudo3DRenderer(canvas, config);
+renderer.viewerId = viewerId;  // Store viewerId for config access
+if (registryConfig) renderer._registryConfig = registryConfig;
+viewport.attach(renderer);
+// ...bound now, and asked from the render loop from here on: the heatmap and
+// scatter panels are built further down (one of them possibly after its
+// script arrives), and the slots notice each the frame it exists.
+if (slotLayout) window.py2dmolSlots.bind(renderer, slotLayout);
+
+// INVARIANT: THE STYLE PANEL IS BUILT, NOT WRITTEN OUT - and built HERE, before anything below reaches for a control inside it.
+// Full note: docs/INCIDENT_HISTORIES.md#ui-l213-the-style-panel-is-built-no
+if (!containerElement.querySelector('#stylePanel') && window.py2dmolPanel) {
+    const mount = containerElement.querySelector('#stylePanelMount');
+    if (mount) mount.appendChild(window.py2dmolPanel.buildStylePanel());
+}
+
+// INVARIANT: ...AND THE SELECTION PANEL, the same way and for the same reason.
+// Full note: docs/INCIDENT_HISTORIES.md#ui-l234-and-the-selection-panel
+if (renderer.selectionEnabled
+    && !containerElement.querySelector('#selectionPanel') && window.py2dmolPanel
+    && window.py2dmolPanel.buildSelectionPanel) {
+    const mount = containerElement.querySelector('#selectionPanelMount');
+    if (mount) {
+        // INVARIANT: THE SKIN TRAVELS WITH THE ROWS, and it is scoped to this container.
+        // Full note: docs/INCIDENT_HISTORIES.md#ui-l236-the-skin-travels-with-the-rows-and-it-is-scoped-
+        const id = containerElement.id;
+        const releaseSelectionCss = window.py2dmolPanel.installSelectionPanelCSS(
+            id ? '#' + (window.CSS && CSS.escape ? CSS.escape(id) : id) : '');
+        if (typeof releaseSelectionCss === 'function') {
+            renderer._onDispose(releaseSelectionCss);
+        }
+        mount.appendChild(window.py2dmolPanel.buildSelectionPanel());
+    }
+}
+
+// INVARIANT: AND NOW THE CANVAS IS MEASURED AGAINST THE FINISHED SHELL.
+// Full note: docs/INCIDENT_HISTORIES.md#ui-l260-and-now-the-canvas-is-measured-against-the-finis
+viewport.settle(renderer);
+// INVARIANT: The listeners, once the panel is somewhere - whether this built it or the
+// Full note: docs/INCIDENT_HISTORIES.md#ui-l275-the-listeners-once-the-panel-is-somewhere-whethe
+if (typeof wireSelectionPanel === 'function'
+    && containerElement.querySelector('#selectionPanel')) {
+    // ...AND WHICH PANEL IS THIS VIEWER'S. Two viewers with chrome on one
+    // page are two panels with the same ids, and getElementById answers
+    // with whichever is first in the document - so one viewer's click
+    // opened the other's panel while its own stayed shut. Named per
+    // viewer, and re-named here on every wire, which is what makes the
+    // last viewer to be built the one its own controls drive.
+    _bindSelectionHost(renderer, containerElement, wireSelectionPanel);
+}
+
+// INVARIANT: 4. Setup the heatmap panel (if enabled).
+// Full note: docs/INCIDENT_HISTORIES.md#ui-l296-4-setup-the-heatmap-panel-if-enabled
+_wirePanelsAndScatter(config, renderer, containerElement, currentDPR);
+const { syncStylePanel, outlineModeButton, outlineModeSelect, colorblindCheckbox } =
+    _wireStyleAndPresetControls(containerElement, renderer, config);
+const { applyShownObjects, applyOrientRequest, applyClipSelector, applySidechainRequests, applyFocus, staticFramesByObj, orthoSlider, baseSeq, appliedSeqs, latestMetaFieldSeq, latestViewerFieldSeq, frameOpsByObj, hasOooHistoryByObj } =
+    _wirePlaybackAndActionControls(containerElement, renderer, syncStylePanel, outlineModeButton, outlineModeSelect, colorblindCheckbox, config, canvas, viewerId);
+_loadInitialViewerData(viewerId, renderer, config, applyShownObjects, applyOrientRequest, applyClipSelector, applySidechainRequests, applyFocus, staticFramesByObj, orthoSlider);
 // 12. Start the main animation loop
 renderer.animate();
 

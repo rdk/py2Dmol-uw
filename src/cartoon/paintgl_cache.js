@@ -1352,6 +1352,535 @@ function syncActiveOwnerBindings(renderer, fastSnap, displayWidth, displayHeight
     }
 }
 
+const _raSt = {
+    stationFast: false,
+    stationMeshThisFrame: null,
+    pluginNow: '',
+    reenter: false,
+};
+
+function _tryStationFastPath(renderer, displayWidth, displayHeight, colors, sig, topoSig, prm, stationOwnerKey) {
+    _raSt.stationFast = false;
+    _raSt.stationMeshThisFrame = null;
+    _raSt.reenter = false;
+        if (!_h.stationDraw) {
+            _h.stationDecline = 'the station path is off (setStationDraw)';
+        } else if (!_h.appTopoSig) {
+            _h.stationDecline = 'there was no previous topological key to compare'
+                + ' against - the last frame did not leave one';
+        }
+        if (_h.stationDraw && topoSig !== _h.appTopoSig && _h.appTopoSig) {
+            const a = String(_h.appTopoSig).split('|');
+            const b = String(topoSig).split('|');
+            const at = [];
+            for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+                if (a[i] !== b[i]) at.push(`${i}: ${a[i]} -> ${b[i]}`);
+            }
+            _h._DBG.topoMoved = at;
+            _h.stationDecline = 'the topological key moved at ' + at.join('; ');
+        }
+        // INVARIANT: AND THE TABLE MUST COVER THE WHOLE MESH, NOT A PREFIX OF IT.
+        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6199-and-the-table-must-cover-the
+        const tail = _h.resident ? _h.resident.count - (_h.residentStations
+            ? _h.residentStations.count : 0) : 0;
+        // 🔴 A CONTACT OR A PLUGIN LINE IS ALL EDGES AND NO FILL, so on a
+        // structure with no ligand `tail` is 0 and the tail was never rebuilt:
+        // every contact and plugin line stayed where the mesh was built while
+        // the ribbon moved on (tests/station_tail.py, 1,890 and 4,316 px).
+        // A plugin whose key moved needs no term of its own here - anything it
+        // drew is already fill or edges, and one that starts drawing changes
+        // the prim count, which fails the station mapping and rebuilds.
+        const tailEdges = (_h.residentPartSpans && _h.residentPartSpans.length >= 3)
+            ? (_h.residentStationedSide
+                ? _h.residentPartSpans[2].edgeLen
+                : _h.residentPartSpans[1].edgeLen + _h.residentPartSpans[2].edgeLen)
+            : 0;
+        const pluginNow = _h.pluginKeyOf(renderer);
+        _raSt.pluginNow = pluginNow;
+        const pluginMoved = pluginNow !== _h.residentPluginKey;
+        const hasTail = tail > 0 || tailEdges > 0;
+        // 🔴 EVERY WAY PAST THIS BRANCH HAS TO HAVE A NAME. The four conditions
+        // below are each a decline, and two of them - no resident mesh, no
+        // station table - were not named by anything above: a frame that
+        // rebuilt for one of those reported "no reason recorded", which is the
+        // fault stationDecline was added to fix, one layer further in.
+        if (sig !== _h.appSig && !_h.stationDecline) {
+            if (!_h.resident) {
+                _h.stationDecline = 'there is no resident mesh to update';
+            } else if (!_h.residentStations) {
+                _h.stationDecline = 'there is no station table: '
+                    + (_h.stationRefusal || 'installStations did not run');
+            }
+        }
+        // 🔴 WHY THIS GATE SAID NO, named. A frame that takes neither the
+        // station path nor a rebuild draws the PREVIOUS frame's geometry under
+        // this frame's coordinates, and the counters for the two paths both
+        // read zero - so the reason has to be recorded where the decision is
+        // made. See tests/outline_sync.py --play, the first wrap after Play.
+        if (typeof window !== 'undefined' && _h._DBG.gateProbe) {
+            _h._DBG.gateWhy = {
+                // the two strings themselves, because "they are equal" is not
+                // the same fact as "they should have been"
+                sigNow: String(sig), sigWas: String(_h.appSig),
+                sigSame: sig === _h.appSig,
+                noResident: !_h.resident,
+                noStations: !_h.residentStations,
+                notDrawing: !_h.stationDraw,
+                topoMoved: topoSig !== _h.appTopoSig,
+            };
+        }
+        // INVARIANT: A RESIZE IS A REDRAW FOR THE RIBBON AND NOT YET FOR THE TAIL.
+        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6268-a-resize-is-a-redraw-for-the
+        const canvasMoved = !!_h.resident && _h.resident.capW !== undefined
+            && (_h.resident.capW !== displayWidth || _h.resident.capH !== displayHeight);
+        if (_h.stationDraw && canvasMoved && hasTail && !_h.stationDecline) {
+            _h.stationDecline = `the canvas moved to ${displayWidth}x${displayHeight}`
+                + ` and ${tail} rows (${tailEdges / _h.ED_FLOATS} edges) are a tail, which is rebuilt by unprojecting`
+                + " this frame's capture at the MESH's scale and cannot follow";
+        }
+        if (sig !== _h.appSig && _h.resident && _h.residentStations && _h.stationDraw
+            && topoSig === _h.appTopoSig && !(canvasMoved && hasTail)) {
+            const mesh = _h.stationMeshNow(renderer, displayWidth, displayHeight, colors);
+            _raSt.stationMeshThisFrame = mesh;
+            // 🔴 AND THE TAIL IS REBUILT BEFORE THE RIBBON IS TOUCHED. The
+            // station table describes rib prims; side chains, ligands and
+            // contacts have no stations and were being issued from the frame
+            // the mesh was built at - 1.53% of the frame on 1TIM with 74 side
+            // chains out. refreshSticksFrom rewrites just those two parts.
+            //
+            // FIRST, because it is the one that can refuse: it validates every
+            // span before it writes, so a refusal leaves the buffers untouched
+            // and this falls back to a full rebuild with nothing half-applied.
+            // updateStations, by contrast, has already rewritten the textures
+            // by the time it can tell you it worked.
+            _h.lastStickRefresh = null;
+            // ...and the cheap question first: if the ribbon's own mapping has
+            // moved this frame rebuilds regardless, and rebuilding the sticks
+            // on the way to finding that out is pure waste.
+            const matched = !!mesh && _h.stationsMatch(mesh);
+            // ...and when it did not match, what a splice would have been.
+            // Recorded whether or not anything acts on it, so the shape of the
+            // decline can be sized before it is relied on.
+            _h._STATIONS.lastSplicePlan = matched ? null : _h.stationSplicePlan(mesh);
+            if (!mesh) {
+                _h.stationDecline = 'the capture produced no mesh: '
+                    + (_h.stationRefusal || 'stationMeshOf returned nothing');
+            } else if (!matched) {
+                _h.stationDecline = 'the station mapping moved: '
+                    + (_h.lastStationUpdate || 'no reason recorded');
+            }
+            // 🔴 AT THE SCALE THE CAPTURE WAS TAKEN AT, NOT THE MESH'S. The
+            // tail - ligands, base plates, contacts - is rebuilt by
+            // unprojecting THIS frame's prims, and `unproject` divides by the
+            // scale that projected them. Handed `resident.scale` it divided
+            // by the scale of the BUILD, so every tail coordinate came out
+            // multiplied by live/built: at zoom 1 the two are equal and
+            // nothing shows, and at any other zoom the ligand is thrown that
+            // many times further from the centre. Reported as distortion
+            // after zooming in, playing, and zooming out - which is exactly
+            // the sequence that plays frames at a zoom the mesh was not built
+            // at. Measured on an AlphaFold 3 fold: 11,218 of 498,436 pixels
+            // against a rebuild of the same frame at zoom 3, 14,111 at 3.5,
+            // 51 at zoom 1. The model space the rows land in is the same
+            // either way; only the number that gets them there was wrong.
+            const tailOk = !matched || !hasTail
+                || _h.refreshSticksFrom(mesh.prims, mesh.capScale || _h.resident.scale, prm);
+            if (!tailOk) {
+                _h.stationRefusal = `${tail} of ${_h.resident.count} rows (${tailEdges / _h.ED_FLOATS} edges) are not`
+                    + ' described by stations, and rebuilding them failed: '
+                    + (_h.lastStickRefresh ? _h.lastStickRefresh.why : 'no mesh');
+                _h.stationDecline = _h.stationRefusal;
+            }
+            if (mesh && matched && tailOk && _h.updateStations(mesh)) {
+                // 🔴 AND THE OVERLAY MOVES WITH THE PICTURE. Committed only on
+                // the branch that actually took the step: on the other one the
+                // frame is rebuilt below and fills these itself.
+                const np = _h.modelPositions(mesh.pos);
+                if (np) { _h.appPos = np; _h._DBG.gpuPosCount = mesh.pos.length; }
+                _h.setAppState(sig, renderer);
+                _h.residentPluginKey = pluginNow;
+                _h.appColors = colors;
+                // INVARIANT: AND THE COLOURS ARE UPLOADED, NOT MERELY RECORDED.
+                // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6356-and-the-colours-are-uploaded
+                const stationKey = _h.colourKeyOf(colors);
+                if (stationKey !== _h.appColourKey) {
+                    _h.appColourKey = stationKey;
+                    _h.appColors = colors;
+                    if (_h.appPalComplete) {
+                        _h.recolour();
+                        _h.appPalSig = _h.palSigOf(renderer, colors);
+                    } else {
+                        // Baked colours: the mesh carries them per instance, so
+                        // there is no texture to repaint and this frame has to
+                        // be built. Same answer the colour-only branch gives.
+                        _h.setAppState(null);
+                        _h.appPalSig = '';
+                        _h.heldCapture = null;
+                        _raSt.reenter = true; return false;
+                    }
+                }
+                _raSt.stationFast = true;
+                _h.stationEverFast = true;   // it paid once; it stays for good
+                // ...and the capture goes with it: nothing below will rebuild,
+                // and the prims are the largest thing a frame holds.
+                _h.heldCapture = null;
+                _h._DBG.stationFastPath = (_h._DBG.stationFastPath || 0) + 1;
+            } else {
+                _h._DBG.stationSlowPath = (_h._DBG.stationSlowPath || 0) + 1;
+                if (!_h.stationDecline) {
+                    _h.stationDecline = 'updateStations refused after the mapping'
+                        + ' matched: ' + (_h.lastStationUpdate || 'no reason'
+                            + ' recorded');
+                }
+            }
+        }
+        // INVARIANT: A DECLINE ON A STRUCTURE THE TABLE HAS NEVER HELPED.
+        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6408-a-decline-on-a-structure-the
+        if (_h.stationAuto && renderer._autoStationTable !== false
+            && _h.stationDraw && !_raSt.stationFast && !_h.stationEverFast
+            && sig !== _h.appSig) {
+            if (topoSig !== _h.appTopoSig || pluginMoved) _h.stationTries = 0;
+            else _h.stationTries += 1;
+            if (_h.stationTries >= _h.STATION_TRY_LIMIT) {
+                _h.stationGaveUpFor = stationOwnerKey;
+                _h.stationAuto = false;
+                _h.stationTries = 0;
+                _h.setStationDraw(false);
+                _h.clearResidentStations();
+                if (typeof window !== 'undefined') {
+                    _h._DBG.stationGaveUp = (_h._DBG.stationGaveUp || 0) + 1;
+                }
+            }
+        }
+    return _raSt.stationFast;
+}
+
+function _rebuildResidentMesh(renderer, displayWidth, displayHeight, colors, sig, topoSig, prm, prmGetter, pluginNow) {
+            // ...and whatever the station path was holding describes the mesh
+            // about to be replaced. See useStations in drawResident.
+            if (_h.residentStations) _h.residentStations.stale = true;
+            // the mesh about to be replaced goes in the spare slot, so the way
+            // back is an upload rather than a build
+            _h.keepMesh(_h.appSig);
+            // THE ONE THING ON THIS PATH THAT DOES NEED rotatedCoords. The
+            // renderer skips its rotation loop when it expects the GPU to take
+            // the frame (see _renderToContext), and a steady frame here never
+            // touches the array - but a REBUILD does, twice: the scene radius
+            // below is measured from it, and captureFrom runs the whole 2D
+            // renderer, which is built on it. Settle the debt before either.
+            if (typeof renderer._ensureRotated === 'function') renderer._ensureRotated();
+            // THE RESIDUE MAP, so a side-chain face knows which residue owns it.
+            // The app numbers side-chain positions above the backbone and keeps
+            // the mapping on the renderer, which is the same shape the harness
+            // builds for itself.
+            let rm = renderer._gpuResMap;
+            if (!rm) rm = (renderer._gpuResMap = { nBase: renderer.coords.length, sidechainMap: renderer.sidechainMap || null });
+            else { rm.nBase = renderer.coords.length; rm.sidechainMap = renderer.sidechainMap || null; }
+            _h.setResidueMap(rm);
+            _h.setSize(displayWidth, displayHeight);
+            _h.setPaletteSource(_h.makePalSourceFn(renderer));
+            _h.setDefaultParams(prmGetter);
+            _h.appColors = colors;
+            _h.appColourKey = _h.colourKeyOf(colors);
+            // THE SCENE'S RADIUS, which is what sets the focal length and so the
+            // whole perspective. RMS about the centroid, the renderer's own
+            // measure - see focalLength().
+            const co = renderer.rotatedCoords;
+            let cx = 0; let cy = 0; let cz = 0;
+            const n = renderer.coords.length;
+            for (let i = 0; i < n; i++) { cx += co[i].x; cy += co[i].y; cz += co[i].z; }
+            if (n > 0) { cx /= n; cy /= n; cz /= n; }
+            let sq = 0;
+            for (let i = 0; i < n; i++) {
+                const dx = co[i].x - cx; const dy = co[i].y - cy; const dz = co[i].z - cz;
+                sq += dx * dx + dy * dy + dz * dz;
+            }
+            _h.setStdDev(n > 0 ? Math.sqrt(sq / n) : 30);
+
+            // DISPLAY PIXELS, not device. The capture is a real call into the
+            // 2D renderer, and it sizes its projection from the width it is
+            // handed: given the device size it centred at 448 instead of 299
+            // and computed a scale 1.5x too large, so the unprojection came
+            // back with model coordinates that were both offset and oversized -
+            // the structure drawn half again too big and off to one side. The
+            // ratio is applied ONCE, at the draw, and nowhere else.
+            const RB = (_h._DBG.rebuild = { t0: performance.now() });
+            // LIVE BYTES AT EACH STAGE, and nothing at all when nobody is
+            // asking: this is the hot path, and a closure and an object per
+            // build to hold numbers no one reads is exactly the kind of cost
+            // a diagnostic must not have. `window.gc` needs
+            // --js-flags=--expose-gc or the reading is garbage, not retention.
+            const hm = _h._DBG.heapProbe ? (() => {
+                const HS = (_h._DBG.heapStages = {});
+                return (k, extra) => {
+                    if (window.gc) { window.gc(); window.gc(); }
+                    HS[k] = Math.round(
+                        ((performance.memory || {}).usedJSHeapSize || 0) / 1e6);
+                    if (extra !== undefined) HS[k + 'N'] = extra;
+                };
+            })() : () => {};
+            hm('start');
+            // 🔴 THE STATION PATH'S CAPTURE, WHERE IT MADE ONE AND WAS THEN
+            // DECLINED. Same renderer, same size, same colours, same frame -
+            // it is this frame's capture, and capturing again is paying twice
+            // for one answer. See heldCapture.
+            const reuse = _h.heldCapture;
+            _h.heldCapture = null;
+            const { prims, ribCap, scale, pos, trace } = reuse || _h.captureFrom(renderer,
+                displayWidth, displayHeight, colors);
+            // WHERE THE RIBBON RAN, handed straight to the renderer: the
+            // capture puts `_traceProbe` back the way it found it, so without
+            // this the samples exist for a moment and are dropped. Stored in
+            // the pre-rotation space by _storeRibbonTrace, because THIS is the
+            // path where the mesh outlives the rotation it was captured at.
+            if (trace && renderer._storeRibbonTrace) {
+                renderer._storeRibbonTrace(trace);
+            }
+            hm('afterCapture', prims.length + (ribCap ? ribCap.pieceCount : 0));
+            RB.capture = +(performance.now() - RB.t0).toFixed(1);
+            if (!prims.length && !(ribCap && ribCap.pieceCount)) return false;
+            // 🔴 THE STATION TABLE'S MESH, FROM THESE PRIMS, BEFORE facesOf
+            // EATS THEM. facesOf(consume) nulls each prim as it reads it and
+            // the array is emptied straight after, so this is the last moment
+            // the prims exist. Building it here rather than at the install
+            // below is what stops a frame with no fast-path mesh - the one that
+            // INSTALLS the table - capturing the same frame a second time.
+            if (_h.stationDraw && !_raSt.stationMeshThisFrame) {
+                _raSt.stationMeshThisFrame = _h.stationMeshFrom(renderer, { prims, pos }, _h.currentModelCenter);
+            }
+            // ...and how many faces it covers, for makeResident to decide with.
+            _h.stationCoverCount = (_h.stationDraw && _raSt.stationMeshThisFrame)
+                ? _raSt.stationMeshThisFrame.faceCount : -1;
+            _h.stationCoverMesh = (_h.stationCoverCount >= 0) ? _raSt.stationMeshThisFrame : null;
+            if (_h._DBG.stationFloatProbe && _h.stationCoverMesh) {
+                _h._DBG.lastStations = Float32Array.from(_h.stationCoverMesh.stations);
+                _h._DBG.lastPieces = Float32Array.from(_h.stationCoverMesh.pieces);
+            }
+            const { faces, lines, paletteComplete } = _h.facesOf(prims, prm, true);
+            // 🔴 THE REBUILD COUNTER, AND THIS IS THE LINE THAT DEFINES ONE.
+            // Not "renderApp ran" and not "the signature changed" - a rebuild
+            // is the capture turned into faces and a mesh, which is the work
+            // the station path exists to skip. dev.html's rebuild light reads
+            // this, and tests/station_* divide by it: __labelsHeld and friends
+            // accumulate PER BUILD, so a probe dividing by frames instead
+            // reports a multiple of the truth, which one of mine did.
+            _h._DBG.faceBuilds = (_h._DBG.faceBuilds || 0) + 1;
+            hm('afterFaces', faces.length);
+            // DROPPED AS SOON AS THE FACES EXIST. The capture's primitive list
+            // is the single largest thing this build allocates - 288,611 prims
+            // and 541 MB on a 135,780-position assembly - and nothing reads it
+            // again. It stayed reachable through the whole of makeResident
+            // simply because the binding was still in scope, so its cost was
+            // part of the peak rather than part of a stage. Emptying the array
+            // releases every prim the faces did not keep a reference to.
+            prims.length = 0;
+            hm('primsDropped');
+            RB.facesOf = +(performance.now() - RB.t0).toFixed(1);
+            const prevDeferVis = _h._deferVisAllocToApply;
+            _h._deferVisAllocToApply = true;
+            try {
+                _h.makeResident(faces, scale, prm, lines, ribCap);
+            } finally {
+                _h._deferVisAllocToApply = prevDeferVis;
+            }
+            hm('afterMesh');
+            // ...and the stage-1 measurement, when a probe asks. Here as well
+            // as after a station update, because a structure that never moves
+            // never takes that path and would report nothing.
+            if (_h._DBG.edgeTopology && _h.stationCoverMesh) {
+                _h._DBG.edgeTopologyResult = _h.edgeTopology(_h.stationCoverMesh);
+            }
+            RB.total = +(performance.now() - RB.t0).toFixed(1);
+            // the mesh's scale already carries the zoom it was captured at, so
+            // the draw multiplies by the RATIO rather than by the zoom itself
+            if (_h.resident) {
+                const capFr = _h.viewSpanOf(renderer);
+                _h.resident.capCentre = [_h.currentModelCenter[0], _h.currentModelCenter[1], _h.currentModelCenter[2]];
+                _h.resident.capHalf = { x: capFr.half.x, y: capFr.half.y };
+                _h.resident.capW = displayWidth;
+                _h.resident.capH = displayHeight;
+            }
+            // THE DRAWN POSITIONS, in model space. Everything on top of the
+            // canvas - the selection halo, the sequence hover, click-picking -
+            // reads renderer.screenX/screenY, and the 2D pass fills them at the
+            // END of a render that the GPU path no longer runs every frame. So
+            // the positions are captured once and re-projected per frame, which
+            // is exactly what that tail does.
+            // a diagnostic, and the one that matters: zero here means the
+            // overlay has nothing to project and will silently go stale
+            _h._DBG.gpuPosCount = pos ? pos.length : 0;
+            _h.appPos = _h.modelPositions(pos);
+            _h.setAppState(sig, renderer);
+            _h.residentPluginKey = pluginNow;
+            // ...and what the mesh's TOPOLOGY was, which is what the trajectory
+            // fast path above compares against. Recorded here and nowhere else:
+            // this is the only place a mesh is actually built.
+            _h.appTopoSig = topoSig;
+            // CAN THIS MESH BE REPAINTED AT ALL? Only if every face knows which
+            // slot of `colors` it took. A prim whose colour did NOT come from
+            // the palette - an ss-mode colour, or any per-residue override,
+            // which is what a SELECTION is - reports ciPalette false and
+            // carries a baked colour instead. Recolouring such a mesh changes
+            // nothing, which is exactly how selecting a residue stopped
+            // showing: the ribbon kept the colour it was captured with. Where
+            // the palette is incomplete a colour change rebuilds instead.
+            // 🔴 AND THE STATION TABLE IS REBUILT WITH THE MESH. Without this
+            // the path can only ever be installed by hand: a rebuild marks the
+            // table stale and nothing puts it back, so the first frame that
+            // needs one falls back for good. Costs a second capture, on the
+            // path that was already the slow one - and there are none of those
+            // in a trajectory once the topology holds.
+            if (_h.stationDraw && _h.stationFillRows) {
+                // ...from the mesh this frame already built where there is one.
+                // It came from the same prims the rebuild above just used - the
+                // capture is shared through heldCapture - so it describes this
+                // frame's faces, which is exactly what the table has to
+                // describe. Only a frame that never tried the fast path
+                // captures here.
+                const sm = _raSt.stationMeshThisFrame
+                    || _h.stationMeshNow(renderer, displayWidth, displayHeight, colors);
+                if (sm) _h.installStations(sm, _h.stationFillRows);
+                // INVARIANT: AND THE RIBBON'S SHARE OF THE DEPTH RANGE IS RETAKEN FROM THE TABLE, because that is where every LATER frame takes it from.
+                // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6644-and-the-ribbon-s-share-of-th
+                if (sm && _h.resident && _h.residentStations && _h.residentStations.count > 0
+                    && _h.resident.centroids
+                    && _h.resident.centroids.length >= _h.residentStations.count * 3) {
+                    const sr = _h.stationBoundsInto(sm, _h.resident.centroids,
+                        _h.residentStations.count);
+                    if (sr > 0) {
+                        const radius = Math.max(sr, _h.resident.tailRad || 0);
+                        _h.resident.zMin = -radius;
+                        _h.resident.zMax = radius;
+                        _h.resident.rad = radius;
+                        _h.invalidateShadeRange(false);
+                    }
+                }
+            }
+            _h.appPalComplete = paletteComplete !== false;
+            _h.appPalSig = _h.palSigOf(renderer, colors);
+            // ...reported, because it decides whether a colour change is an
+            // upload or a rebuild, and one baked face out of a hundred
+            // thousand is the difference. tests/gpu_recolour.py reads it.
+            if (typeof window !== 'undefined') {
+                _h._DBG.palComplete = _h.appPalComplete;
+                // ...and the signature itself, so a probe can say WHICH term
+                // moved rather than that something did. Same trick __topoMoved
+                // plays for the topology key.
+                _h._DBG.lastSig = sig;
+            }
+    return true;
+}
+
+function _finishDrawAndCompose(renderer, ctx, displayWidth, displayHeight, w, h, colors, compose, targetInfo, fastSnap, prm, prmGetter, sigBody, sig, syncedOwner) {
+        if (!_h.resident) return false;
+        if (!syncedOwner) {
+            _h.syncActiveOwnerBindings(renderer, fastSnap, displayWidth, displayHeight, prmGetter, sig);
+        }
+        if (!fastSnap) {
+            _h.recordGpuSnap(renderer, w, h, colors, sigBody, sig, _h.appPalSig, _h.appColourKey, _h.currentModelCenter);
+        }
+        const fr = _h.viewSpanOf(renderer, !_h.stationDraw);
+        const capC = _h.resident.capCentre || _h.currentModelCenter;
+        const ignoreCapCanvas = (typeof window !== 'undefined' && _h._DBG.ignoreCapCanvas);
+        const capCanvasW = ignoreCapCanvas ? displayWidth : (_h.resident.capW || displayWidth);
+        const capCanvasH = ignoreCapCanvas ? displayHeight : (_h.resident.capH || displayHeight);
+        _h._viewShiftScratch[0] = capC[0] - fr.centre[0];
+        _h._viewShiftScratch[1] = capC[1] - fr.centre[1];
+        _h._viewShiftScratch[2] = capC[2] - fr.centre[2];
+        _h.setViewTransform(_h.spanFit(displayWidth, displayHeight, fr.half)
+            / _h.spanFit(capCanvasW, capCanvasH, _h.resident.capHalf || fr.half),
+            _h._viewShiftScratch);
+        // ...and tell the renderer what the picture is actually drawn at. A pan
+        // converts its drag from pixels to Angstrom with this, and on a GPU
+        // frame the 2D block that normally sets it never runs - so without this
+        // a pan after an Orient moves by the wrong amount. The tube GPU path
+        // sets it for the same reason (core/mol.js).
+        renderer._viewScale = _h.drawScale() / _h.pixelRatio;
+        // THE CARTOON'S OWN OCCLUSION, when it is asked for. GPU only, and off
+        // OFF UNTIL ASKED FOR, renderer.cartoonAO === true. It works and it is
+        // calibrated (see CARTOON_AO_DENSITY), but it is a look being invented
+        // rather than a pass being ported: the 2D cartoon has no occlusion, so
+        // with it on by default the GPU switch would change the drawing.
+        //
+        // Its two constants are not the tube's. Density is the areal weight of
+        // the kernel and a ribbon covers far more Angstrom per drawn thing than
+        // a tube does; the self-bias is what stops a surface shading itself, so
+        // for a slab it is about half the thickness rather than a tube radius -
+        // with a floor, because the ribbon preset's thickness is 0.
+        const rawWantAO = renderer.cartoonAO === true
+            && renderer.shadowEnabled !== false
+            // ...and never in a composed frame: see the tube's copy of this
+            && !(compose && compose.z);
+        const coarseAO = rawWantAO && _h.isMotionCoarse(renderer, ctx, compose);
+        const wantAO = rawWantAO && !coarseAO;
+        if (coarseAO) {
+            _h.aoSkipsMotion++;
+            renderer._needsAOSettle = true;
+            if (typeof renderer._scheduleAOSettle === 'function') renderer._scheduleAOSettle();
+        } else if (wantAO) {
+            _h.aoPasses++;
+            renderer._needsAOSettle = false;
+        }
+        let aoOpts = null;
+        if (wantAO) {
+            aoOpts = _h._aoOptsScratch;
+            aoOpts.scale = _h.drawScale();
+            aoOpts.strength = typeof renderer.shadowStrength === 'number' ? renderer.shadowStrength : 0.5;
+            aoOpts.intensity = typeof renderer.shadowIntensity === 'number' ? renderer.shadowIntensity : 0.95;
+            aoOpts.density = typeof renderer.cartoonAODensity === 'number' ? renderer.cartoonAODensity : _h.CARTOON_AO_DENSITY;
+            aoOpts.selfBias = typeof renderer.cartoonAOSelfBias === 'number'
+                ? renderer.cartoonAOSelfBias
+                : Math.max(0.8, (renderer.cartoonThickness || 0) * 0.5 + 0.5);
+            aoOpts.amount = typeof renderer.cartoonAOAmount === 'number' ? renderer.cartoonAOAmount : _h.CARTOON_AO_AMOUNT;
+        }
+        // GHOSTED RESIDUES, WRITTEN INTO THE TEXTURE THE MESH IS ALREADY
+        // TESTED AGAINST. Here rather than where the opacity is SET, because
+        // the texture belongs to the mesh: ensureVisTexture fills it solid
+        // whenever the structure's size changes, so a fade set before a
+        // rebuild would be quietly undone. Applying it on the frame, against a
+        // stamp, costs one comparison when nothing has moved.
+        _h.applyResidueOpacity(renderer);
+        prm.renderer = renderer;
+        const layers = (typeof window !== 'undefined') ? window.py2dmolLayers : null;
+        const layersActive = !!(layers && typeof layers.hasActiveLayers === 'function' && layers.hasActiveLayers(renderer));
+        const voVisible = !(targetInfo.mode === 'viewport-overlay' && !targetInfo.visible);
+        if (voVisible) {
+            const frCur = _h.viewSpanOf(renderer, !_h.stationDraw);
+            _h.setClipPlanes(renderer._viewSpaceClipPlanes ? renderer._viewSpaceClipPlanes(frCur.centre, _h.currentRot()) : null);
+            _h.layerTargetFbo = layersActive ? layers.beginSceneTarget(_h.activeW, _h.activeH, renderer, compose, _h.clipPlanesMeta) : null;
+            if (layersActive) {
+                _h._layerZPadLayers = layers; _h._layerZPadRenderer = renderer; _h._layerZPadCentre = frCur.centre;
+                prm.layerZPad = _h._layerZPadFn;
+            } else {
+                prm.layerZPad = null;
+            }
+            try {
+                _h.drawResident(_h.appCv, prm, aoOpts);
+                if (layersActive && !(compose && compose.deferPresent)) {
+                    layers.compositeAndPresent(renderer, _h._fillLayerPassInput(
+                        _h.layerTargetFbo, _h.activeW, _h.activeH, _h.activeVX, _h.activeVY,
+                        displayWidth, displayHeight, _h.currentRot(), _h.drawScale(), frCur.centre,
+                        _h.isPersp(), _h.focalLength(), _h.activeZRange, _h.clearAlpha, _h.PAPER,
+                        _h.clipNear, _h.clipFar, _h.clipFade, _h.clipPlanesMeta
+                    ));
+                }
+            } finally {
+                _h.layerTargetFbo = null;
+                prm.layerZPad = null;
+                _h._layerZPadLayers = null; _h._layerZPadRenderer = null; _h._layerZPadCentre = null;
+                _h._layerPassInput.rot = null; _h._layerPassInput.centre = null; _h._layerPassInput.zRange = null; _h._layerPassInput.clipPlanes = null;
+            }
+        }
+        if (!compose) renderer._pickPending = null;
+        renderer._appPickPending = voVisible ? _h.captureAppProjection(renderer, displayWidth, displayHeight) : null;
+        // ...and onto the canvas the app owns, under whatever transform it is
+        // holding, which is why this saves and restores it - or, presenting
+        // directly, the layer is placed under that canvas and nothing is copied.
+        _h.finishRenderTarget(renderer, ctx, compose, targetInfo);
+        if (renderer && _h.rendererFailCount.has(renderer)) _h.rendererFailCount.delete(renderer);
+        return true;
+}
+
 function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) {
     if (!window.py2dmolCartoon || typeof document === 'undefined') return false;
     if (renderer && (_h.rendererFailCount.get(renderer) || 0) >= _h.GPU_RENDERER_FAIL_LIMIT) return false;
@@ -1500,428 +2029,19 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
         _h.currentCapCentre = _h.viewSpanOf(renderer, !_h.stationDraw).centre;
         let stationFast = false;
         _h.stationDecline = null;
-        // ...and the cover count with it: it describes THIS frame's table and
-        // a stale one would let a build skip rows that will be drawn.
         _h.stationCoverCount = -1;
         _h.stationCoverMesh = null;
-        // never across a frame boundary - see heldCapture
         _h.heldCapture = null;
-        // 🔴 AND THE STATION MESH THE FAST PATH BUILT, for the rebuild that may
-        // follow. A declining step used to capture the frame THREE times: once
-        // for the mapping comparison, once for the rebuild, and once more to
-        // reinstall the table afterwards. The third is this one, and the mesh
-        // it needs has already been computed - from the same prims, by the same
-        // function - a few hundred lines above.
-        let stationMeshThisFrame = null;
         // INVARIANT: THE TRAJECTORY FAST PATH, AND IT ARMS ITSELF.
         // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6138-the-trajectory-fast-path-an
-        if (!_h.stationDraw) {
-            _h.stationDecline = 'the station path is off (setStationDraw)';
-        } else if (!_h.appTopoSig) {
-            _h.stationDecline = 'there was no previous topological key to compare'
-                + ' against - the last frame did not leave one';
+        stationFast = _tryStationFastPath(renderer, displayWidth, displayHeight, colors, sig, topoSig, prm, stationOwnerKey);
+        if (_raSt.reenter) {
+            return _h.renderApp(renderer, ctx, displayWidth, displayHeight, colors);
         }
-        if (_h.stationDraw && topoSig !== _h.appTopoSig && _h.appTopoSig) {
-            const a = String(_h.appTopoSig).split('|');
-            const b = String(topoSig).split('|');
-            const at = [];
-            for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
-                if (a[i] !== b[i]) at.push(`${i}: ${a[i]} -> ${b[i]}`);
-            }
-            _h._DBG.topoMoved = at;
-            _h.stationDecline = 'the topological key moved at ' + at.join('; ');
-        }
-        // INVARIANT: AND THE TABLE MUST COVER THE WHOLE MESH, NOT A PREFIX OF IT.
-        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6199-and-the-table-must-cover-the
-        const tail = _h.resident ? _h.resident.count - (_h.residentStations
-            ? _h.residentStations.count : 0) : 0;
-        // 🔴 A CONTACT OR A PLUGIN LINE IS ALL EDGES AND NO FILL, so on a
-        // structure with no ligand `tail` is 0 and the tail was never rebuilt:
-        // every contact and plugin line stayed where the mesh was built while
-        // the ribbon moved on (tests/station_tail.py, 1,890 and 4,316 px).
-        // A plugin whose key moved needs no term of its own here - anything it
-        // drew is already fill or edges, and one that starts drawing changes
-        // the prim count, which fails the station mapping and rebuilds.
-        const tailEdges = (_h.residentPartSpans && _h.residentPartSpans.length >= 3)
-            ? (_h.residentStationedSide
-                ? _h.residentPartSpans[2].edgeLen
-                : _h.residentPartSpans[1].edgeLen + _h.residentPartSpans[2].edgeLen)
-            : 0;
-        const pluginNow = _h.pluginKeyOf(renderer);
-        const pluginMoved = pluginNow !== _h.residentPluginKey;
-        const hasTail = tail > 0 || tailEdges > 0;
-        // 🔴 EVERY WAY PAST THIS BRANCH HAS TO HAVE A NAME. The four conditions
-        // below are each a decline, and two of them - no resident mesh, no
-        // station table - were not named by anything above: a frame that
-        // rebuilt for one of those reported "no reason recorded", which is the
-        // fault stationDecline was added to fix, one layer further in.
-        if (sig !== _h.appSig && !_h.stationDecline) {
-            if (!_h.resident) {
-                _h.stationDecline = 'there is no resident mesh to update';
-            } else if (!_h.residentStations) {
-                _h.stationDecline = 'there is no station table: '
-                    + (_h.stationRefusal || 'installStations did not run');
-            }
-        }
-        // 🔴 WHY THIS GATE SAID NO, named. A frame that takes neither the
-        // station path nor a rebuild draws the PREVIOUS frame's geometry under
-        // this frame's coordinates, and the counters for the two paths both
-        // read zero - so the reason has to be recorded where the decision is
-        // made. See tests/outline_sync.py --play, the first wrap after Play.
-        if (typeof window !== 'undefined' && _h._DBG.gateProbe) {
-            _h._DBG.gateWhy = {
-                // the two strings themselves, because "they are equal" is not
-                // the same fact as "they should have been"
-                sigNow: String(sig), sigWas: String(_h.appSig),
-                sigSame: sig === _h.appSig,
-                noResident: !_h.resident,
-                noStations: !_h.residentStations,
-                notDrawing: !_h.stationDraw,
-                topoMoved: topoSig !== _h.appTopoSig,
-            };
-        }
-        // INVARIANT: A RESIZE IS A REDRAW FOR THE RIBBON AND NOT YET FOR THE TAIL.
-        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6268-a-resize-is-a-redraw-for-the
-        const canvasMoved = !!_h.resident && _h.resident.capW !== undefined
-            && (_h.resident.capW !== displayWidth || _h.resident.capH !== displayHeight);
-        if (_h.stationDraw && canvasMoved && hasTail && !_h.stationDecline) {
-            _h.stationDecline = `the canvas moved to ${displayWidth}x${displayHeight}`
-                + ` and ${tail} rows (${tailEdges / _h.ED_FLOATS} edges) are a tail, which is rebuilt by unprojecting`
-                + " this frame's capture at the MESH's scale and cannot follow";
-        }
-        if (sig !== _h.appSig && _h.resident && _h.residentStations && _h.stationDraw
-            && topoSig === _h.appTopoSig && !(canvasMoved && hasTail)) {
-            const mesh = _h.stationMeshNow(renderer, displayWidth, displayHeight, colors);
-            stationMeshThisFrame = mesh;
-            // 🔴 AND THE TAIL IS REBUILT BEFORE THE RIBBON IS TOUCHED. The
-            // station table describes rib prims; side chains, ligands and
-            // contacts have no stations and were being issued from the frame
-            // the mesh was built at - 1.53% of the frame on 1TIM with 74 side
-            // chains out. refreshSticksFrom rewrites just those two parts.
-            //
-            // FIRST, because it is the one that can refuse: it validates every
-            // span before it writes, so a refusal leaves the buffers untouched
-            // and this falls back to a full rebuild with nothing half-applied.
-            // updateStations, by contrast, has already rewritten the textures
-            // by the time it can tell you it worked.
-            _h.lastStickRefresh = null;
-            // ...and the cheap question first: if the ribbon's own mapping has
-            // moved this frame rebuilds regardless, and rebuilding the sticks
-            // on the way to finding that out is pure waste.
-            const matched = !!mesh && _h.stationsMatch(mesh);
-            // ...and when it did not match, what a splice would have been.
-            // Recorded whether or not anything acts on it, so the shape of the
-            // decline can be sized before it is relied on.
-            _h._STATIONS.lastSplicePlan = matched ? null : _h.stationSplicePlan(mesh);
-            if (!mesh) {
-                _h.stationDecline = 'the capture produced no mesh: '
-                    + (_h.stationRefusal || 'stationMeshOf returned nothing');
-            } else if (!matched) {
-                _h.stationDecline = 'the station mapping moved: '
-                    + (_h.lastStationUpdate || 'no reason recorded');
-            }
-            // 🔴 AT THE SCALE THE CAPTURE WAS TAKEN AT, NOT THE MESH'S. The
-            // tail - ligands, base plates, contacts - is rebuilt by
-            // unprojecting THIS frame's prims, and `unproject` divides by the
-            // scale that projected them. Handed `resident.scale` it divided
-            // by the scale of the BUILD, so every tail coordinate came out
-            // multiplied by live/built: at zoom 1 the two are equal and
-            // nothing shows, and at any other zoom the ligand is thrown that
-            // many times further from the centre. Reported as distortion
-            // after zooming in, playing, and zooming out - which is exactly
-            // the sequence that plays frames at a zoom the mesh was not built
-            // at. Measured on an AlphaFold 3 fold: 11,218 of 498,436 pixels
-            // against a rebuild of the same frame at zoom 3, 14,111 at 3.5,
-            // 51 at zoom 1. The model space the rows land in is the same
-            // either way; only the number that gets them there was wrong.
-            const tailOk = !matched || !hasTail
-                || _h.refreshSticksFrom(mesh.prims, mesh.capScale || _h.resident.scale, prm);
-            if (!tailOk) {
-                _h.stationRefusal = `${tail} of ${_h.resident.count} rows (${tailEdges / _h.ED_FLOATS} edges) are not`
-                    + ' described by stations, and rebuilding them failed: '
-                    + (_h.lastStickRefresh ? _h.lastStickRefresh.why : 'no mesh');
-                _h.stationDecline = _h.stationRefusal;
-            }
-            if (mesh && matched && tailOk && _h.updateStations(mesh)) {
-                // 🔴 AND THE OVERLAY MOVES WITH THE PICTURE. Committed only on
-                // the branch that actually took the step: on the other one the
-                // frame is rebuilt below and fills these itself.
-                const np = _h.modelPositions(mesh.pos);
-                if (np) { _h.appPos = np; _h._DBG.gpuPosCount = mesh.pos.length; }
-                _h.setAppState(sig, renderer);
-                _h.residentPluginKey = pluginNow;
-                _h.appColors = colors;
-                // INVARIANT: AND THE COLOURS ARE UPLOADED, NOT MERELY RECORDED.
-                // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6356-and-the-colours-are-uploaded
-                const stationKey = _h.colourKeyOf(colors);
-                if (stationKey !== _h.appColourKey) {
-                    _h.appColourKey = stationKey;
-                    _h.appColors = colors;
-                    if (_h.appPalComplete) {
-                        _h.recolour();
-                        _h.appPalSig = _h.palSigOf(renderer, colors);
-                    } else {
-                        // Baked colours: the mesh carries them per instance, so
-                        // there is no texture to repaint and this frame has to
-                        // be built. Same answer the colour-only branch gives.
-                        _h.setAppState(null);
-                        _h.appPalSig = '';
-                        _h.heldCapture = null;
-                        return _h.renderApp(renderer, ctx, displayWidth,
-                                         displayHeight, colors);
-                    }
-                }
-                stationFast = true;
-                _h.stationEverFast = true;   // it paid once; it stays for good
-                // ...and the capture goes with it: nothing below will rebuild,
-                // and the prims are the largest thing a frame holds.
-                _h.heldCapture = null;
-                _h._DBG.stationFastPath = (_h._DBG.stationFastPath || 0) + 1;
-            } else {
-                _h._DBG.stationSlowPath = (_h._DBG.stationSlowPath || 0) + 1;
-                if (!_h.stationDecline) {
-                    _h.stationDecline = 'updateStations refused after the mapping'
-                        + ' matched: ' + (_h.lastStationUpdate || 'no reason'
-                            + ' recorded');
-                }
-            }
-        }
-        // INVARIANT: A DECLINE ON A STRUCTURE THE TABLE HAS NEVER HELPED.
-        // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6408-a-decline-on-a-structure-the
-        if (_h.stationAuto && renderer._autoStationTable !== false
-            && _h.stationDraw && !stationFast && !_h.stationEverFast
-            && sig !== _h.appSig) {
-            if (topoSig !== _h.appTopoSig || pluginMoved) _h.stationTries = 0;
-            else _h.stationTries += 1;
-            if (_h.stationTries >= _h.STATION_TRY_LIMIT) {
-                _h.stationGaveUpFor = stationOwnerKey;
-                _h.stationAuto = false;
-                _h.stationTries = 0;
-                _h.setStationDraw(false);
-                _h.clearResidentStations();
-                if (typeof window !== 'undefined') {
-                    _h._DBG.stationGaveUp = (_h._DBG.stationGaveUp || 0) + 1;
-                }
-            }
-        }
-        // 🔴 IT FALLS THROUGH TO THE ORDINARY ENDING, and does not draw for
-        // itself. drawResident and the blit are forty lines below with the AO
-        // options and the compose rules beside them; a fast path that returned
-        // early would be a second copy of all of that, drifting from the first
-        // the moment either is touched. All it does is skip the rebuild.
         let syncedOwner = false;
         if (!stationFast && (sig !== _h.appSig || !_h.resident)) {
-            // ...and whatever the station path was holding describes the mesh
-            // about to be replaced. See useStations in drawResident.
-            if (_h.residentStations) _h.residentStations.stale = true;
-            // the mesh about to be replaced goes in the spare slot, so the way
-            // back is an upload rather than a build
-            _h.keepMesh(_h.appSig);
-            // THE ONE THING ON THIS PATH THAT DOES NEED rotatedCoords. The
-            // renderer skips its rotation loop when it expects the GPU to take
-            // the frame (see _renderToContext), and a steady frame here never
-            // touches the array - but a REBUILD does, twice: the scene radius
-            // below is measured from it, and captureFrom runs the whole 2D
-            // renderer, which is built on it. Settle the debt before either.
-            if (typeof renderer._ensureRotated === 'function') renderer._ensureRotated();
-            // THE RESIDUE MAP, so a side-chain face knows which residue owns it.
-            // The app numbers side-chain positions above the backbone and keeps
-            // the mapping on the renderer, which is the same shape the harness
-            // builds for itself.
-            let rm = renderer._gpuResMap;
-            if (!rm) rm = (renderer._gpuResMap = { nBase: renderer.coords.length, sidechainMap: renderer.sidechainMap || null });
-            else { rm.nBase = renderer.coords.length; rm.sidechainMap = renderer.sidechainMap || null; }
-            _h.setResidueMap(rm);
-            _h.setSize(displayWidth, displayHeight);
-            _h.setPaletteSource(_h.makePalSourceFn(renderer));
-            _h.setDefaultParams(prmGetter);
-            _h.appColors = colors;
-            _h.appColourKey = _h.colourKeyOf(colors);
-            // THE SCENE'S RADIUS, which is what sets the focal length and so the
-            // whole perspective. RMS about the centroid, the renderer's own
-            // measure - see focalLength().
-            const co = renderer.rotatedCoords;
-            let cx = 0; let cy = 0; let cz = 0;
-            const n = renderer.coords.length;
-            for (let i = 0; i < n; i++) { cx += co[i].x; cy += co[i].y; cz += co[i].z; }
-            if (n > 0) { cx /= n; cy /= n; cz /= n; }
-            let sq = 0;
-            for (let i = 0; i < n; i++) {
-                const dx = co[i].x - cx; const dy = co[i].y - cy; const dz = co[i].z - cz;
-                sq += dx * dx + dy * dy + dz * dz;
-            }
-            _h.setStdDev(n > 0 ? Math.sqrt(sq / n) : 30);
-
-            // DISPLAY PIXELS, not device. The capture is a real call into the
-            // 2D renderer, and it sizes its projection from the width it is
-            // handed: given the device size it centred at 448 instead of 299
-            // and computed a scale 1.5x too large, so the unprojection came
-            // back with model coordinates that were both offset and oversized -
-            // the structure drawn half again too big and off to one side. The
-            // ratio is applied ONCE, at the draw, and nowhere else.
-            const RB = (_h._DBG.rebuild = { t0: performance.now() });
-            // LIVE BYTES AT EACH STAGE, and nothing at all when nobody is
-            // asking: this is the hot path, and a closure and an object per
-            // build to hold numbers no one reads is exactly the kind of cost
-            // a diagnostic must not have. `window.gc` needs
-            // --js-flags=--expose-gc or the reading is garbage, not retention.
-            const hm = _h._DBG.heapProbe ? (() => {
-                const HS = (_h._DBG.heapStages = {});
-                return (k, extra) => {
-                    if (window.gc) { window.gc(); window.gc(); }
-                    HS[k] = Math.round(
-                        ((performance.memory || {}).usedJSHeapSize || 0) / 1e6);
-                    if (extra !== undefined) HS[k + 'N'] = extra;
-                };
-            })() : () => {};
-            hm('start');
-            // 🔴 THE STATION PATH'S CAPTURE, WHERE IT MADE ONE AND WAS THEN
-            // DECLINED. Same renderer, same size, same colours, same frame -
-            // it is this frame's capture, and capturing again is paying twice
-            // for one answer. See heldCapture.
-            const reuse = _h.heldCapture;
-            _h.heldCapture = null;
-            const { prims, ribCap, scale, pos, trace } = reuse || _h.captureFrom(renderer,
-                displayWidth, displayHeight, colors);
-            // WHERE THE RIBBON RAN, handed straight to the renderer: the
-            // capture puts `_traceProbe` back the way it found it, so without
-            // this the samples exist for a moment and are dropped. Stored in
-            // the pre-rotation space by _storeRibbonTrace, because THIS is the
-            // path where the mesh outlives the rotation it was captured at.
-            if (trace && renderer._storeRibbonTrace) {
-                renderer._storeRibbonTrace(trace);
-            }
-            hm('afterCapture', prims.length + (ribCap ? ribCap.pieceCount : 0));
-            RB.capture = +(performance.now() - RB.t0).toFixed(1);
-            if (!prims.length && !(ribCap && ribCap.pieceCount)) return false;
-            // 🔴 THE STATION TABLE'S MESH, FROM THESE PRIMS, BEFORE facesOf
-            // EATS THEM. facesOf(consume) nulls each prim as it reads it and
-            // the array is emptied straight after, so this is the last moment
-            // the prims exist. Building it here rather than at the install
-            // below is what stops a frame with no fast-path mesh - the one that
-            // INSTALLS the table - capturing the same frame a second time.
-            if (_h.stationDraw && !stationMeshThisFrame) {
-                stationMeshThisFrame = _h.stationMeshFrom(renderer, { prims, pos }, _h.currentModelCenter);
-            }
-            // ...and how many faces it covers, for makeResident to decide with.
-            _h.stationCoverCount = (_h.stationDraw && stationMeshThisFrame)
-                ? stationMeshThisFrame.faceCount : -1;
-            _h.stationCoverMesh = (_h.stationCoverCount >= 0) ? stationMeshThisFrame : null;
-            if (_h._DBG.stationFloatProbe && _h.stationCoverMesh) {
-                _h._DBG.lastStations = Float32Array.from(_h.stationCoverMesh.stations);
-                _h._DBG.lastPieces = Float32Array.from(_h.stationCoverMesh.pieces);
-            }
-            const { faces, lines, paletteComplete } = _h.facesOf(prims, prm, true);
-            // 🔴 THE REBUILD COUNTER, AND THIS IS THE LINE THAT DEFINES ONE.
-            // Not "renderApp ran" and not "the signature changed" - a rebuild
-            // is the capture turned into faces and a mesh, which is the work
-            // the station path exists to skip. dev.html's rebuild light reads
-            // this, and tests/station_* divide by it: __labelsHeld and friends
-            // accumulate PER BUILD, so a probe dividing by frames instead
-            // reports a multiple of the truth, which one of mine did.
-            _h._DBG.faceBuilds = (_h._DBG.faceBuilds || 0) + 1;
-            hm('afterFaces', faces.length);
-            // DROPPED AS SOON AS THE FACES EXIST. The capture's primitive list
-            // is the single largest thing this build allocates - 288,611 prims
-            // and 541 MB on a 135,780-position assembly - and nothing reads it
-            // again. It stayed reachable through the whole of makeResident
-            // simply because the binding was still in scope, so its cost was
-            // part of the peak rather than part of a stage. Emptying the array
-            // releases every prim the faces did not keep a reference to.
-            prims.length = 0;
-            hm('primsDropped');
-            RB.facesOf = +(performance.now() - RB.t0).toFixed(1);
-            const prevDeferVis = _h._deferVisAllocToApply;
-            _h._deferVisAllocToApply = true;
-            try {
-                _h.makeResident(faces, scale, prm, lines, ribCap);
-            } finally {
-                _h._deferVisAllocToApply = prevDeferVis;
-            }
-            hm('afterMesh');
-            // ...and the stage-1 measurement, when a probe asks. Here as well
-            // as after a station update, because a structure that never moves
-            // never takes that path and would report nothing.
-            if (_h._DBG.edgeTopology && _h.stationCoverMesh) {
-                _h._DBG.edgeTopologyResult = _h.edgeTopology(_h.stationCoverMesh);
-            }
-            RB.total = +(performance.now() - RB.t0).toFixed(1);
-            // the mesh's scale already carries the zoom it was captured at, so
-            // the draw multiplies by the RATIO rather than by the zoom itself
-            if (_h.resident) {
-                const capFr = _h.viewSpanOf(renderer);
-                _h.resident.capCentre = [_h.currentModelCenter[0], _h.currentModelCenter[1], _h.currentModelCenter[2]];
-                _h.resident.capHalf = { x: capFr.half.x, y: capFr.half.y };
-                _h.resident.capW = displayWidth;
-                _h.resident.capH = displayHeight;
-            }
-            // THE DRAWN POSITIONS, in model space. Everything on top of the
-            // canvas - the selection halo, the sequence hover, click-picking -
-            // reads renderer.screenX/screenY, and the 2D pass fills them at the
-            // END of a render that the GPU path no longer runs every frame. So
-            // the positions are captured once and re-projected per frame, which
-            // is exactly what that tail does.
-            // a diagnostic, and the one that matters: zero here means the
-            // overlay has nothing to project and will silently go stale
-            _h._DBG.gpuPosCount = pos ? pos.length : 0;
-            _h.appPos = _h.modelPositions(pos);
-            _h.setAppState(sig, renderer);
-            _h.residentPluginKey = pluginNow;
-            // ...and what the mesh's TOPOLOGY was, which is what the trajectory
-            // fast path above compares against. Recorded here and nowhere else:
-            // this is the only place a mesh is actually built.
-            _h.appTopoSig = topoSig;
-            // CAN THIS MESH BE REPAINTED AT ALL? Only if every face knows which
-            // slot of `colors` it took. A prim whose colour did NOT come from
-            // the palette - an ss-mode colour, or any per-residue override,
-            // which is what a SELECTION is - reports ciPalette false and
-            // carries a baked colour instead. Recolouring such a mesh changes
-            // nothing, which is exactly how selecting a residue stopped
-            // showing: the ribbon kept the colour it was captured with. Where
-            // the palette is incomplete a colour change rebuilds instead.
-            // 🔴 AND THE STATION TABLE IS REBUILT WITH THE MESH. Without this
-            // the path can only ever be installed by hand: a rebuild marks the
-            // table stale and nothing puts it back, so the first frame that
-            // needs one falls back for good. Costs a second capture, on the
-            // path that was already the slow one - and there are none of those
-            // in a trajectory once the topology holds.
-            if (_h.stationDraw && _h.stationFillRows) {
-                // ...from the mesh this frame already built where there is one.
-                // It came from the same prims the rebuild above just used - the
-                // capture is shared through heldCapture - so it describes this
-                // frame's faces, which is exactly what the table has to
-                // describe. Only a frame that never tried the fast path
-                // captures here.
-                const sm = stationMeshThisFrame
-                    || _h.stationMeshNow(renderer, displayWidth, displayHeight, colors);
-                if (sm) _h.installStations(sm, _h.stationFillRows);
-                // INVARIANT: AND THE RIBBON'S SHARE OF THE DEPTH RANGE IS RETAKEN FROM THE TABLE, because that is where every LATER frame takes it from.
-                // Full note: docs/INCIDENT_HISTORIES.md#paintgl-l6644-and-the-ribbon-s-share-of-th
-                if (sm && _h.resident && _h.residentStations && _h.residentStations.count > 0
-                    && _h.resident.centroids
-                    && _h.resident.centroids.length >= _h.residentStations.count * 3) {
-                    const sr = _h.stationBoundsInto(sm, _h.resident.centroids,
-                        _h.residentStations.count);
-                    if (sr > 0) {
-                        const radius = Math.max(sr, _h.resident.tailRad || 0);
-                        _h.resident.zMin = -radius;
-                        _h.resident.zMax = radius;
-                        _h.resident.rad = radius;
-                        _h.invalidateShadeRange(false);
-                    }
-                }
-            }
-            _h.appPalComplete = paletteComplete !== false;
-            _h.appPalSig = _h.palSigOf(renderer, colors);
-            // ...reported, because it decides whether a colour change is an
-            // upload or a rebuild, and one baked face out of a hundred
-            // thousand is the difference. tests/gpu_recolour.py reads it.
-            if (typeof window !== 'undefined') {
-                _h._DBG.palComplete = _h.appPalComplete;
-                // ...and the signature itself, so a probe can say WHICH term
-                // moved rather than that something did. Same trick __topoMoved
-                // plays for the topology key.
-                _h._DBG.lastSig = sig;
+            if (!_rebuildResidentMesh(renderer, displayWidth, displayHeight, colors, sig, topoSig, prm, prmGetter, _raSt.pluginNow)) {
+                return false;
             }
         } else {
             // Ensure current owner's palette source, residue map, params, and size are always active on same-sig or station hits.
@@ -1946,113 +2066,7 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
                 _h.appColors = colors;
             }
         }
-        if (!_h.resident) return false;
-        if (!syncedOwner) {
-            _h.syncActiveOwnerBindings(renderer, fastSnap, displayWidth, displayHeight, prmGetter, sig);
-        }
-        if (!fastSnap) {
-            _h.recordGpuSnap(renderer, w, h, colors, sigBody, sig, _h.appPalSig, _h.appColourKey, _h.currentModelCenter);
-        }
-        const fr = _h.viewSpanOf(renderer, !_h.stationDraw);
-        const capC = _h.resident.capCentre || _h.currentModelCenter;
-        const ignoreCapCanvas = (typeof window !== 'undefined' && _h._DBG.ignoreCapCanvas);
-        const capCanvasW = ignoreCapCanvas ? displayWidth : (_h.resident.capW || displayWidth);
-        const capCanvasH = ignoreCapCanvas ? displayHeight : (_h.resident.capH || displayHeight);
-        _h._viewShiftScratch[0] = capC[0] - fr.centre[0];
-        _h._viewShiftScratch[1] = capC[1] - fr.centre[1];
-        _h._viewShiftScratch[2] = capC[2] - fr.centre[2];
-        _h.setViewTransform(_h.spanFit(displayWidth, displayHeight, fr.half)
-            / _h.spanFit(capCanvasW, capCanvasH, _h.resident.capHalf || fr.half),
-            _h._viewShiftScratch);
-        // ...and tell the renderer what the picture is actually drawn at. A pan
-        // converts its drag from pixels to Angstrom with this, and on a GPU
-        // frame the 2D block that normally sets it never runs - so without this
-        // a pan after an Orient moves by the wrong amount. The tube GPU path
-        // sets it for the same reason (core/mol.js).
-        renderer._viewScale = _h.drawScale() / _h.pixelRatio;
-        // THE CARTOON'S OWN OCCLUSION, when it is asked for. GPU only, and off
-        // OFF UNTIL ASKED FOR, renderer.cartoonAO === true. It works and it is
-        // calibrated (see CARTOON_AO_DENSITY), but it is a look being invented
-        // rather than a pass being ported: the 2D cartoon has no occlusion, so
-        // with it on by default the GPU switch would change the drawing.
-        //
-        // Its two constants are not the tube's. Density is the areal weight of
-        // the kernel and a ribbon covers far more Angstrom per drawn thing than
-        // a tube does; the self-bias is what stops a surface shading itself, so
-        // for a slab it is about half the thickness rather than a tube radius -
-        // with a floor, because the ribbon preset's thickness is 0.
-        const rawWantAO = renderer.cartoonAO === true
-            && renderer.shadowEnabled !== false
-            // ...and never in a composed frame: see the tube's copy of this
-            && !(compose && compose.z);
-        const coarseAO = rawWantAO && _h.isMotionCoarse(renderer, ctx, compose);
-        const wantAO = rawWantAO && !coarseAO;
-        if (coarseAO) {
-            _h.aoSkipsMotion++;
-            renderer._needsAOSettle = true;
-            if (typeof renderer._scheduleAOSettle === 'function') renderer._scheduleAOSettle();
-        } else if (wantAO) {
-            _h.aoPasses++;
-            renderer._needsAOSettle = false;
-        }
-        let aoOpts = null;
-        if (wantAO) {
-            aoOpts = _h._aoOptsScratch;
-            aoOpts.scale = _h.drawScale();
-            aoOpts.strength = typeof renderer.shadowStrength === 'number' ? renderer.shadowStrength : 0.5;
-            aoOpts.intensity = typeof renderer.shadowIntensity === 'number' ? renderer.shadowIntensity : 0.95;
-            aoOpts.density = typeof renderer.cartoonAODensity === 'number' ? renderer.cartoonAODensity : _h.CARTOON_AO_DENSITY;
-            aoOpts.selfBias = typeof renderer.cartoonAOSelfBias === 'number'
-                ? renderer.cartoonAOSelfBias
-                : Math.max(0.8, (renderer.cartoonThickness || 0) * 0.5 + 0.5);
-            aoOpts.amount = typeof renderer.cartoonAOAmount === 'number' ? renderer.cartoonAOAmount : _h.CARTOON_AO_AMOUNT;
-        }
-        // GHOSTED RESIDUES, WRITTEN INTO THE TEXTURE THE MESH IS ALREADY
-        // TESTED AGAINST. Here rather than where the opacity is SET, because
-        // the texture belongs to the mesh: ensureVisTexture fills it solid
-        // whenever the structure's size changes, so a fade set before a
-        // rebuild would be quietly undone. Applying it on the frame, against a
-        // stamp, costs one comparison when nothing has moved.
-        _h.applyResidueOpacity(renderer);
-        prm.renderer = renderer;
-        const layers = (typeof window !== 'undefined') ? window.py2dmolLayers : null;
-        const layersActive = !!(layers && typeof layers.hasActiveLayers === 'function' && layers.hasActiveLayers(renderer));
-        const voVisible = !(targetInfo.mode === 'viewport-overlay' && !targetInfo.visible);
-        if (voVisible) {
-            const frCur = _h.viewSpanOf(renderer, !_h.stationDraw);
-            _h.setClipPlanes(renderer._viewSpaceClipPlanes ? renderer._viewSpaceClipPlanes(frCur.centre, _h.currentRot()) : null);
-            _h.layerTargetFbo = layersActive ? layers.beginSceneTarget(_h.activeW, _h.activeH, renderer, compose, _h.clipPlanesMeta) : null;
-            if (layersActive) {
-                _h._layerZPadLayers = layers; _h._layerZPadRenderer = renderer; _h._layerZPadCentre = frCur.centre;
-                prm.layerZPad = _h._layerZPadFn;
-            } else {
-                prm.layerZPad = null;
-            }
-            try {
-                _h.drawResident(_h.appCv, prm, aoOpts);
-                if (layersActive && !(compose && compose.deferPresent)) {
-                    layers.compositeAndPresent(renderer, _h._fillLayerPassInput(
-                        _h.layerTargetFbo, _h.activeW, _h.activeH, _h.activeVX, _h.activeVY,
-                        displayWidth, displayHeight, _h.currentRot(), _h.drawScale(), frCur.centre,
-                        _h.isPersp(), _h.focalLength(), _h.activeZRange, _h.clearAlpha, _h.PAPER,
-                        _h.clipNear, _h.clipFar, _h.clipFade, _h.clipPlanesMeta
-                    ));
-                }
-            } finally {
-                _h.layerTargetFbo = null;
-                prm.layerZPad = null;
-                _h._layerZPadLayers = null; _h._layerZPadRenderer = null; _h._layerZPadCentre = null;
-                _h._layerPassInput.rot = null; _h._layerPassInput.centre = null; _h._layerPassInput.zRange = null; _h._layerPassInput.clipPlanes = null;
-            }
-        }
-        if (!compose) renderer._pickPending = null;
-        renderer._appPickPending = voVisible ? _h.captureAppProjection(renderer, displayWidth, displayHeight) : null;
-        // ...and onto the canvas the app owns, under whatever transform it is
-        // holding, which is why this saves and restores it - or, presenting
-        // directly, the layer is placed under that canvas and nothing is copied.
-        _h.finishRenderTarget(renderer, ctx, compose, targetInfo);
-        if (renderer && _h.rendererFailCount.has(renderer)) _h.rendererFailCount.delete(renderer);
-        return true;
+        return _finishDrawAndCompose(renderer, ctx, displayWidth, displayHeight, w, h, colors, compose, targetInfo, fastSnap, prm, prmGetter, sigBody, sig, syncedOwner);
     } catch (err) {
         // A FAILURE HERE FALLS BACK, it does not break the viewer. The 2D path
         // is still complete and still correct; the GPU is an accelerator.
@@ -2077,6 +2091,8 @@ function renderApp(renderer, ctx, displayWidth, displayHeight, colors, compose) 
             _h.layerTargetFbo = null;
         }
         return false;
+    } finally {
+        _raSt.stationMeshThisFrame = null;
     }
 }
 
