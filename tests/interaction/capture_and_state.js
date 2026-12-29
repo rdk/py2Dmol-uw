@@ -204,25 +204,56 @@ t('detect cyclic is off by default in the web app, and on in Python', () => {
 // the obvious way for this bug to come back on half the colour modes. Checked
 // against the source text, the way the frame builders are.
 t('both segment colour paths resolve through _colorSegmentPosition', () => {
-    for (const fn of ['_calculateSegmentColors', '_calculatePlddtColors']) {
-        // the DEFINITION, not the first call site: `this.colors =
-        // this._calculateSegmentColors()` appears earlier in the file, and
-        // slicing from there reads somebody else's body.
-        const m = src.match(new RegExp('\\n        ' + fn + '\\s*\\('));
-        if (!m) throw new Error(fn + ' is gone - it was renamed, so nothing'
-            + ' here checks it any more');
-        const i = m.index;
-        // the body, to the next method at the same indentation
-        const end = src.indexOf('\n        }', i);
-        const body = src.slice(i, end);
-        if (!/_colorSegmentPosition\(/.test(body)) {
-            throw new Error(fn + ' does not call _colorSegmentPosition - it is'
-                + ' back on segInfo.origIndex, so the bond joining a side chain'
-                + ' to its backbone takes the main chain colour again');
-        }
-        if (/const positionIndex = segInfo\.origIndex/.test(body)) {
-            throw new Error(fn + ' still reads segInfo.origIndex directly');
-        }
+    // Behavioral check: both _calculateSegmentColors and _calculatePlddtColors
+    // invoke _colorSegmentPosition and colour a root side-chain bond from its returned index.
+    const mkColorProbe = (mode) => {
+        const v = new Cls();
+        const calls = [];
+        v.segmentIndices = [{ idx1: 0, idx2: 1, origIndex: 0, type: 'L' }];
+        v.coords = [[0, 0, 0], [1, 0, 0]];
+        v.positionTypes = ['P', 'L'];
+        v.chains = ['A', 'A'];
+        v.plddts = [95, 20];
+        v.colorMode = mode;
+        v.currentObjectName = 'obj';
+        v.currentFrame = 0;
+        v.objectsData = { obj: { sidechainColor: { 1: '#ff0000' } } };
+        v.overlayState = { enabled: false };
+        v._colorSegmentPosition = (seg) => { calls.push(seg); return seg.idx2; };
+        v.getAtomColor = (i) => (i === 1 ? { r: 255, g: 0, b: 0 } : { r: 0, g: 0, b: 255 });
+        v.getColorOverride = () => null;
+        v._getEffectiveColorMode = () => mode;
+        v._calculateSegmentColors();
+        const segOut = v._calculateSegmentColors();
+        const plddtOut = v._calculatePlddtColors(v.plddts, mode);
+        return { calls, segOut, plddtOut };
+    };
+    const std = mkColorProbe('chain');
+    if (std.calls.length < 2 || !std.segOut[0] || std.segOut[0].r !== 255 || std.segOut[0].b !== 0) {
+        throw new Error('_calculateSegmentColors did not colour from _colorSegmentPosition: ' + JSON.stringify(std.segOut[0]));
+    }
+    const plddtCalls = [];
+    const vp = new Cls();
+    vp.segmentIndices = [{ idx1: 0, idx2: 1, origIndex: 0, type: 'L' }];
+    vp.coords = [[0, 0, 0], [1, 0, 0]];
+    vp.positionTypes = ['P', 'L'];
+    vp.chains = ['A', 'A'];
+    vp.plddts = [95, 20];
+    vp.colorMode = 'plddt';
+    vp.currentObjectName = 'obj';
+    vp.currentFrame = 0;
+    vp.objectsData = { obj: {} };
+    vp.overlayState = { enabled: false };
+    vp._colorSegmentPosition = (seg) => { plddtCalls.push(seg); return seg.idx2; };
+    vp.getColorOverride = () => null;
+    vp._getEffectiveColorMode = () => 'plddt';
+    const pColors = vp._calculatePlddtColors(vp.plddts, 'plddt');
+    if (plddtCalls.length !== 1) {
+        throw new Error('_calculatePlddtColors did not call _colorSegmentPosition');
+    }
+    // Position 1 has pLDDT 20 (very low/orange-red), position 0 has 95 (very high/blue).
+    if (!pColors[0] || pColors[0].r <= pColors[0].b) {
+        throw new Error('_calculatePlddtColors used origIndex 0 (pLDDT 95) instead of _colorSegmentPosition (1, pLDDT 20): ' + JSON.stringify(pColors[0]));
     }
 });
 

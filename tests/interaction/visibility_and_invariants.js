@@ -714,15 +714,27 @@ t('the per-object fields are declared once and walked, not listed per operation'
 // its bases as protein residues of the object beside it, every frame failed,
 // and all 347 atoms were dropped in silence.
 t('side chains are rebuilt from the frame being loaded, not the last one', () => {
-    const src = L.src;
-    const at = src.indexOf('_materialiseSidechains(data) {');
-    const body = src.slice(at, src.indexOf('\n        }\n', src.indexOf('frameAt', at)));
-    if (/const posTypes = this\.positionTypes/.test(body)) {
-        throw new Error("the materialiser reads the renderer's position types,"
-            + ' which describe the array being replaced');
+    // Behavioral check: posTypes selects protein CA-CA vs nucleic C4'-C4' step range
+    // in _materialiseSidechains (src/parts/coords.js), and must read data.position_types
+    // rather than stale renderer.positionTypes.
+    // Case A: protein ~3.3 A spacing with stale nucleic types on renderer.
+    const d = scFixture();
+    const v = scViewer([2]);
+    v.positionTypes = ['D', 'D', 'D', 'D', 'D', 'D'];
+    const out = v._materialiseSidechains(d);
+    if (out.coords.length <= d.coords.length) {
+        throw new Error('_materialiseSidechains used stale renderer nucleic types on a protein frame');
     }
-    if (!/const posTypes = data\.position_types/.test(body)) {
-        throw new Error("the materialiser no longer reads the frame's own types");
+    // Case B: nucleic ~6.0 A spacing with stale protein types on renderer.
+    const dNuc = scFixture();
+    dNuc.coords = [];
+    for (let i = 0; i < 6; i++) dNuc.coords.push([6.0 * i, i % 2 ? 1.5 : -1.5, 0]);
+    dNuc.position_types = ['D', 'D', 'D', 'D', 'D', 'D'];
+    const v2 = scViewer([2]);
+    v2.positionTypes = ['P', 'P', 'P', 'P', 'P', 'P'];
+    const outNuc = v2._materialiseSidechains(dNuc);
+    if (outNuc.coords.length <= dNuc.coords.length) {
+        throw new Error('_materialiseSidechains used stale renderer protein types on a nucleic frame');
     }
 });
 

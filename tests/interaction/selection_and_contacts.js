@@ -450,52 +450,53 @@ t('a cut duplex is smoothed exactly as the uncut one was', () => {
 });
 
 t('hiding a base rebuilds the GPU mesh, because a plate is geometry', () => {
-    // A base plate is built from the ribbon frame, not from a position, so
-    // hiding one moves NOTHING else the signature was watching - not the
-    // coordinate count, not the segment list, not the visibility mask. The
-    // mesh was reused and the GPU went on drawing the plate: measured on 1BNA,
-    // 64,454 drawn pixels with the bases hidden and 64,454 with them shown,
-    // against the 2D pass's 50,030.
-    const gpu = readPaintGL();
-    const at = gpu.indexOf('function signatureOf(');
-    const sig = gpu.slice(at, gpu.indexOf('\n}', at));
-    // ...named through mergedObjectSet, because several objects can be on
-    // screen and each carries its own set in its own numbering
-    // (what an absent set means is the field's own business now - see
-    // OBJECT_STATE - so the caller names the field and nothing else)
-    if (!/mergedObjectSet\('bases'\)/.test(sig) || !/setKeyOf\(b\)/.test(sig)) {
-        throw new Error('the mesh signature does not name the base set');
-    }
-    if (!/cartoonBasePlates === false \? 'noplates'/.test(sig)) {
-        throw new Error('the plates switch is not in the signature either');
-    }
-    // ...and the 2D pass is what it has to agree with
-    const cart = L.cartoon;
-    if (!/const baseShown = \(res\) => !baseSet \|\| baseSet\.has\(res\)/.test(cart)) {
-        throw new Error('the 2D pass no longer decides plates per residue');
-    }
-    // SWITCHING ELEMENTS OFF IS GEOMETRY TOO, for the reason the halves term
-    // in the same signature gives: a bond whose ends differ is CUT at its
-    // midpoint when the mesh is captured. The halves term is a LENGTH, and the
-    // array keeps its length whatever is in it, so it cannot see the uncut.
-    if (!/mergedObjectSet\('elements'\)/.test(sig) || !/setKeyOf\(e\)/.test(sig)) {
-        throw new Error('the mesh signature does not name the element set, so'
-            + ' switching element colours off leaves the cut mesh on screen');
-    }
-    // 🔴 BY CONTENT, AND NOT BY IDENTITY EVER AGAIN. These two and the hidden
-    // backbone were keyed on idOf(), a stable integer per object, which answers
-    // "is this the same Set" - and the app builds a NEW Set with the same
-    // members whenever the drawn set changes, so an identical picture read as a
-    // different one and threw the spare mesh away. Measured on two objects,
-    // hiding one and showing it again: 0 rebuilds bare, 1 with a hidden
-    // backbone in play (tests/rebuild_returns.py). idOf is gone; this is what
-    // stops it coming back, here rather than in a comment, because the comment
-    // on the element term said "by identity, like the visibility mask" for a
-    // long time after the mask had been moved off identity for this reason.
-    if (/idOf\(/.test(sig)) {
-        throw new Error('the mesh signature is keying a set by IDENTITY again -'
-            + ' use setKeyOf, which asks what is in it');
-    }
+    // Behavioral check: instantiate py2dmolPaintGLCache directly and test signatureOf.
+    const cacheSrc = fs.readFileSync('src/cartoon/paintgl_cache.js', 'utf8');
+    const sb = {
+        window: {
+            py2dmolCartoon: {
+                stickLodFlat: () => false,
+                sseKey: () => '',
+                pairsKey: () => '',
+            },
+        },
+        Set, Map, WeakMap, Math, Array, Object, String, Number, Boolean,
+        Int32Array, Float32Array, Float64Array, Uint8Array, Uint32Array,
+    };
+    vm.createContext(sb);
+    vm.runInContext(cacheSrc, sb, { filename: 'paintgl_cache.js' });
+    let cacheApi;
+    cacheApi = sb.window.py2dmolPaintGLCache({
+        sharedGeometryKey: () => [],
+        residentEdges: null,
+        _DBG: {},
+        visDigests: new WeakMap(),
+        setKeyOf: (...a) => cacheApi.setKeyOf(...a),
+    });
+    const signatureOf = cacheApi.signatureOf;
+    const mkR = (bases, elements, plates) => ({
+        currentObjectName: 'obj',
+        objectsData: { obj: { maxExtent: 20, bases, elements } },
+        viewerState: { extent: 0 },
+        cartoonThickness: 0, cartoonSheetFlat: 0, cartoonDetail: 4,
+        cartoonArrows: true, cartoonRichardson: false, cartoonStyle: 'ribbon',
+        relativeOutlineWidth: 0, outlineMode: 'none',
+        cartoonBasePlates: plates,
+        naSmooth: true,
+        drawnObjects: () => ['obj'],
+        mergedObjectSet: (k) => (k === 'bases' ? bases : (k === 'elements' ? elements : null)),
+    });
+    const base1 = signatureOf(mkR(new Set([0, 2]), new Set([1]), true), 400, 300, [], false);
+    const base1Same = signatureOf(mkR(new Set([2, 0]), new Set([1]), true), 400, 300, [], false);
+    const baseDiff = signatureOf(mkR(new Set([0]), new Set([1]), true), 400, 300, [], false);
+    const noPlates = signatureOf(mkR(new Set([0, 2]), new Set([1]), false), 400, 300, [], false);
+    const elemSame = signatureOf(mkR(new Set([0, 2]), new Set([1]), true), 400, 300, [], false);
+    const elemDiff = signatureOf(mkR(new Set([0, 2]), new Set([1, 3]), true), 400, 300, [], false);
+    if (base1 !== base1Same) throw new Error('signatureOf keyed bases Set by identity instead of content');
+    if (base1 === baseDiff) throw new Error('signatureOf did not change when bases Set members changed');
+    if (base1 === noPlates) throw new Error('signatureOf did not change when cartoonBasePlates turned false');
+    if (base1 !== elemSame) throw new Error('signatureOf keyed elements Set by identity instead of content');
+    if (base1 === elemDiff) throw new Error('signatureOf did not change when elements Set members changed');
 });
 
 t('the backbone hides per selection, and the side chains keep their CA', () => {
@@ -1061,25 +1062,26 @@ t('Capture draws on the GPU too, at the size it is exporting', () => {
 });
 
 t('Draw takes the 2D path, whatever the GPU setting says', () => {
-    const src2 = L.src;
-    const at = src2.indexOf('const gpuOk = this.useGPU === true');
-    if (at < 0) throw new Error('the cartoon GPU gate moved');
-    const gate = src2.slice(at, at + 260);
-    if (!/!this\.drawMode/.test(gate)) {
-        throw new Error('the cartoon GPU gate ignores Draw, so the build-up runs '
-            + 'invisibly under a finished picture');
-    }
-    // ...and the decision the rest of the frame makes about which path will
-    // draw has to agree, or inertia and the segment floor are answered for the
-    // wrong renderer
-    // BY SHAPE, NOT BY SIGNATURE. This sliced from indexOf('_gpuWillDraw() {'),
-    // so adding the parameter it needed - the CONTEXT, without which an SVG
-    // export skipped the occlusion pass - made indexOf return -1, the slice
-    // start at 0, and the test fail on a change that fixed a bug. L.method
-    // finds a method whatever its arguments are.
-    const willDraw = L.method('_gpuWillDraw');
-    if (!/this\.drawMode/.test(willDraw)) {
-        throw new Error('_gpuWillDraw does not know about Draw');
+    // Behavioral check: both _gpuWillDraw and _gpuWillTake return false when drawMode is true,
+    // even with useGPU === true and an available WebGL2 painter.
+    const hadGpu = global.window.py2dmolCartoonGPU;
+    global.window.py2dmolCartoonGPU = { available: () => true, render: () => true, renderTube: () => true };
+    try {
+        const v = mk();
+        v.useGPU = true;
+        v.cartoonStyle = 'ribbon';
+        v.style = 'cartoon';
+        v.viewerState = { ortho: 1 };
+        const ctx = { canvas: v.canvas, drawImage() {} };
+        v.drawMode = false;
+        if (!v._gpuWillDraw(ctx)) throw new Error('_gpuWillDraw refused GPU when drawMode=false');
+        if (!v._gpuWillTake(ctx, 'cartoon')) throw new Error('_gpuWillTake refused GPU when drawMode=false');
+        v.drawMode = true;
+        if (v._gpuWillDraw(ctx)) throw new Error('_gpuWillDraw stayed on GPU when drawMode=true');
+        if (v._gpuWillTake(ctx, 'cartoon')) throw new Error('_gpuWillTake stayed on GPU when drawMode=true');
+    } finally {
+        if (hadGpu === undefined) delete global.window.py2dmolCartoonGPU;
+        else global.window.py2dmolCartoonGPU = hadGpu;
     }
 });
 

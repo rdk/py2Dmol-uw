@@ -100,16 +100,64 @@ t('setBasesFor reports whether anything actually changed', () => {
 // The renderer must read the set, and must read ABSENT as all - otherwise every
 // nucleic structure ever saved comes back with no rungs.
 t('the renderer draws every base until a selection says otherwise', () => {
-    const cs = L.cartoon;
-    if (!/bases instanceof Set/.test(cs)) {
-        throw new Error('cartoon/geom.js does not consult objectsData[..].bases');
-    }
-    if (!/!baseSet \|\| baseSet\.has\(res\)/.test(cs)) {
-        throw new Error('the renderer does not read an absent set as "all bases"');
-    }
-    if (!/baseShown\(i\)/.test(cs) || !/baseShown\(j\)/.test(cs)) {
-        throw new Error('one half of a pair is not gated - hiding one base of a'
-            + ' duplex has to leave its partner alone');
+    // Behavioral check: render a paired synthetic DNA duplex with bases absent (all),
+    // empty Set (none), and one strand only (half of each pair), counting fill calls.
+    const makeDuplex = (bases) => {
+        const nPairs = 8;
+        const coords = [];
+        const names = [];
+        const types = [];
+        const segs = [];
+        for (let i = 0; i < nPairs; i++) {
+            const ang = i * 36 * Math.PI / 180;
+            const z = i * 3.4;
+            coords.push({ x: 9.0 * Math.cos(ang), y: 9.0 * Math.sin(ang), z });
+            names.push('DA'); types.push('D');
+            if (i > 0) segs.push({ type: 'D', idx1: i - 1, idx2: i });
+        }
+        for (let i = 0; i < nPairs; i++) {
+            const ang = (nPairs - 1 - i) * 36 * Math.PI / 180 + Math.PI;
+            const z = (nPairs - 1 - i) * 3.4;
+            coords.push({ x: 9.0 * Math.cos(ang), y: 9.0 * Math.sin(ang), z });
+            names.push('DT'); types.push('D');
+            if (i > 0) segs.push({ type: 'D', idx1: nPairs + i - 1, idx2: nPairs + i });
+        }
+        const pairs = {};
+        for (let i = 0; i < nPairs; i++) {
+            pairs[i] = 2 * nPairs - 1 - i;
+            pairs[2 * nPairs - 1 - i] = i;
+        }
+        let fills = 0;
+        const ctx = {
+            canvas: { width: 400, height: 400 }, lineWidth: 1, lineJoin: 'round', lineCap: 'butt',
+            miterLimit: 10, globalAlpha: 1, globalCompositeOperation: 'source-over',
+            fillStyle: '#000', strokeStyle: '#000',
+            beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, arc() {},
+            fill() { fills++; }, stroke() {},
+            createLinearGradient() { return { addColorStop() {} }; },
+        };
+        const obj = { maxExtent: 30, pairs };
+        if (bases !== undefined) obj.bases = bases;
+        const r = {
+            coords, rotatedCoords: coords, segmentIndices: segs,
+            positionTypes: types, positionNames: names,
+            _viewportScale: () => 8, _viewHalfSpan: () => 30,
+            viewerState: { extent: 30, zoom: 1, ortho: 1, focalLength: 100 },
+            objectsData: { obj }, currentObjectName: 'obj', currentFrame: 0,
+            lineWidth: 3.0, visibilityMask: null, outlineMode: 'on', relativeOutlineWidth: 3,
+            shadowEnabled: false, cartoonShade: 0, cartoonBasePlates: true, colorMode: 'chain',
+            screenFrameId: 0, screenX: new Float64Array(coords.length), screenY: new Float64Array(coords.length),
+            screenRadius: new Float64Array(coords.length), screenValid: new Uint8Array(coords.length),
+            _calculateSegmentWidthMultiplier: () => 1,
+        };
+        global.window.py2dmolCartoon.render(r, ctx, 400, 400, segs.map(() => ({ r: 100, g: 140, b: 220 })));
+        return fills;
+    };
+    const allFills = makeDuplex(undefined);
+    const noneFills = makeDuplex(new Set());
+    const strandAFills = makeDuplex(new Set([0, 1, 2, 3, 4, 5, 6, 7]));
+    if (!(allFills > strandAFills && strandAFills > noneFills)) {
+        throw new Error(`expected all (${allFills}) > strandA (${strandAFills}) > none (${noneFills}) for base plates`);
     }
 });
 
@@ -896,7 +944,7 @@ t('the GPU is on by default, on the page and in the Python viewer', () => {
     // instead, so the notebook ships ONE bundle with both painters and the
     // renderer decides - which is what the website has always done.
     const py = fs.readFileSync('py2Dmol/viewer.py', 'utf8');
-    if (!/\bgpu\s*=\s*True\b/.test(py)) {
+    if (!/\bgpu(?:\s*:\s*bool)?\s*=\s*True\b/.test(py)) {
         throw new Error('viewer.py lost its gpu setting - it is how a notebook'
             + ' without WebGL2 asks for the painter it can actually use');
     }
