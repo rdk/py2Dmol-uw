@@ -437,6 +437,8 @@ module.exports = function loadMockGL(treeOrOpts, maybeOpts) {
     run('src/cartoon/geom_nucleic.js');
     run('src/cartoon/geom_helpers.js');
     run('src/cartoon/geom_sticks.js');
+    run('src/cartoon/geom_run.js');
+    run('src/cartoon/geom_palette.js');
     run('src/cartoon/geom.js');
     run('src/cartoon/paint2d.js');
     run('src/cartoon/paintgl_shaders.js');

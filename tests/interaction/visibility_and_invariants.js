@@ -2234,7 +2234,7 @@ t('secForColor populates shared SS cache so renderCartoon builds once', () => {
     };
     sb.window.window = sb.window;
     vm.createContext(sb);
-    for (const f of ['geom_ss.js', 'geom_nucleic.js', 'geom_helpers.js', 'geom_sticks.js', 'geom.js', 'paint2d.js']) {
+    for (const f of ['geom_ss.js', 'geom_nucleic.js', 'geom_helpers.js', 'geom_sticks.js', 'geom_run.js', 'geom_palette.js', 'geom.js', 'paint2d.js']) {
         vm.runInContext(L.read('src/cartoon/' + f), sb, { filename: f });
     }
     const C = sb.window.py2dmolCartoon;

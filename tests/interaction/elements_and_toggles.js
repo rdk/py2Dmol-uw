@@ -544,7 +544,7 @@ t('a style belongs to its object, and a width to its style', () => {
             throw new Error('thickness has grown state again - see'
                 + ' thicknessIsChosen in cartoon/geom.js');
         }
-        const geomSrc = fs.readFileSync('src/cartoon/geom.js', 'utf8');
+        const geomSrc = L.cartoon;
         if (!/function thicknessIsChosen/.test(geomSrc)) {
             throw new Error('thicknessIsChosen is gone; something else is'
                 + ' deciding whether a side chain follows the thickness');

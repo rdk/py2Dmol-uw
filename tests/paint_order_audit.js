@@ -24,7 +24,7 @@ const sb = { window: { addEventListener() {}, dispatchEvent() {} },
   console, performance: { now: () => Date.now() }, navigator: {}, Event: function () {} };
 sb.window.window = sb.window; sb.self = sb.window; vm.createContext(sb);
 if (path.basename(SRC) === 'geom.js') {
-    for (const _gf of ['geom_ss.js', 'geom_nucleic.js', 'geom_helpers.js', 'geom_sticks.js']) {
+    for (const _gf of ['geom_ss.js', 'geom_nucleic.js', 'geom_helpers.js', 'geom_sticks.js', 'geom_run.js', 'geom_palette.js']) {
         const _gp = path.join(path.dirname(SRC), _gf);
         if (fs.existsSync(_gp)) vm.runInContext(fs.readFileSync(_gp, 'utf8'), sb, { filename: _gp });
     }

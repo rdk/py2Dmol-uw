@@ -38,7 +38,7 @@ for (const rel of [
     'src/cartoon/geom_ss.js',
     'src/cartoon/geom_nucleic.js',
     'src/cartoon/geom_helpers.js',
-    'src/cartoon/geom_sticks.js',
+    'src/cartoon/geom_sticks.js', 'src/cartoon/geom_run.js', 'src/cartoon/geom_palette.js',
     'src/cartoon/geom.js',
     'src/io/bcif.js',
     'src/core/debug.js',
