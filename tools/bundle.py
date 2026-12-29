@@ -202,7 +202,8 @@ MODULES = [
     Mod('msa-data',   'src/panels/msa_data.js', ['web']),
     Mod('msa-render', 'src/panels/msa_render.js',['web']),
     Mod('msa-interact','src/panels/msa_interact.js',['web']),
-    Mod('msa',        'src/panels/msa.js',      ['web']),
+    Mod('msa-views',  'src/panels/msa_views.js',  ['web']),
+    Mod('msa',        'src/panels/msa.js',        ['web']),
     # the browser UI, split by what each part is for. Load order is loose -
     # everything here is a top-level function called after the page is up - but
     # main.js declares the shared state, so it goes first.
@@ -246,7 +247,7 @@ _GPU_LAYERS = [
     'paintgl-layers-surface', 'paintgl-layers-points', 'paintgl-layers',
 ]
 _APP_MODULES = ['app-pending', 'app', 'app-msa', 'app-upload', 'app-objects', 'app-fetch', 'app-scatter', 'app-session']
-_WEB_EXTRAS = ['gif', 'svg', 'mol-align', 'paint2d', 'scatter', 'seq-render', 'seq-interact', 'seq', 'msa-data', 'msa-render', 'msa-interact', 'msa']
+_WEB_EXTRAS = ['gif', 'svg', 'mol-align', 'paint2d', 'scatter', 'seq-render', 'seq-interact', 'seq', 'msa-data', 'msa-render', 'msa-interact', 'msa-views', 'msa']
 
 BUNDLES = {
     # The notebook: everything a Jupyter cell can reach, panels included.

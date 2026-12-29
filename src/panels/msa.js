@@ -52,10 +52,6 @@
 
     // === Letter-mode helpers (WebLogo-style glyph scaling) ===
 
-
-
-
-
     // ============================================================================
     // INTERNAL STATE
     // ============================================================================
@@ -94,7 +90,6 @@
     let minIdentityThreshold = 0.15;
     let previewIdentityThreshold = 0.15;
 
-
     // Virtual scrolling state
     let visibleSequenceStart = 0;
     let visibleSequenceEnd = 0;
@@ -104,7 +99,6 @@
     // DPI scaling
 
     // Scrollbar constants
-
 
     // Amino acid groups with custom colors
 
@@ -117,17 +111,14 @@
     DAYHOFF_COLORS.gap = { r: 200, g: 200, b: 200 };
     DAYHOFF_COLORS.other = { r: 150, g: 150, b: 150 };
 
-
     let currentIndex = 0;
     for (let i = 1; i < DAYHOFF_GROUP_DEFINITIONS.length; i++) {
         currentIndex += DAYHOFF_GROUP_DEFINITIONS[i - 1].aminoAcids.length;
         DAYHOFF_GROUP_BOUNDARIES.push(currentIndex);
     }
 
-
     // Standard amino acid background frequencies
     // These are the natural occurrence frequencies of amino acids in proteins
-
 
     // Callbacks
     let callbacks = {
@@ -138,7 +129,6 @@
     // CONSTANTS
     // ============================================================================
 
-
     // ============================================================================
     // HELPER FUNCTIONS
     // ============================================================================
@@ -146,10 +136,6 @@
     // ============================================================================
     // UTILITY FUNCTIONS
     // ============================================================================
-
-
-
-
 
     function scheduleRender() {
         if (renderScheduled) return;
@@ -195,14 +181,9 @@
         }
     }
 
-
-
-
     // ============================================================================
     // CORE COMPUTATIONS (Pure Functions)
     // ============================================================================
-
-
 
     // INVARIANT: PAIRED ALIGNMENTS: ONE QUERY, SEVERAL CHAINS A multimer alignment is the chains' queries concatenated, and row s is one...
     // Full note: docs/INCIDENT_HISTORIES.md#msa-l207-paired-alignments-one-query
@@ -288,9 +269,6 @@
      *   in the order the chains appear in the structure
      * @returns {Object|null} an msaData carrying chainBlocks, or null
      */
-
-
-
 
     // ============================================================================
     // SELECTION STATE HELPERS
@@ -402,8 +380,6 @@
         };
     }
 
-
-
     /**
      * By identity, query first - and in a paired alignment, PAIRED first.
      *
@@ -434,19 +410,9 @@
     // dropped so every row lines up with it.
     // FASTA: the alignment is already rectangular; keep the gaps as they are.
 
-
-
-
-
-
-
     // Get canvas container dimensions (accounting for padding)
 
     // Helper specifically for coverage mode: measure available width next to header
-
-
-
-
 
     /**
      * Calculate scroll limits for a given mode
@@ -542,7 +508,6 @@
     // of the two places it was drawn. Blocks are columns of the alignment, the
     // canvases lay out columns, and there is no second unit to convert to.
 
-
     /**
      * A rule at each internal chain boundary, and each chain's letter.
      *
@@ -565,7 +530,6 @@
      * and the label pass asks so it can draw in it. Two copies of this
      * arithmetic would drift by a pixel and the gap would close again.
      */
-
 
     /** The blocks the view is currently drawing, or null. */
     function activeChainBlocks() {
@@ -879,464 +843,18 @@
      * @param {Map<string, Set<number>>} msaSelectedPositions - Map of chainId -> Set of selected MSA positions
      * @returns {Object} - MSA data with selectionMask array
      */
-    function buildSelectionMask(sourceMSAData, chains, msaSelectedPositions) {
-        if (!sourceMSAData || !sourceMSAData.sequences || sourceMSAData.sequences.length === 0) {
-            return sourceMSAData;
-        }
-
-        const queryLength = sourceMSAData.queryLength || sourceMSAData.querySequence?.length || 0;
-        const selectionMask = new Array(queryLength);
-
-        // If null or undefined, all positions are selected (default mode)
-        if (msaSelectedPositions === null || msaSelectedPositions === undefined) {
-            selectionMask.fill(true);
-        } else if (msaSelectedPositions.size === 0) {
-            // Empty Map - dim everything (Hide All was clicked)
-            selectionMask.fill(false);
-        } else {
-            // Check each position - show if at least one chain has it selected
-            for (let pos = 0; pos < queryLength; pos++) {
-                if (!chains || chains.length === 0) {
-                    selectionMask[pos] = true;
-                    continue;
-                }
-
-                let isSelected = false;
-                for (const chainId of chains) {
-                    const chainSelected = msaSelectedPositions.get(chainId);
-                    if (chainSelected && chainSelected.has(pos)) {
-                        isSelected = true;
-                        break; // Early exit optimization
-                    }
-                }
-                selectionMask[pos] = isSelected;
-            }
-        }
-
-        return {
-            ...sourceMSAData,
-            selectionMask
-        };
-    }
-
+    
     // filterBySelectedPositions() removed - now only using dim mode
 
     // ============================================================================
     // RENDERERS (Mode-Specific Drawing)
     // ============================================================================
 
-    function renderMSACanvas() {
-        if (!msaCanvasData || !displayedMSA) return;
-
-        const { canvas, ctx } = msaCanvasData;
-        if (!canvas || !ctx) return;
-
-        const { logicalWidth, logicalHeight } = getLogicalCanvasDimensions(canvas);
-        clearCanvas(ctx, logicalWidth, logicalHeight);
-
-        clampScrollTop(logicalHeight);
-        const visibleRange = getVisibleSequenceRange(logicalHeight);
-        visibleSequenceStart = visibleRange.start;
-        visibleSequenceEnd = visibleRange.end;
-
-        const MSA_CHAR_WIDTH = getCharWidthForMode('msa');
-        const { scrollableAreaX, scrollableAreaY, scrollableAreaWidth, scrollableAreaHeight } =
-            getScrollableAreaForMode('msa', logicalWidth, logicalHeight);
-
-        const queryRowHeight = SEQUENCE_ROW_HEIGHT;
-        const queryY = TICK_ROW_HEIGHT;
-
-        // Draw fixed name column background
-        ctx.fillStyle = '#f0f0f0';
-        ctx.fillRect(0, 0, NAME_COLUMN_WIDTH, logicalHeight);
-        ctx.strokeStyle = '#ccc';
-        ctx.lineWidth = 1;
-        // Draw stroke at the right edge of name column, not overlapping text area
-        ctx.beginPath();
-        ctx.moveTo(NAME_COLUMN_WIDTH, 0);
-        ctx.lineTo(NAME_COLUMN_WIDTH, logicalHeight);
-        ctx.stroke();
-
-        // Draw tick marks (background will be redrawn after labels to cover them)
-        drawTickMarks(ctx, logicalWidth, scrollLeft, MSA_CHAR_WIDTH, scrollableAreaX, scrollableAreaX, logicalWidth);
-
-        // Calculate visible position range
-        const visibleStartPos = Math.floor(scrollLeft / MSA_CHAR_WIDTH);
-        const visibleEndPos = Math.min(displayedMSA.queryLength, visibleStartPos + Math.ceil(scrollableAreaWidth / MSA_CHAR_WIDTH) + 1);
-
-        // Draw visible sequences (virtual scrolling)
-        // Calculate Y position based on actual sequence index to prevent jumping
-        // Sequence 1 starts at scrollableAreaY when scrollTop = 0
-        // As we scroll down (scrollTop increases), sequences move up
-
-        // Pre-calculate constants for performance
-        const minX = scrollableAreaX;
-        const maxX = logicalWidth - SCROLLBAR_WIDTH;
-        const scrollLeftMod = scrollLeft % MSA_CHAR_WIDTH;
-        const halfCharWidth = MSA_CHAR_WIDTH / 2;
-        const halfRowHeight = SEQUENCE_ROW_HEIGHT / 2;
-
-        // Get selection data and chain mappings for dimming
-        // null = all selected (no dimming), Map = selection data, undefined = not initialized
-        const { positions: msaSelectedPositions, chains: chainsForMSA } = getSelectionState();
-
-        // Label rendering options
-        const labelOptions = {
-            padding: 8,
-            fontSize: 12,
-            fontFamily: 'monospace',
-            textColor: '#333'
-        };
-
-        // Draw labels for visible sequences (same visibility as sequences - can go under query and tick bar)
-        for (let i = visibleSequenceStart; i < visibleSequenceEnd && i < displayedMSA.sequences.length; i++) {
-            if (i === 0) continue; // Skip query (drawn separately)
-
-            const seq = displayedMSA.sequences[i];
-            // Calculate Y based on actual sequence index and scrollTop
-            // Sequence i (where i >= 1) should be at: scrollableAreaY + (i-1) * rowHeight - scrollTop
-            const y = scrollableAreaY + (i - 1) * SEQUENCE_ROW_HEIGHT - scrollTop;
-
-            // Draw labels that are visible on canvas (same check as sequences)
-            // Labels can go under query and tick bar - they will be covered by white backgrounds
-            if (y + SEQUENCE_ROW_HEIGHT >= 0 && y <= logicalHeight) {
-                drawSequenceLabel(ctx, seq.name, y, SEQUENCE_ROW_HEIGHT, NAME_COLUMN_WIDTH, labelOptions);
-            }
-
-            // Draw sequence
-            let xOffset = scrollableAreaX - scrollLeftMod;
-
-            // Set text properties for amino acids once per sequence
-            ctx.font = '10px monospace';
-            ctx.textAlign = 'center';
-
-            for (let pos = visibleStartPos; pos < visibleEndPos && pos < seq.sequence.length; pos++) {
-                if (xOffset + MSA_CHAR_WIDTH < minX) {
-                    xOffset += MSA_CHAR_WIDTH;
-                    continue;
-                }
-                if (xOffset >= maxX) break;
-
-                const aa = seq.sequence[pos];
-                const color = getDayhoffColor(aa);
-                let r = color.r, g = color.g, b = color.b;
-
-                // Apply dimming if this position is not selected
-                const dimFactor = 0.3;
-                const isSelected = !displayedMSA.selectionMask || displayedMSA.selectionMask[pos];
-                if (!isSelected) {
-                    r = Math.round(r * dimFactor + 255 * (1 - dimFactor));
-                    g = Math.round(g * dimFactor + 255 * (1 - dimFactor));
-                    b = Math.round(b * dimFactor + 255 * (1 - dimFactor));
-                }
-
-                // Draw cell with clipping
-                if (xOffset + MSA_CHAR_WIDTH >= minX && xOffset < maxX) {
-                    ctx.save();
-                    ctx.beginPath();
-                    ctx.rect(minX, scrollableAreaY, maxX - minX, scrollableAreaHeight);
-                    ctx.clip();
-
-                    ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
-                    ctx.fillRect(xOffset, y, MSA_CHAR_WIDTH, SEQUENCE_ROW_HEIGHT);
-
-                    ctx.fillStyle = '#000';
-                    ctx.globalAlpha = isSelected ? 1.0 : 0.4; // Dim text too
-                    ctx.fillText(aa, xOffset + halfCharWidth, y + halfRowHeight);
-                    ctx.globalAlpha = 1.0;
-
-                    ctx.restore();
-                }
-
-                xOffset += MSA_CHAR_WIDTH;
-            }
-        }
-
-        // Redraw tick bar background to cover any labels that scrolled up into it
-        // This provides a natural hiding space for labels
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, queryY - TICK_ROW_HEIGHT, logicalWidth, TICK_ROW_HEIGHT);
-        // Redraw tick marks on top
-        drawTickMarks(ctx, logicalWidth, scrollLeft, MSA_CHAR_WIDTH, scrollableAreaX, scrollableAreaX, logicalWidth, queryY - TICK_ROW_HEIGHT);
-
-        // Draw query sequence (on top - must be drawn last to appear above other labels)
-        if (displayedMSA.sequences.length > 0) {
-            const querySeq = displayedMSA.sequences[0];
-
-            // White background for query row - covers name column too
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(0, queryY, logicalWidth, queryRowHeight);
-
-            // Draw query label using the same function as other labels (drawn last so it's on top)
-            drawSequenceLabel(ctx, querySeq.name, queryY, queryRowHeight, NAME_COLUMN_WIDTH, labelOptions);
-
-            // Draw query sequence
-            let xOffset = scrollableAreaX - (scrollLeft % MSA_CHAR_WIDTH);
-            const minX = scrollableAreaX;
-            const maxX = logicalWidth - SCROLLBAR_WIDTH;
-
-            for (let pos = visibleStartPos; pos < visibleEndPos && pos < querySeq.sequence.length; pos++) {
-                if (xOffset + MSA_CHAR_WIDTH < minX) {
-                    xOffset += MSA_CHAR_WIDTH;
-                    continue;
-                }
-                if (xOffset >= maxX) break;
-
-                const aa = querySeq.sequence[pos];
-                const color = getDayhoffColor(aa);
-                let r = color.r, g = color.g, b = color.b;
-
-                // Apply dimming if this position is not selected
-                const dimFactor = 0.3;
-                const isSelected = !displayedMSA.selectionMask || displayedMSA.selectionMask[pos];
-                if (!isSelected) {
-                    r = Math.round(r * dimFactor + 255 * (1 - dimFactor));
-                    g = Math.round(g * dimFactor + 255 * (1 - dimFactor));
-                    b = Math.round(b * dimFactor + 255 * (1 - dimFactor));
-                }
-
-                // Draw cell with clipping
-                if (xOffset + MSA_CHAR_WIDTH >= minX && xOffset < maxX) {
-                    ctx.save();
-                    ctx.beginPath();
-                    ctx.rect(minX, queryY, maxX - minX, queryRowHeight);
-                    ctx.clip();
-
-                    ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
-                    ctx.fillRect(xOffset, queryY, MSA_CHAR_WIDTH, queryRowHeight);
-
-                    ctx.fillStyle = '#000';
-                    ctx.font = '10px monospace';
-                    ctx.textAlign = 'center';
-                    ctx.textBaseline = 'middle';
-                    ctx.globalAlpha = isSelected ? 1.0 : 0.4; // Dim text too
-                    ctx.fillText(aa, xOffset + MSA_CHAR_WIDTH / 2, queryY + queryRowHeight / 2);
-                    ctx.globalAlpha = 1.0;
-
-                    ctx.restore();
-                }
-
-                xOffset += MSA_CHAR_WIDTH;
-            }
-
-            // Draw underline
-            ctx.strokeStyle = '#333';
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.moveTo(0, queryY + queryRowHeight);
-            ctx.lineTo(logicalWidth, queryY + queryRowHeight);
-            ctx.stroke();
-        }
-
-        // The chain boundaries, full height over the rows - drawn after the
-        // residues so the rule is not painted over by the cell it falls on,
-        // and before the scrollbars so it does not cross them.
-        const chainBlocks = activeChainBlocks();
-        if (chainBlocks) {
-            drawChainBoundaries(ctx, {
-                blocks: chainBlocks,
-                xOf: (col) => scrollableAreaX - scrollLeft + col * MSA_CHAR_WIDTH,
-                top: queryY,
-                bottom: scrollableAreaY + scrollableAreaHeight,
-                minX: scrollableAreaX,
-                maxX: logicalWidth - SCROLLBAR_WIDTH
-            });
-        }
-
-        // Draw custom scrollbars on canvas
-        drawScrollbars(ctx, logicalWidth, logicalHeight, scrollableAreaX, scrollableAreaY, scrollableAreaWidth, scrollableAreaHeight);
-    }
-
-    function drawScrollbars(ctx, canvasWidth, canvasHeight, scrollableAreaX, scrollableAreaY, scrollableAreaWidth, scrollableAreaHeight) {
-        if (!msaCanvasData || !displayedMSA) return;
-
-        // Calculate scrollable content dimensions
-        const totalScrollableHeight = (displayedMSA.sequences.length - 1) * SEQUENCE_ROW_HEIGHT;
-        const MSA_CHAR_WIDTH = getCharWidthForMode('msa');
-        const totalScrollableWidth = displayedMSA.queryLength * MSA_CHAR_WIDTH;
-
-        // Vertical scrollbar
-        const maxScroll = Math.max(0, totalScrollableHeight - scrollableAreaHeight);
-        const scrollRatio = maxScroll > 0 ? scrollTop / maxScroll : 0;
-        const vScrollbarHeight = scrollableAreaHeight;
-        const thumbHeight = Math.max(20, (vScrollbarHeight / totalScrollableHeight) * vScrollbarHeight);
-        const thumbY = scrollableAreaY + scrollRatio * (vScrollbarHeight - thumbHeight);
-        const vScrollbarX = canvasWidth - SCROLLBAR_WIDTH;
-
-        // Draw vertical scrollbar track
-        ctx.fillStyle = SCROLLBAR_TRACK_COLOR;
-        ctx.fillRect(vScrollbarX, scrollableAreaY, SCROLLBAR_WIDTH, vScrollbarHeight);
-
-        // Draw vertical scrollbar thumb
-        if (maxScroll > 0) {
-            ctx.fillStyle = SCROLLBAR_THUMB_COLOR;
-            ctx.fillRect(vScrollbarX + SCROLLBAR_PADDING, thumbY, SCROLLBAR_WIDTH - SCROLLBAR_PADDING * 2, thumbHeight);
-        } else {
-            ctx.fillStyle = SCROLLBAR_THUMB_COLOR_NO_SCROLL;
-            ctx.fillRect(vScrollbarX + SCROLLBAR_PADDING, scrollableAreaY, SCROLLBAR_WIDTH - SCROLLBAR_PADDING * 2, vScrollbarHeight);
-        }
-
-        // Horizontal scrollbar
-        const maxScrollX = Math.max(0, totalScrollableWidth - scrollableAreaWidth);
-        const scrollRatioX = maxScrollX > 0 ? scrollLeft / maxScrollX : 0;
-        const hScrollbarWidth = scrollableAreaWidth;
-        const thumbWidth = Math.max(20, (hScrollbarWidth / totalScrollableWidth) * hScrollbarWidth);
-        const thumbX = scrollableAreaX + scrollRatioX * (hScrollbarWidth - thumbWidth);
-        const hScrollbarY = canvasHeight - SCROLLBAR_WIDTH;
-
-        // Draw white box over name column at bottom
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, hScrollbarY, scrollableAreaX, SCROLLBAR_WIDTH);
-
-        // Draw position range info
-        if (displayedMSA && displayedMSA.queryLength > 0) {
-            const visibleStartPos = Math.floor(scrollLeft / MSA_CHAR_WIDTH);
-            const visibleEndPos = Math.min(displayedMSA.queryLength, visibleStartPos + Math.ceil(scrollableAreaWidth / MSA_CHAR_WIDTH));
-            const positionText = `${visibleStartPos + 1}-${visibleEndPos} / ${displayedMSA.queryLength}`;
-
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(0, hScrollbarY, scrollableAreaX, SCROLLBAR_WIDTH);
-            ctx.strokeStyle = '#999';
-            ctx.lineWidth = 1;
-            ctx.strokeRect(0, hScrollbarY, scrollableAreaX, SCROLLBAR_WIDTH);
-
-            ctx.fillStyle = '#333';
-            ctx.font = '11px monospace';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(positionText, scrollableAreaX / 2, hScrollbarY + SCROLLBAR_WIDTH / 2);
-        }
-
-        // Draw horizontal scrollbar track
-        ctx.fillStyle = SCROLLBAR_TRACK_COLOR;
-        ctx.fillRect(scrollableAreaX, hScrollbarY, hScrollbarWidth, SCROLLBAR_WIDTH);
-
-        // Draw horizontal scrollbar thumb
-        if (maxScrollX > 0) {
-            ctx.fillStyle = SCROLLBAR_THUMB_COLOR;
-            ctx.fillRect(thumbX, hScrollbarY + SCROLLBAR_PADDING, thumbWidth, SCROLLBAR_WIDTH - SCROLLBAR_PADDING * 2);
-        } else {
-            ctx.fillStyle = SCROLLBAR_THUMB_COLOR_NO_SCROLL;
-            ctx.fillRect(scrollableAreaX, hScrollbarY + SCROLLBAR_PADDING, hScrollbarWidth, SCROLLBAR_WIDTH - SCROLLBAR_PADDING * 2);
-        }
-    }
-
-
-    function computePositionFrequencies() {
-        if (!displayedMSA) return null;
-
-        // Check if already computed and stored in displayedMSA
-        if (displayedMSA.frequencies) {
-            return displayedMSA.frequencies;
-        }
-
-        const frequencies = [];
-        const queryLength = displayedMSA.queryLength;
-        const numSequences = displayedMSA.sequences.length;
-
-        // Amino acid code mapping to array index
-        const aaCodeMap = {
-            'A': 0, 'R': 1, 'N': 2, 'D': 3, 'C': 4, 'Q': 5, 'E': 6, 'G': 7, 'H': 8,
-            'I': 9, 'L': 10, 'K': 11, 'M': 12, 'F': 13, 'P': 14, 'S': 15, 'T': 16,
-            'W': 17, 'Y': 18, 'V': 19
-        };
-        const aaCodes = ['A', 'R', 'N', 'D', 'C', 'Q', 'E', 'G', 'H', 'I', 'L', 'K', 'M', 'F', 'P', 'S', 'T', 'W', 'Y', 'V'];
-
-        // Pre-extract all sequence strings to avoid repeated property access
-        const sequenceStrings = new Array(numSequences);
-        const sequenceLengths = new Uint16Array(numSequences);
-        for (let seqIdx = 0; seqIdx < numSequences; seqIdx++) {
-            const seqStr = displayedMSA.sequences[seqIdx].sequence;
-            sequenceStrings[seqIdx] = seqStr;
-            sequenceLengths[seqIdx] = seqStr.length;
-        }
-
-        // Character code lookup table for fast AA code mapping
-        const charCodeToAACode = new Int8Array(128);
-        charCodeToAACode.fill(-1);
-        charCodeToAACode[65] = 0; charCodeToAACode[97] = 0;  // A/a
-        charCodeToAACode[82] = 1; charCodeToAACode[114] = 1; // R/r
-        charCodeToAACode[78] = 2; charCodeToAACode[110] = 2; // N/n
-        charCodeToAACode[68] = 3; charCodeToAACode[100] = 3; // D/d
-        charCodeToAACode[67] = 4; charCodeToAACode[99] = 4;  // C/c
-        charCodeToAACode[81] = 5; charCodeToAACode[113] = 5; // Q/q
-        charCodeToAACode[69] = 6; charCodeToAACode[101] = 6; // E/e
-        charCodeToAACode[71] = 7; charCodeToAACode[103] = 7; // G/g
-        charCodeToAACode[72] = 8; charCodeToAACode[104] = 8; // H/h
-        charCodeToAACode[73] = 9; charCodeToAACode[105] = 9; // I/i
-        charCodeToAACode[76] = 10; charCodeToAACode[108] = 10; // L/l
-        charCodeToAACode[75] = 11; charCodeToAACode[107] = 11; // K/k
-        charCodeToAACode[77] = 12; charCodeToAACode[109] = 12; // M/m
-        charCodeToAACode[70] = 13; charCodeToAACode[102] = 13; // F/f
-        charCodeToAACode[80] = 14; charCodeToAACode[112] = 14; // P/p
-        charCodeToAACode[83] = 15; charCodeToAACode[115] = 15; // S/s
-        charCodeToAACode[84] = 16; charCodeToAACode[116] = 16; // T/t
-        charCodeToAACode[87] = 17; charCodeToAACode[119] = 17; // W/w
-        charCodeToAACode[89] = 18; charCodeToAACode[121] = 18; // Y/y
-        charCodeToAACode[86] = 19; charCodeToAACode[118] = 19; // V/v
-
-        for (let pos = 0; pos < queryLength; pos++) {
-            // Use typed array for counts (faster than object)
-            const counts = new Uint32Array(20);
-            let total = 0;
-
-            // Count amino acids at this position - optimized inner loop
-            for (let seqIdx = 0; seqIdx < numSequences; seqIdx++) {
-                if (pos < sequenceLengths[seqIdx]) {
-                    const charCode = sequenceStrings[seqIdx].charCodeAt(pos);
-                    // Fast lookup: skip gaps (45='-') and X (88='X', 120='x')
-                    if (charCode !== 45 && charCode !== 88 && charCode !== 120) {
-                        const code = charCodeToAACode[charCode];
-                        if (code >= 0) {
-                            counts[code]++;
-                            total++;
-                        }
-                    }
-                }
-            }
-
-            // Build frequency object
-            const freq = {};
-            const invTotal = total > 0 ? 1 / total : 0;
-            for (let i = 0; i < 20; i++) {
-                if (counts[i] > 0) {
-                    freq[aaCodes[i]] = counts[i] * invTotal;
-                }
-            }
-            frequencies.push(freq);
-        }
-
-        // Store in displayedMSA for persistence
-        displayedMSA.frequencies = frequencies;
-
-        return frequencies;
-    }
-
-    function computeLogOddsScores(frequencies) {
-        if (!frequencies) return null;
-
-        // Check if already computed and stored in displayedMSA
-        if (displayedMSA && displayedMSA.logOdds) {
-            return displayedMSA.logOdds;
-        }
-
-        const logOdds = [];
-        for (const freq of frequencies) {
-            const logOddsPos = {};
-            for (const aa in freq) {
-                const backgroundFreq = getBackgroundFrequency(aa);
-                logOddsPos[aa] = Math.log2(freq[aa] / backgroundFreq);
-            }
-            logOdds.push(logOddsPos);
-        }
-
-        // Store in displayedMSA for persistence
-        if (displayedMSA) {
-            displayedMSA.logOdds = logOdds;
-        }
-        return logOdds;
-    }
-
+    
+    
+
+    
+    
 
     // Moved to src/panels/msa_render.js: renderPSSMCanvas, renderLogoCanvas, renderCoverageCanvas, renderPSSMToContext, renderLogoToContext
 
@@ -1358,30 +876,9 @@
     // Consolidates canvas and container setup to eliminate duplication
 
     // Helper: Get canvas data for a specific mode
-    function getCanvasDataForMode(mode) {
-        if (mode === 'msa') return msaCanvasData;
-        if (mode === 'pssm') return pssmCanvasData;
-        if (mode === 'logo') return logoCanvasData;
-        if (mode === 'coverage') return coverageCanvasData;
-        return null;
-    }
-
+    
     // Helper: Set visibility for all canvas containers based on current mode
-    function setCanvasVisibility(currentMode) {
-        if (msaCanvasData?.container) {
-            msaCanvasData.container.style.display = currentMode === 'msa' ? 'block' : 'none';
-        }
-        if (pssmCanvasData?.container) {
-            pssmCanvasData.container.style.display = currentMode === 'pssm' ? 'block' : 'none';
-        }
-        if (logoCanvasData?.container) {
-            logoCanvasData.container.style.display = currentMode === 'logo' ? 'block' : 'none';
-        }
-        if (coverageCanvasData?.container) {
-            coverageCanvasData.container.style.display = currentMode === 'coverage' ? 'block' : 'none';
-        }
-    }
-
+    
     // Helper: Ensure dimensions are valid, using fallback if needed
 
     // Helper: Clamp value to minimum
@@ -1397,654 +894,21 @@
     // Helper: Recalculate scale factors for PSSM and Logo modes
 
     // Render function map for mode-based rendering (lazy initialization)
-    function getRenderFunction(mode) {
-        if (mode === 'msa' && typeof renderMSACanvas === 'function') return renderMSACanvas;
-        if (mode === 'pssm' && typeof renderPSSMCanvas === 'function') return renderPSSMCanvas;
-        if (mode === 'logo' && typeof renderLogoCanvas === 'function') return renderLogoCanvas;
-        if (mode === 'coverage' && typeof renderCoverageCanvas === 'function') return renderCoverageCanvas;
-        return null;
-    }
-
-    function createViewCanvas(mode, config) {
-        const DEFAULT_CONTAINER_PADDING = 12;
-        const { viewElementId, calculateDimensions, additionalCanvasData } = config;
-        const hasCustomPadding = typeof config.contentPadding === 'number' && Number.isFinite(config.contentPadding);
-        const resolvedPadding = Math.max(0, hasCustomPadding ? config.contentPadding : DEFAULT_CONTAINER_PADDING);
-
-        const viewEl = document.getElementById(viewElementId);
-        if (!viewEl) {
-            console.warn('MSA Viewer: View element not found');
-            return null;
-        }
-        if (!displayedMSA) {
-            console.warn('MSA Viewer: No MSA data available');
-            return null;
-        }
-
-        // Check if canvas already exists for this mode - reuse if possible
-        const existing = getCanvasDataForMode(mode);
-        if (existing?.canvas?.parentElement) {
-            // Reuse existing canvas, just update dimensions
-            setCanvasVisibility(mode);
-            existing.container.style.visibility = 'visible';
-
-            const dimensions = ensureValidDimensions(calculateDimensions());
-            const { canvasWidth, canvasHeight } = dimensions;
-
-            // Canvas already exists, return it
-            return {
-                canvas: existing.canvas,
-                container: existing.container,
-                canvasData: existing,
-                dimensions: { ...dimensions, canvasWidth, canvasHeight }
-            };
-        }
-
-        // New canvas - ensure stage is visible and positioned before calculating dimensions
-        viewEl.classList.remove('hidden');
-        viewEl.style.position = viewEl.style.position || 'relative';
-
-        // Force layout recalculation to ensure stage has dimensions BEFORE clearing
-        void viewEl.offsetHeight; // Force reflow
-
-        // Calculate dimensions BEFORE clearing (stage still has content/height)
-        const dimensions = ensureValidDimensions(calculateDimensions());
-        const { canvasWidth, canvasHeight, totalWidth, totalHeight } = dimensions;
-
-        // Clear only canvases for this mode, not all canvases
-        // This preserves canvases for other modes
-        const existingForThisMode = getCanvasDataForMode(mode);
-        const parentEl = viewEl.parentElement || viewEl;
-
-        if (existingForThisMode?.container?.parentElement) {
-            // Remove only the canvas for this mode if it exists
-            existingForThisMode.container.parentElement.removeChild(existingForThisMode.container);
-        }
-        // Also remove any orphaned canvas containers (safety check)
-        // Containers are appended to parentEl, so search there
-        const existingContainers = parentEl.querySelectorAll('.msa-canvas');
-        existingContainers.forEach(container => {
-            // Only remove if it's not associated with any canvas data
-            const isOrphaned = !Array.from(container.querySelectorAll('canvas')).some(canvas => {
-                return (msaCanvasData?.canvas === canvas) ||
-                    (pssmCanvasData?.canvas === canvas) ||
-                    (logoCanvasData?.canvas === canvas) ||
-                    (coverageCanvasData?.canvas === canvas);
-            });
-            if (isOrphaned) {
-                container.parentElement?.removeChild(container);
-            }
-        });
-
-        // Create canvas container - ensure minimum width of 948px, the layout width
-        const minWidth = MIN_CANVAS_WIDTH;
-        const finalWidth = clampMin(canvasWidth > 0 ? canvasWidth : minWidth, minWidth);
-        const container = createCanvasContainer(finalWidth, canvasHeight);
-        if (mode) {
-            container.dataset.mode = mode;
-            container.classList.add(`msa-canvas--${mode}`);
-        }
-        container.style.padding = `${resolvedPadding}px`;
-
-        // Create canvas element - account for padding (2 * resolvedPadding)
-        const paddingToSubtract = resolvedPadding * 2;
-        const minContentWidth = Math.max(1, minWidth - paddingToSubtract);
-        const canvasContentWidth = Math.max(minContentWidth, finalWidth - paddingToSubtract);
-        const canvas = createCanvasElement(canvasContentWidth, canvasHeight, DPI_MULTIPLIER);
-
-        container.appendChild(canvas);
-        container.appendChild(createResizeHandle());
-
-        // Append canvas container outside the buttons container (as sibling)
-        (viewEl.parentElement || viewEl).appendChild(container);
-
-        // Set visibility for all canvases
-        setCanvasVisibility(mode);
-
-        const canvasData = {
-            canvas,
-            ctx: canvas.getContext('2d'),
-            container,
-            totalWidth,
-            contentPadding: resolvedPadding,
-            ...(totalHeight !== undefined && { totalHeight }),
-            ...additionalCanvasData
-        };
-        canvasData.ctx.scale(DPI_MULTIPLIER, DPI_MULTIPLIER);
-
-        // Setup resize observer to update canvas when container is resized
-        if (window.ResizeObserver) {
-            const resizeObserver = new ResizeObserver(entries => {
-                for (const entry of entries) {
-                    const { width, height } = entry.contentRect;
-                    if (width > 0 && height > 0) {
-                        // Update canvas backing store to match container size
-                        const newCanvasWidth = ensurePositive(Math.floor(width * DPI_MULTIPLIER));
-                        const newCanvasHeight = ensurePositive(Math.floor(height * DPI_MULTIPLIER));
-
-                        if (canvas.width !== newCanvasWidth || canvas.height !== newCanvasHeight) {
-                            canvas.width = newCanvasWidth;
-                            canvas.height = newCanvasHeight;
-                            // Get fresh context after resize
-                            canvasData.ctx = canvas.getContext('2d');
-                            canvasData.ctx.scale(DPI_MULTIPLIER, DPI_MULTIPLIER);
-
-                            // Ensure canvas CSS fills container
-                            canvas.style.width = '100%';
-                            canvas.style.height = '100%';
-
-                            // Recalculate scale factors for PSSM and Logo modes
-                            recalculateScaleFactors(mode, height, canvasData);
-
-                            // For coverage mode, recalculate sequence row height based on new height
-                            if (mode === 'coverage' && canvasData.sequencesWithIdentity) {
-                                const COVERAGE_LINE_HEIGHT = canvasData.COVERAGE_LINE_HEIGHT || 30;
-                                const TICK_ROW_HEIGHT_COVERAGE = canvasData.TICK_ROW_HEIGHT_COVERAGE || 20;
-                                const numSequences = canvasData.numSequences || canvasData.sequencesWithIdentity.length;
-                                const availableHeatmapHeight = height - COVERAGE_LINE_HEIGHT - TICK_ROW_HEIGHT_COVERAGE;
-                                canvasData.sequenceRowHeight = Math.max(0.5, availableHeatmapHeight / numSequences);
-                            }
-
-                            // Invalidate cached scroll extents and clamp to new bounds
-                            if (activeInteractionManager) {
-                                activeInteractionManager._invalidateCache();
-                            }
-                            const charWidth = getCharWidthForMode(mode);
-                            if (mode !== 'coverage') {
-                                clampScrollLeft(width, charWidth);
-                                clampScrollTop(height);
-                            }
-
-                            // Re-render the canvas
-                            const renderFn = getRenderFunction(mode);
-                            if (renderFn) renderFn();
-                        }
-                    }
-                }
-            });
-            resizeObserver.observe(container);
-            // Store observer for cleanup if needed
-            canvasData.resizeObserver = resizeObserver;
-        }
-
-        return { canvas, container, canvasData, dimensions };
-    }
-
+    
+    
     // ============================================================================
     // VIEW BUILDERS (Mode-Specific Setup)
     // ============================================================================
 
-    function buildMSAView() {
-        const MSA_CHAR_WIDTH = getCharWidthForMode('msa');
-        const totalWidth = NAME_COLUMN_WIDTH + (displayedMSA.queryLength * MSA_CHAR_WIDTH);
-        const totalHeight = (displayedMSA.sequences.length + 1) * SEQUENCE_ROW_HEIGHT;
+    
+    
+    
 
-        // Calculate canvas dimensions
-        const { width: containerWidth, height: containerHeight } = getContainerDimensions();
-
-        const result = createViewCanvas('msa', {
-            viewElementId: 'msa-buttons',
-            calculateDimensions: () => ({
-                canvasWidth: containerWidth,
-                canvasHeight: containerHeight,
-                totalWidth: totalWidth,
-                totalHeight: totalHeight
-            })
-        });
-
-        if (!result) return;
-
-        const { canvas, canvasData } = result;
-        msaCanvasData = canvasData;
-
-        // Ensure canvas is visible when reusing
-        if (canvasData.container) {
-            canvasData.container.style.display = 'block';
-            canvasData.container.style.visibility = 'visible';
-        }
-
-        clampScrollTop(result.dimensions.canvasHeight);
-        clampScrollLeft(result.dimensions.canvasWidth, MSA_CHAR_WIDTH);
-
-        // Cleanup previous interaction manager if exists
-        if (activeInteractionManager) {
-            activeInteractionManager.cleanup();
-        }
-
-        // Setup interaction manager with MSA-specific configuration
-        const interactionConfig = {
-            charWidth: MSA_CHAR_WIDTH,
-            supportsVerticalScroll: true,
-            clampScrollTop: (h) => clampScrollTop(h),
-            getScrollableArea: (w, h) => getScrollableAreaForMode('msa', w, h),
-            getScrollLimits: (w, h) => getScrollLimitsForMode('msa', MSA_CHAR_WIDTH, w, h)
-        };
-
-        activeInteractionManager = new ViewInteractionManager(canvas, 'msa', interactionConfig);
-        activeInteractionManager.setupWheelScrolling();
-        activeInteractionManager.setupPointerInteractions();
-
-        // Always render - even if canvas was reused, ensure it's drawn
-        renderMSACanvas();
-    }
-
-    function buildPSSMView() {
-        const LABEL_WIDTH = CHAR_WIDTH * 0.5; // Labels are 1/2 width for PSSM
-        const boxWidth = CHAR_WIDTH * 0.5; // Boxes are 1/2 width
-        const totalWidth = LABEL_WIDTH + (displayedMSA.queryLength * boxWidth);
-        const { width: containerWidth } = getContainerDimensions();
-        const canvasWidth = Math.max(MIN_CANVAS_WIDTH, containerWidth);
-
-        // DYNAMIC HEIGHT for PSSM mode - scale based on container height
-        const queryRowHeight = CHAR_WIDTH;
-        const NUM_AMINO_ACIDS = AMINO_ACIDS_ORDERED.length;
-        const baseAaRowHeight = SEQUENCE_ROW_HEIGHT; // Base height for MSA characters
-        const baseHeatmapHeight = NUM_AMINO_ACIDS * baseAaRowHeight;
-
-        // Get container height for scaling
-        const { height: containerHeight } = getContainerDimensions();
-
-        // Calculate available height for heatmap
-        const fixedElementsHeight = TICK_ROW_HEIGHT + queryRowHeight + SCROLLBAR_WIDTH;
-        const availableHeatmapHeight = containerHeight ?
-            ensurePositive(containerHeight - fixedElementsHeight) :
-            baseHeatmapHeight;
-
-        // Calculate scale factor, but never let rows shrink below MSA character height
-        const pssmScaleFactor = Math.max(1, availableHeatmapHeight / baseHeatmapHeight);
-        const aaRowHeight = baseAaRowHeight * pssmScaleFactor;
-        const heatmapHeight = NUM_AMINO_ACIDS * aaRowHeight;
-        const canvasHeight = TICK_ROW_HEIGHT + queryRowHeight + heatmapHeight + SCROLLBAR_WIDTH;
-
-        const result = createViewCanvas('pssm', {
-            viewElementId: 'msa-buttons',
-            calculateDimensions: () => ({
-                canvasWidth: canvasWidth,
-                canvasHeight: canvasHeight,
-                totalWidth: totalWidth
-            }),
-            additionalCanvasData: {
-                canvasWidth: containerWidth,
-                totalHeight: canvasHeight,
-                pssmScaleFactor: pssmScaleFactor,
-                aaRowHeight: aaRowHeight
-            }
-        });
-
-        if (!result) return;
-
-        const { canvas, container, canvasData } = result;
-        pssmCanvasData = canvasData;
-
-        clampScrollLeft(result.dimensions.canvasWidth, boxWidth);
-
-        // Cleanup previous interaction manager if exists
-        if (activeInteractionManager) {
-            activeInteractionManager.cleanup();
-        }
-
-        // Setup interaction manager with PSSM-specific configuration
-        const interactionConfig = {
-            charWidth: boxWidth, // Use boxWidth for scrolling
-            supportsVerticalScroll: false,
-            getScrollableArea: (w, h) => getScrollableAreaForMode('pssm', w, h),
-            getScrollLimits: (w, h) => getScrollLimitsForMode('pssm', boxWidth, w, h)
-        };
-
-        activeInteractionManager = new ViewInteractionManager(canvas, 'pssm', interactionConfig);
-        activeInteractionManager.setupWheelScrolling();
-        activeInteractionManager.setupPointerInteractions();
-
-        // Create tooltip element for hover information
-        const tooltip = document.createElement('div');
-        tooltip.style.position = 'absolute';
-        tooltip.style.backgroundColor = 'rgba(0, 0, 0, 0.85)';
-        tooltip.style.color = '#fff';
-        tooltip.style.padding = '4px 8px';
-        tooltip.style.borderRadius = '4px';
-        tooltip.style.fontSize = '12px';
-        tooltip.style.fontFamily = 'monospace';
-        tooltip.style.pointerEvents = 'none';
-        tooltip.style.zIndex = '1000';
-        tooltip.style.display = 'none';
-        tooltip.style.whiteSpace = 'nowrap';
-        pssmCanvasData.container.appendChild(tooltip);
-
-        // Add hover tooltip functionality
-        const onPssmMouseMove = (e) => {
-            const pos = getCanvasPositionFromMouse(e, canvas);
-            const { logicalWidth, logicalHeight } = getLogicalCanvasDimensions(canvas);
-            const { scrollableAreaX, scrollableAreaY } = getScrollableAreaForMode('pssm', logicalWidth, logicalHeight);
-
-            const LABEL_WIDTH = CHAR_WIDTH;
-            const heatmapY = scrollableAreaY;
-            const heatmapX = LABEL_WIDTH;
-            const NUM_AMINO_ACIDS = AMINO_ACIDS_ORDERED.length;
-            const aaRowHeight = CHAR_WIDTH;
-
-            // Check if mouse is over heatmap area
-            if (pos.x >= heatmapX && pos.x < logicalWidth &&
-                pos.y >= heatmapY && pos.y < heatmapY + NUM_AMINO_ACIDS * aaRowHeight) {
-
-                // Calculate position (column)
-                const relativeX = pos.x - heatmapX + scrollLeft;
-                const position = Math.floor(relativeX / CHAR_WIDTH);
-
-                // Calculate amino acid (row)
-                const relativeY = pos.y - heatmapY;
-                const aaIndex = Math.floor(relativeY / aaRowHeight);
-
-                if (position >= 0 && position < displayedMSA.queryLength &&
-                    aaIndex >= 0 && aaIndex < NUM_AMINO_ACIDS) {
-
-                    const frequencies = computePositionFrequencies();
-                    if (frequencies && frequencies[position]) {
-                        const aa = AMINO_ACIDS_ORDERED[aaIndex];
-                        const probability = frequencies[position][aa] || 0;
-
-                        // Show tooltip
-                        tooltip.textContent = `${position + 1}${aa} - ${probability.toFixed(2)}`;
-                        tooltip.style.display = 'block';
-
-                        // Position tooltip near cursor (relative to container)
-                        const containerRect = pssmCanvasData.container.getBoundingClientRect();
-                        tooltip.style.left = (e.clientX - containerRect.left + 10) + 'px';
-                        tooltip.style.top = (e.clientY - containerRect.top - 25) + 'px';
-                    }
-                } else {
-                    tooltip.style.display = 'none';
-                }
-            } else {
-                tooltip.style.display = 'none';
-            }
-        };
-        const onPssmMouseLeave = () => {
-            tooltip.style.display = 'none';
-        };
-        canvas.addEventListener('mousemove', onPssmMouseMove);
-        canvas.addEventListener('mouseleave', onPssmMouseLeave);
-        pssmCanvasData.listeners = [
-            { element: canvas, event: 'mousemove', handler: onPssmMouseMove },
-            { element: canvas, event: 'mouseleave', handler: onPssmMouseLeave },
-        ];
-
-        renderPSSMCanvas();
-    }
-
-    function buildLogoView() {
-        const LABEL_WIDTH = Y_AXIS_WIDTH;
-        const totalWidth = LABEL_WIDTH + (displayedMSA.queryLength * CHAR_WIDTH);
-        const { width: containerWidth } = getContainerDimensions();
-        const canvasWidth = Math.max(MIN_CANVAS_WIDTH, containerWidth);
-
-        // DYNAMIC HEIGHT for Logo mode - scale based on container height
-        // Layout: Logo at top (extends to query), black bar above query, query sequence below, tick marks below query, scrollbar at bottom
-        const queryRowHeight = CHAR_WIDTH;
-        const NUM_AMINO_ACIDS = AMINO_ACIDS_ORDERED.length;
-        const LOGO_VERTICAL_PADDING = 12;
-        const baseLogoHeight = NUM_AMINO_ACIDS * CHAR_WIDTH * 0.5; // Base logo height is 1/2 the size
-
-        // Get container height for scaling
-        const msaHeader = document.getElementById('msaHeader');
-        const headerHeight = msaHeader ? msaHeader.offsetHeight + 8 : 40; // header + margin
-        const { height: containerHeight } = getContainerDimensions();
-
-        // Calculate available height for logo
-        const fixedElementsHeight = LOGO_VERTICAL_PADDING + queryRowHeight + TICK_ROW_HEIGHT + SCROLLBAR_WIDTH;
-        const availableLogoHeight = containerHeight ?
-            (containerHeight - headerHeight - fixedElementsHeight) :
-            baseLogoHeight;
-
-        // Calculate scale factor
-        const logoScaleFactor = availableLogoHeight / baseLogoHeight;
-        const originalLogoHeight = baseLogoHeight * logoScaleFactor;
-        const logoStartY = LOGO_VERTICAL_PADDING;
-        const queryY = logoStartY + originalLogoHeight; // Logo extends all the way to query with no gap
-        const tickY = queryY + queryRowHeight;
-        const canvasHeight = tickY + TICK_ROW_HEIGHT + SCROLLBAR_WIDTH;
-
-        const result = createViewCanvas('logo', {
-            viewElementId: 'msa-buttons',
-            calculateDimensions: () => ({
-                canvasWidth: canvasWidth,
-                canvasHeight: canvasHeight,
-                totalWidth: totalWidth
-            }),
-            additionalCanvasData: {
-                canvasWidth: containerWidth,
-                totalHeight: canvasHeight,
-                logoScaleFactor: logoScaleFactor,
-                originalLogoHeight: originalLogoHeight
-            }
-        });
-
-        if (!result) return;
-
-        const { canvas, canvasData } = result;
-        logoCanvasData = canvasData;
-
-        clampScrollLeft(result.dimensions.canvasWidth, CHAR_WIDTH);
-
-        // Cleanup previous interaction manager if exists
-        if (activeInteractionManager) {
-            activeInteractionManager.cleanup();
-        }
-
-        // Setup interaction manager with Logo-specific configuration
-        const interactionConfig = {
-            charWidth: CHAR_WIDTH,
-            supportsVerticalScroll: false,
-            getScrollableArea: (w, h) => getScrollableAreaForMode('logo', w, h),
-            getScrollLimits: (w, h) => getScrollLimitsForMode('logo', CHAR_WIDTH, w, h)
-        };
-
-        activeInteractionManager = new ViewInteractionManager(canvas, 'logo', interactionConfig);
-        activeInteractionManager.setupWheelScrolling();
-        activeInteractionManager.setupPointerInteractions();
-
-        renderLogoCanvas();
-    }
-
-
-    function computeCoverageDataset() {
-        if (!displayedMSA || !Array.isArray(displayedMSA.sequences) || displayedMSA.sequences.length === 0) {
-            return null;
-        }
-
-        // Initialize cache on sourceMSA if not present
-        if (sourceMSA && !sourceMSA._coverageCache) {
-            sourceMSA._coverageCache = {
-                displayedMSA: null,
-                dataset: null
-            };
-        }
-
-        // Return cached result if displayedMSA hasn't changed
-        if (sourceMSA && sourceMSA._coverageCache &&
-            sourceMSA._coverageCache.displayedMSA === displayedMSA) {
-            return sourceMSA._coverageCache.dataset;
-        }
-
-        const querySequence = displayedMSA.querySequence || '';
-        const queryLength = displayedMSA.queryLength || querySequence.length;
-        if (!queryLength) return null;
-
-        const normalizedQuery = padOrTruncateSequence(querySequence, queryLength);
-
-        const selectionMask = displayedMSA.selectionMask;
-
-        const blocks = displayedMSA.chainBlocks || null;
-        const paired = !!(blocks && blocks.length > 1);
-
-        const sequencesWithIdentity = displayedMSA.sequences.map((seq, index) => {
-            const normalizedSequence = padOrTruncateSequence(seq.sequence || '', queryLength);
-            const identity = computeSequenceIdentity(normalizedSequence, normalizedQuery,
-                scoringMaskFor(seq, blocks, queryLength, selectionMask));
-            return {
-                ...seq,
-                sequence: normalizedSequence,
-                identity,
-                _originalIndex: index
-            };
-        });
-
-        // Paired rows above unpaired ones, so the block-diagonal staircase is
-        // a shape rather than a speckle - see sortByIdentity, which says why.
-        sequencesWithIdentity.sort((a, b) => {
-            const aIsQuery = a.name && isQuerySequence(a.name);
-            const bIsQuery = b.name && isQuerySequence(b.name);
-            if (aIsQuery && !bIsQuery) return -1;
-            if (!aIsQuery && bIsQuery) return 1;
-            if (paired) {
-                const rank = (b.pairedBlocks || 0) - (a.pairedBlocks || 0);
-                if (rank !== 0) return rank;
-            }
-            if (b.identity === a.identity) {
-                return (a._originalIndex ?? 0) - (b._originalIndex ?? 0);
-            }
-            return b.identity - a.identity;
-        });
-
-        const coveragePerPosition = new Array(queryLength).fill(0);
-        for (const seq of sequencesWithIdentity) {
-            const sequenceString = seq.sequence;
-            for (let i = 0; i < queryLength; i++) {
-                if (!isGapResidue(sequenceString[i])) {
-                    coveragePerPosition[i]++;
-                }
-            }
-            delete seq._originalIndex;
-        }
-
-        const result = {
-            sequencesWithIdentity,
-            coveragePerPosition,
-            queryLength,
-            residueNumbers: displayedMSA.residueNumbers
-                ? [...displayedMSA.residueNumbers]
-                : null
-        };
-
-        // Cache the result on sourceMSA
-        if (sourceMSA && sourceMSA._coverageCache) {
-            sourceMSA._coverageCache.displayedMSA = displayedMSA;
-            sourceMSA._coverageCache.dataset = result;
-        }
-
-        return result;
-    }
-
+    
     // Helper function to apply filters and update view
     // This preserves selection state
-    function applyFiltersAndRender() {
-        if (!sourceMSA) return;
-
-        // Get selection data and chain mappings
-        const { positions: msaSelectedPositions, chains: chainsForMSA } = getSelectionState();
-
-        const oldSequenceCount = displayedMSA ? displayedMSA.sequences.length : 0;
-
-        // Apply unified filtering pipeline
-        displayedMSA = computeFilteredMSA(sourceMSA, {
-            selectedPositions: msaSelectedPositions,
-            chains: chainsForMSA,
-            minCoverage: minCoverageThreshold,
-            minIdentity: minIdentityThreshold,
-            shouldSort: shouldSortByIdentity
-        });
-
-        positionToResidueMap = displayedMSA.residueNumbers || null;
-
-        const newSequenceCount = displayedMSA.sequences.length;
-        if (oldSequenceCount > 0 && newSequenceCount !== oldSequenceCount) {
-            let canvasHeight = 400;
-            if (msaCanvasData && msaCanvasData.canvas) {
-                canvasHeight = msaCanvasData.canvas.height / DPI_MULTIPLIER;
-            }
-            clampScrollTop(canvasHeight);
-        }
-
-        // Invalidate interaction manager cache (scroll limits depend on sequences.length)
-        if (activeInteractionManager) {
-            activeInteractionManager._invalidateCache();
-        }
-
-        // Notify callback that filtered MSA has changed
-        if (callbacks.onMSAFilterChange) {
-            callbacks.onMSAFilterChange(displayedMSA, activeChainId);
-        }
-
-        // Render the current mode
-        const canvasDataMap = {
-            'msa': msaCanvasData,
-            'pssm': pssmCanvasData,
-            'logo': logoCanvasData,
-            'coverage': coverageCanvasData
-        };
-
-        const canvasData = canvasDataMap[msaViewMode];
-        if (canvasData && canvasData.canvas) {
-            scheduleRender();
-        } else {
-            buildViewForMode(msaViewMode);
-        }
-    }
-
-    function buildCoverageView() {
-        const dataset = computeCoverageDataset();
-        if (!dataset) {
-            if (!displayedMSA) {
-                console.warn('MSA Viewer: displayedMSA is not set');
-            } else if (!Array.isArray(displayedMSA.sequences)) {
-                console.warn('MSA Viewer: displayedMSA.sequences is not an array:', displayedMSA.sequences);
-            } else if (displayedMSA.sequences.length === 0) {
-                console.warn('MSA Viewer: All sequences were filtered out for coverage view. Consider lowering coverage/identity filter thresholds.');
-            } else if (!displayedMSA.queryLength && !displayedMSA.querySequence?.length) {
-                console.warn('MSA Viewer: Query sequence has no length');
-            } else {
-                console.warn('MSA Viewer: Unknown issue preventing coverage view build');
-            }
-            return;
-        }
-
-        const stageDimensions = getMSAStageDimensions();
-        const { width: containerWidth, height: containerHeight } = getContainerDimensions();
-        const canvasWidth = Math.max(MIN_CANVAS_WIDTH, stageDimensions?.width || containerWidth || 0);
-        const canvasHeight = containerHeight > 150 ? containerHeight : DEFAULT_COVERAGE_HEIGHT;
-        const AXIS_LABEL_HEIGHT = 32;
-        const Y_AXIS_LABEL_WIDTH = 55;
-
-        const result = createViewCanvas('coverage', {
-            viewElementId: 'msa-buttons',
-            contentPadding: 0,
-            calculateDimensions: () => ({
-                canvasWidth,
-                canvasHeight
-            }),
-            additionalCanvasData: {
-                axisLabelHeight: AXIS_LABEL_HEIGHT,
-                yAxisLabelWidth: Y_AXIS_LABEL_WIDTH
-            }
-        });
-
-        if (!result) return;
-
-        const { canvas, container, canvasData } = result;
-        container.classList.add('msa-canvas--coverage');
-        if (canvas) {
-            canvas.style.borderRadius = 'var(--radius-lg)';
-        }
-
-        coverageCanvasData = canvasData;
-
-        if (activeInteractionManager) {
-            activeInteractionManager.cleanup();
-            activeInteractionManager = null;
-        }
-
-        renderCoverageCanvas();
-    }
-
+    
+    
     // Moved to src/panels/msa_render.js: renderPSSMCanvas, renderLogoCanvas, renderCoverageCanvas, renderPSSMToContext, renderLogoToContext
 
     // ============================================================================
@@ -2077,6 +941,98 @@
      */
 
     // Export module
+const {
+    buildSelectionMask,
+    renderMSACanvas,
+    drawScrollbars,
+    computePositionFrequencies,
+    computeLogOddsScores,
+    getCanvasDataForMode,
+    setCanvasVisibility,
+    getRenderFunction,
+    createViewCanvas,
+    buildMSAView,
+    buildPSSMView,
+    buildLogoView,
+    computeCoverageDataset,
+    applyFiltersAndRender,
+    buildCoverageView,
+    extractMSASubset,
+} = _py2dmolMsaViews({
+    AMINO_ACIDS_ORDERED,
+    CHAR_WIDTH,
+    DEFAULT_COVERAGE_HEIGHT,
+    DPI_MULTIPLIER,
+    MIN_CANVAS_WIDTH,
+    NAME_COLUMN_WIDTH,
+    SCROLLBAR_PADDING,
+    SCROLLBAR_THUMB_COLOR,
+    SCROLLBAR_THUMB_COLOR_NO_SCROLL,
+    SCROLLBAR_TRACK_COLOR,
+    SCROLLBAR_WIDTH,
+    SEQUENCE_ROW_HEIGHT,
+    TICK_ROW_HEIGHT,
+    get ViewInteractionManager() { return ViewInteractionManager; },
+    Y_AXIS_WIDTH,
+    activeChainBlocks,
+    get activeChainId() { return activeChainId; },
+    get activeInteractionManager() { return activeInteractionManager; }, set activeInteractionManager(v) { activeInteractionManager = v; },
+    buildViewForMode,
+    get callbacks() { return callbacks; },
+    clampMin,
+    clampScrollLeft,
+    clampScrollTop,
+    clearCanvas,
+    computeFilteredMSA,
+    computeMSAProperties,
+    computeSequenceCoverage,
+    computeSequenceIdentity,
+    get coverageCanvasData() { return coverageCanvasData; }, set coverageCanvasData(v) { coverageCanvasData = v; },
+    createCanvasContainer,
+    createCanvasElement,
+    createResizeHandle,
+    get displayedMSA() { return displayedMSA; }, set displayedMSA(v) { displayedMSA = v; },
+    drawChainBoundaries,
+    drawSequenceLabel,
+    drawTickMarks,
+    ensurePositive,
+    ensureValidDimensions,
+    extractSequences,
+    getBackgroundFrequency,
+    getCanvasPositionFromMouse,
+    getCharWidthForMode,
+    getContainerDimensions,
+    getDayhoffColor,
+    getLogicalCanvasDimensions,
+    getMSAStageDimensions,
+    getScrollLimitsForMode,
+    getScrollableAreaForMode,
+    getSelectionState,
+    getVisibleSequenceRange,
+    isGapResidue,
+    isQuerySequence,
+    get logoCanvasData() { return logoCanvasData; }, set logoCanvasData(v) { logoCanvasData = v; },
+    get minCoverageThreshold() { return minCoverageThreshold; },
+    get minIdentityThreshold() { return minIdentityThreshold; },
+    get msaCanvasData() { return msaCanvasData; }, set msaCanvasData(v) { msaCanvasData = v; },
+    msaDeferredTimers,
+    get msaViewMode() { return msaViewMode; },
+    padOrTruncateSequence,
+    get positionToResidueMap() { return positionToResidueMap; }, set positionToResidueMap(v) { positionToResidueMap = v; },
+    get pssmCanvasData() { return pssmCanvasData; }, set pssmCanvasData(v) { pssmCanvasData = v; },
+    recalculateScaleFactors,
+    get renderCoverageCanvas() { return renderCoverageCanvas; },
+    get renderLogoCanvas() { return renderLogoCanvas; },
+    get renderPSSMCanvas() { return renderPSSMCanvas; },
+    scheduleRender,
+    scoringMaskFor,
+    get scrollLeft() { return scrollLeft; },
+    get scrollTop() { return scrollTop; },
+    get shouldSortByIdentity() { return shouldSortByIdentity; },
+    get sourceMSA() { return sourceMSA; },
+    get visibleSequenceEnd() { return visibleSequenceEnd; }, set visibleSequenceEnd(v) { visibleSequenceEnd = v; },
+    get visibleSequenceStart() { return visibleSequenceStart; }, set visibleSequenceStart(v) { visibleSequenceStart = v; },
+});
 const {
     renderPSSMCanvas, renderLogoCanvas, renderCoverageCanvas, renderPSSMToContext, renderLogoToContext
 } = _py2dmolMsaRender.createViewRenderers({
@@ -2171,7 +1127,6 @@ const {
                 sequencesOriginal: displayedMSAToFilter.sequencesOriginal || displayedMSAToFilter.sequences
             };
         },
-
 
         setCoverageCutoff: function (cutoff) {
             minCoverageThreshold = clamp01(cutoff);
@@ -2598,7 +1553,6 @@ const {
     // MOVED LOGIC FROM APP.JS AND VIEWER-MOL.JS
     // ============================================================================
 
-
     /**
      * Extract MSA data for selected positions
      * Maps structure positions to MSA positions and extracts only selected MSA regions
@@ -2607,271 +1561,7 @@ const {
      * @param {Object} frame - Frame data for mapping
      * @param {Array} selectedIndices - Array of selected position indices
      */
-    function extractMSASubset(sourceObject, extractedObject, frame, selectedIndices) {
-        if (!sourceObject.msa || !sourceObject.msa.msasBySequence || !sourceObject.msa.chainToSequence) {
-            return;
-        }
-
-        const selectedPositionsSet = new Set(selectedIndices);
-        const extractedFrame = extractedObject.frames[0];
-        if (!extractedFrame || !extractedFrame.chains) {
-            return;
-        }
-
-        // Initialize MSA structure for extracted object
-        extractedObject.msa = {
-            msasBySequence: {},
-            chainToSequence: {},
-            availableChains: [],
-            defaultChain: null,
-            msaToChains: {}
-        };
-
-        // Extract chain sequences from extracted frame using internal helper
-        const extractedChainSequences = extractSequences(extractedFrame);
-
-        // For each chain in the original MSA
-        for (const [chainId, querySeq] of Object.entries(sourceObject.msa.chainToSequence)) {
-            const msaEntry = sourceObject.msa.msasBySequence[querySeq];
-            if (!msaEntry) continue;
-
-            // Use msaData directly - it is now always the canonical unfiltered source
-            // (We no longer mutate msaEntry.msaData with filtered data)
-            const originalMSAData = msaEntry.msaData;
-            if (!originalMSAData) continue;
-
-            const originalQuerySequence = originalMSAData.querySequence; // Query sequence has no gaps (removed during parsing)
-
-            // Extract chain sequence from original frame
-            const originalChainSequences = extractSequences(frame);
-            const originalChainSequence = originalChainSequences[chainId];
-            if (!originalChainSequence) continue;
-
-            // Find representative positions for this chain in original frame (position_types === 'P')
-            const chainPositions = [];
-            const positionCount = frame.chains.length;
-
-            for (let i = 0; i < positionCount; i++) {
-                if (frame.chains[i] === chainId && frame.position_types && frame.position_types[i] === 'P') {
-                    chainPositions.push(i);
-                }
-            }
-
-            if (chainPositions.length === 0) continue;
-
-            // Sort positions by residue number to match sequence order
-            chainPositions.sort((a, b) => {
-                const residueNumA = frame.residue_numbers ? frame.residue_numbers[a] : a;
-                const residueNumB = frame.residue_numbers ? frame.residue_numbers[b] : b;
-                return residueNumA - residueNumB;
-            });
-
-            // Map MSA positions to structure positions and find which MSA positions are selected
-            // Query sequence has no gaps, so mapping is straightforward
-            const msaQueryUpper = originalQuerySequence.toUpperCase();
-            const chainSeqUpper = originalChainSequence.toUpperCase();
-            const minLength = Math.min(msaQueryUpper.length, chainSeqUpper.length, chainPositions.length);
-            const selectedMSAPositions = new Set(); // MSA position indices that correspond to selected structure positions
-
-            for (let i = 0; i < minLength; i++) {
-                // Check if this MSA position matches the chain sequence position
-                if (msaQueryUpper[i] === chainSeqUpper[i]) {
-                    // Match found - check if this structure position is selected
-                    const positionIndex = chainPositions[i];
-                    if (selectedPositionsSet.has(positionIndex)) {
-                        selectedMSAPositions.add(i); // Store MSA position index
-                    }
-                }
-            }
-
-            if (selectedMSAPositions.size === 0) continue;
-
-            // Extract selected MSA positions from ALL sequences (not filtered by coverage/identity)
-            // Use sequencesOriginal to include all sequences, even those hidden by coverage/identity filters
-            const allSequences = originalMSAData.sequencesOriginal || originalMSAData.sequences;
-            const seqStrFull = (q) => (Array.isArray(q.sequence) ? q.sequence.join('') : q.sequence);
-            const extractedSequences = [];
-            const extractedQuerySequence = [];
-
-            // Extract from query sequence (only selected positions/columns)
-            for (let i = 0; i < originalQuerySequence.length; i++) {
-                if (selectedMSAPositions.has(i)) {
-                    extractedQuerySequence.push(originalQuerySequence[i]);
-                }
-            }
-
-            // Extract from ALL sequences (including those hidden by coverage/identity filters)
-            // But only extract the selected MSA positions (columns)
-            for (const seq of allSequences) {
-                const extractedSeq = {
-                    name: seq.name || 'Unknown',
-                    sequence: ''
-                };
-
-                // Copy any other properties from the original sequence
-                if (seq.id !== undefined) extractedSeq.id = seq.id;
-                if (seq.description !== undefined) extractedSeq.description = seq.description;
-                // ...INCLUDING WHAT THE FILTERS MEASURED on the full alignment.
-                // Without them, anything that re-runs the filters on the subset
-                // measures coverage over its shorter length, admits a different
-                // set, and moves the entropy of residues nobody touched - which
-                // is what a sequence-strip rebuild after a delete was doing.
-                const cov = (typeof seq.coverage === 'number') ? seq.coverage
-                    : computeSequenceCoverage(seqStrFull(seq), originalQuerySequence.length);
-                const idt = (typeof seq.identity === 'number') ? seq.identity
-                    : computeSequenceIdentity(seqStrFull(seq), originalQuerySequence);
-                extractedSeq.coverage = cov;
-                extractedSeq.identity = idt;
-
-                // Handle both string and array sequence formats
-                const seqStr = seqStrFull(seq);
-
-                // Extract only the selected MSA positions (columns) from this sequence
-                for (let i = 0; i < seqStr.length; i++) {
-                    if (selectedMSAPositions.has(i)) {
-                        extractedSeq.sequence += seqStr[i];
-                    }
-                }
-
-                extractedSequences.push(extractedSeq);
-            }
-
-            // Create new MSA data with extracted sequences (selected positions only, but all sequences)
-            const extractedQuerySeq = extractedQuerySequence.join('');
-            const extractedQuerySeqNoGaps = extractedQuerySeq.replace(/-/g, '').toUpperCase();
-
-            if (extractedQuerySeqNoGaps.length === 0) continue;
-
-            // Find query sequence in original MSA and extract its name
-            // Use sequencesOriginal to find query in all sequences
-            let queryName = '>query';
-            const originalQueryIndex = originalMSAData.queryIndex !== undefined ? originalMSAData.queryIndex : 0;
-            if (allSequences && allSequences[originalQueryIndex]) {
-                queryName = allSequences[originalQueryIndex].name || '>query';
-            }
-
-            // Ensure query sequence is first and has proper name
-            const querySeqIndex = extractedSequences.findIndex(s =>
-                s.name && s.name.toLowerCase().includes('query')
-            );
-            if (querySeqIndex === -1 && extractedSequences.length > 0) {
-                // No query found, make first sequence the query
-                extractedSequences[0].name = queryName;
-            } else if (querySeqIndex > 0) {
-                // Query found but not first, move it to first position
-                const querySeq = extractedSequences.splice(querySeqIndex, 1)[0];
-                extractedSequences.unshift(querySeq);
-            }
-
-            // Build residue_numbers mapping for extracted MSA
-            // Map extracted MSA positions to extracted structure residue_numbers values
-            const extractedResidueNumbers = new Array(extractedQuerySeq.length).fill(null);
-
-            // Get sorted selected indices for THIS CHAIN ONLY to match sequence order
-            const selectedIndicesForChain = chainPositions.filter(posIdx => selectedPositionsSet.has(posIdx));
-            const sortedSelectedIndicesForChain = selectedIndicesForChain.sort((a, b) => {
-                const residueNumA = frame.residue_numbers ? frame.residue_numbers[a] : a;
-                const residueNumB = frame.residue_numbers ? frame.residue_numbers[b] : b;
-                return residueNumA - residueNumB;
-            });
-
-            let extractedSeqIdx = 0; // Position in extracted sequence (no gaps, sorted by residue_numbers)
-
-            // Map extracted MSA positions to extracted structure residue numbers
-            for (let i = 0; i < extractedQuerySeq.length; i++) {
-                const msaChar = extractedQuerySeq[i];
-                if (msaChar === '-') {
-                    // Gap - leave as null
-                    continue;
-                }
-                // Find corresponding position in extracted frame (for this chain only)
-                if (extractedSeqIdx < sortedSelectedIndicesForChain.length) {
-                    const originalPositionIdx = sortedSelectedIndicesForChain[extractedSeqIdx];
-                    // Get residue_numbers from original frame
-                    if (frame.residue_numbers && originalPositionIdx < frame.residue_numbers.length) {
-                        extractedResidueNumbers[i] = frame.residue_numbers[originalPositionIdx];
-                    }
-                    extractedSeqIdx++;
-                }
-            }
-
-            // NO `chainBlocks` HERE, AND THAT IS THE ANSWER RATHER THAN AN
-            // OMISSION. An extract keeps the columns of ONE chain's selection,
-            // so the concatenation it was cut from is not a fact about it any
-            // more - it is an ordinary single-chain alignment, and scoring it
-            // over the whole of its own width is correct.
-            const extractedMSAData = {
-                sequences: extractedSequences,
-                querySequence: extractedQuerySeq,
-                queryLength: extractedQuerySeqNoGaps.length,
-                sequencesOriginal: extractedSequences, // All sequences included (not filtered by cov/qid)
-                queryIndex: 0, // Query is always first after extraction
-                residueNumbers: extractedResidueNumbers // Map to structure residue_numbers
-            };
-
-            // INVARIANT: THE PARENT'S OWN NUMBERS, SLICED - not recomputed.
-            // Full note: docs/INCIDENT_HISTORIES.md#msa-l2848-the-parent-s-own-numbers-sl
-            const sliceByColumn = (arr) => {
-                if (!arr) return undefined;
-                const out = [];
-                for (let i = 0; i < arr.length; i++) {
-                    if (selectedMSAPositions.has(i)) out.push(arr[i]);
-                }
-                return out.length ? out : undefined;
-            };
-            extractedMSAData.entropy = sliceByColumn(originalMSAData.entropy);
-            extractedMSAData.frequencies = sliceByColumn(originalMSAData.frequencies);
-            // ...and only where the parent had none: a fresh alignment with no
-            // numbers on it yet.
-            if (!extractedMSAData.entropy || !extractedMSAData.frequencies) {
-                computeMSAProperties(extractedMSAData);
-            }
-
-            // Check if extracted chain sequence matches the extracted query sequence (no gaps)
-            const extractedChainSeq = extractedChainSequences[chainId];
-            if (extractedChainSeq && extractedChainSeq.toUpperCase() === extractedQuerySeqNoGaps) {
-                // Store MSA in extracted object
-                if (!extractedObject.msa.msasBySequence[extractedQuerySeqNoGaps]) {
-                    extractedObject.msa.msasBySequence[extractedQuerySeqNoGaps] = {
-                        msaData: extractedMSAData,
-                        chains: [chainId]
-                    };
-                }
-
-                extractedObject.msa.chainToSequence[chainId] = extractedQuerySeqNoGaps;
-
-                if (!extractedObject.msa.availableChains.includes(chainId)) {
-                    extractedObject.msa.availableChains.push(chainId);
-                }
-
-                if (!extractedObject.msa.defaultChain) {
-                    extractedObject.msa.defaultChain = chainId;
-                }
-            }
-        }
-
-        // Update MSA container visibility and chain selector after extraction
-        if (typeof window !== 'undefined') {
-            // Trigger MSA viewer update if available
-            if (window.updateMSAContainerVisibility) {
-                const tid = setTimeout(() => {
-                    msaDeferredTimers.delete(tid);
-                    window.updateMSAContainerVisibility();
-                }, 100);
-                msaDeferredTimers.add(tid);
-            }
-            if (window.updateMSAChainSelectorIndex) {
-                const tid2 = setTimeout(() => {
-                    msaDeferredTimers.delete(tid2);
-                    window.updateMSAChainSelectorIndex();
-                }, 100);
-                msaDeferredTimers.add(tid2);
-            }
-        }
-
-        return extractedObject.msa;
-    }
-
+    
     function _hookMsaRendererDispose(renderer) {
         if (!renderer || renderer._disposed || typeof renderer._onDispose !== 'function') return;
         if (boundMsaRenderers) {
@@ -2889,6 +1579,5 @@ const {
             }
         });
     }
-
 
 })();

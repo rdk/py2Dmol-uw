@@ -362,6 +362,7 @@ test('a copied RNA keeps its bases', () => {
 // the parent read 0.2569.
 test('a copied region keeps the parent\'s own conservation numbers', () => {
     const msa = fs.readFileSync(path.join(ROOT, 'src/panels/msa_data.js'), 'utf8')
+        + '\n' + fs.readFileSync(path.join(ROOT, 'src/panels/msa_views.js'), 'utf8')
         + '\n' + fs.readFileSync(path.join(ROOT, 'src/panels/msa.js'), 'utf8');
     const at = msa.indexOf('function extractMSASubset');
     if (at < 0) throw new Error('extractMSASubset is gone');

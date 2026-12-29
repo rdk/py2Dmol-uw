@@ -46,7 +46,7 @@ const tableAt = L.utils.indexOf('\nconst RESIDUE_TO_AA = {');
 const tableEnd = L.matchBrace(L.utils, L.utils.indexOf('{', tableAt));
 vm.runInContext('window.RESIDUE_TO_AA = '
     + L.utils.slice(L.utils.indexOf('{', tableAt), tableEnd + 1) + ';', sandbox);
-for (const rel of ['src/panels/msa_data.js', 'src/panels/msa_render.js', 'src/panels/msa_interact.js', 'src/panels/msa.js']) {
+for (const rel of ['src/panels/msa_data.js', 'src/panels/msa_render.js', 'src/panels/msa_interact.js', 'src/panels/msa_views.js', 'src/panels/msa.js']) {
     vm.runInContext(fs.readFileSync(path.join(L.ROOT, rel), 'utf8'),
         sandbox, { filename: rel });
 }
