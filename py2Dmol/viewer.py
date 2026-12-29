@@ -54,6 +54,28 @@ from ._overlays import (
     process_contacts as _process_contacts_impl,
     process_scatter as _process_scatter_impl,
 )
+from ._display import (
+    borrow_js as _borrow_js_impl,
+    bundle_filename_for as _bundle_filename_for,
+    html_escape as _html_escape,
+    js_single_quoted as _js_single_quoted_impl,
+    lend_js as _lend_js_impl,
+    lender_on_page as _lender_on_page_impl,
+    missing_library_js as _missing_library_js_impl,
+    save_html_impl as _save_html_impl,
+    to_html_impl as _to_html_impl,
+)
+from ._viewer_ops import (
+    STYLE_ALIASES as _STYLE_ALIASES,
+    add_frame_impl as _add_frame_impl,
+    normalize_view_init_layout as _normalize_view_init_layout,
+    replace_frame_impl as _replace_frame_impl,
+    set_basepairs_impl as _set_basepairs_impl,
+    set_frame_policy_impl as _set_frame_policy_impl,
+    set_opacity_impl as _set_opacity_impl,
+    set_sse_impl as _set_sse_impl,
+    validate_viewer_scalars as _validate_viewer_scalars,
+)
 from ._frame_codec import (
     FRAME_ALWAYS,
     FRAME_FIELD_TABLE,
@@ -62,6 +84,8 @@ from ._frame_codec import (
     MAP_LIMITS,
     MAP_LIMITS_DEFAULT,
     VALID_COLOR_MODES,
+    _to_json_key,
+    _to_json_native,
     downsample_square as _downsample_square,
     encode_map as _encode_map,
     flat_bytes_to_base64 as _flat_bytes,
@@ -470,73 +494,12 @@ CRYSTAL_ADDITIVES = {
 # for the key it holds.
 def _lend_js(key):
     """Answer askers, and announce on arrival for anyone who asked too early."""
-    k = _encode_script_json(key, separators=None)
-    return (
-        "(function(){var K=" + k + ";window.__py2dmolLibKey=K;"
-        "var c=new BroadcastChannel('py2dmol_lib');"
-        "c.onmessage=function(e){var d=e.data||{};if(d.key!==K)return;"
-        "if(d.op==='need')c.postMessage({op:'lib',key:K,src:window.__py2dmolLib});"
-        "else if(d.op==='ping')c.postMessage({op:'have',key:K});};"
-        "c.postMessage({op:'have',key:K});}());"
-    )
-
-
-def _to_json_key(key):
-    """Convert numpy scalar dict keys into native Python equivalents."""
-    if isinstance(key, np.bool_):
-        return bool(key)
-    if isinstance(key, np.integer):
-        return int(key)
-    if isinstance(key, np.floating):
-        return float(key)
-    if isinstance(key, np.str_):
-        return str(key)
-    return key
-
-
-def _to_json_native(val):
-    """Recursively convert numpy scalars/arrays into pure Python JSON-safe values."""
-    if isinstance(val, np.bool_):
-        return bool(val)
-    if isinstance(val, np.integer):
-        return int(val)
-    if isinstance(val, np.floating):
-        return float(val)
-    if isinstance(val, np.str_):
-        return str(val)
-    if isinstance(val, np.ndarray):
-        return _to_json_native(val.tolist())
-    if isinstance(val, tuple):
-        return [_to_json_native(x) for x in val]
-    if isinstance(val, list):
-        return [_to_json_native(x) for x in val]
-    if isinstance(val, dict):
-        return {_to_json_key(k): _to_json_native(v) for k, v in val.items()}
-    return val
+    return _lend_js_impl(key, encode_script_json_fn=_encode_script_json)
 
 
 def _borrow_js(key):
-    """Ask, take a copy - and then answer for it too.
-
-    A single lender is a single point of failure: clear that one cell's output
-    and every other viewer goes dark. A borrower that keeps what it was given
-    turns one lender into as many as there are live viewers. Library sharing
-    is on by default (`_share_library = True`).
-    """
-    k = _encode_script_json(key, separators=None)
-    return (
-        "<script>(function(){var K=" + k + ";"
-        "if(typeof initializePy2DmolViewer==='function')return;"
-        "var c=new BroadcastChannel('py2dmol_lib');"
-        "var take=function(s){if(typeof initializePy2DmolViewer==='function')return;"
-        "window.__py2dmolLib=s;window.__py2dmolLibKey=K;(0,eval)(s);};"
-        "c.onmessage=function(e){var d=e.data||{};if(d.key!==K)return;"
-        "if(d.op==='lib')take(d.src);"
-        "else if(d.op==='have'&&!window.__py2dmolLib)c.postMessage({op:'need',key:K});"
-        "else if((d.op==='need'||d.op==='ping')&&window.__py2dmolLib)"
-        "c.postMessage({op:d.op==='ping'?'have':'lib',key:K,src:window.__py2dmolLib});};"
-        "c.postMessage({op:'need',key:K});}());</script>\n"
-    )
+    """Ask, take a copy - and then answer for it too."""
+    return _borrow_js_impl(key, encode_script_json_fn=_encode_script_json)
 
 
 def _can_ask_the_page():
@@ -555,101 +518,19 @@ def _can_ask_the_page():
 
 
 def _lender_on_page(key):
-    """Is a live frame able to lend this bundle? None when we cannot ask.
-
-    PYTHON CANNOT KNOW THIS BY ITSELF. _LENT_BUNDLE below records what this
-    KERNEL has written, which is a guess at what the PAGE still has: clear the
-    lending cell's output and the guess is wrong in the direction that breaks
-    every later viewer.
-
-    Colab can ask - eval_js runs in the output frame and returns a value to the
-    kernel - so where it exists the guess becomes a question. Jupyter has no
-    synchronous equivalent (its JS-to-Python channels are comms, and async), so
-    there the flag is still the best available and this returns None.
-
-    Any failure returns None rather than raising: a viewer that cannot ask must
-    still display.
-    """
-    try:
-        from google.colab import output as _colab_output   # noqa: PLC0415
-    except Exception:
-        return None
-    js = (
-        "(async () => { const K = " + _encode_script_json(key, separators=None) + ";"
-        " const c = new BroadcastChannel('py2dmol_lib');"
-        " const seen = await new Promise((res) => {"
-        "   const t = setTimeout(() => res(false), 300);"
-        "   c.onmessage = (e) => { const d = e.data || {};"
-        "     if (d.key === K && (d.op === 'have' || d.op === 'lib'))"
-        "       { clearTimeout(t); res(true); } };"
-        "   c.postMessage({op: 'ping', key: K}); });"
-        " c.close(); return seen; })()"
-    )
-    try:
-        return bool(_colab_output.eval_js(js, timeout_sec=5))
-    except Exception:
-        return None
+    """Is a live frame able to lend this bundle? None when we cannot ask."""
+    return _lender_on_page_impl(key, encode_script_json_fn=_encode_script_json)
 
 
 # WHICH LIBRARY THIS KERNEL HAS ALREADY WRITTEN INTO A CELL.
-#
-# Colab gives every cell output its own iframe, so a script in one is invisible
-# to the next and each show() writes the whole ~430 KB again - ten viewers is
-# 4.3 MB of .ipynb. The frames are same-origin WITH EACH OTHER, which is what
-# BroadcastChannel needs and why the live path works, and cross-origin with the
-# notebook page: reading a sibling's DOM through `parent` raises SecurityError
-# in Colab, measured. So the library travels over the channel instead, which
-# carries all 440,215 bytes in 1 ms there.
-#
-# Keyed by BUNDLE name, because gpu=False and a tube-only viewer are different
-# libraries and a borrower must not be handed the wrong one.
 _LENT_BUNDLE = None
-# ...AND WHICH CELL EXECUTION WROTE IT. 🔴 RE-RUNNING A CELL REPLACES ITS
-# OUTPUT, and if that output was the one carrying the library then the page no
-# longer has it - while _LENT_BUNDLE still says this kernel lent it, so the new
-# viewer writes a request to borrow from something that is gone. One viewer
-# cell, run twice, and the second run is a two-second poll and an error box
-# telling the reader to re-run the cell that carries the library. It IS that
-# cell, so the advice does not work and nothing but a kernel restart recovers.
-#
-# Python cannot see an output being cleared, but it can see that it is running
-# in the SAME CELL as the lend and in a LATER EXECUTION - which is exactly the
-# case where the lend is about to be overwritten. A cell that creates several
-# viewers is one execution, so the first still lends and the rest still borrow.
 _LENT_WHERE = None
 _BUNDLE_KEYS = {}
 
 
 def _missing_library_js(head):
-    """Say it, when the renderer is not there. See view.to_html.
-
-    🔴 A PAGE WITH NO LIBRARY DRAWS ITS CHROME AND NOTHING ELSE, which is the
-    worst shape a failure can take: buttons, a play bar, an object menu and an
-    empty box, so the reader believes the structure failed rather than the
-    page. `onerror` on the <script> is not enough for it either - it fires for
-    a 404 and not for a file that loaded and is the wrong thing, and a
-    document.write from it lands in a document the parser has moved past.
-
-    So this asks the only question that matters, at the end of the body where
-    the answer is settled: is `initializePy2DmolViewer` a function. It runs on
-    the inline path too, where it can only ever be silent.
-    """
-    if not head:
-        return ''
-    return ("<script>if(typeof initializePy2DmolViewer!=='function'){"
-            "document.body.insertAdjacentHTML('afterbegin',"
-            + _encode_script_json(
-                '<p style="font:14px/1.6 system-ui,sans-serif;color:#b91c1c;'
-                'margin:12px;padding:10px;border:1px solid #fca5a5;'
-                'border-radius:8px;background:#fef2f2">'
-                '<b>py2Dmol could not load its renderer.</b><br>'
-                'This page was exported with <code>bundle=&quot;external&quot;</code> '
-                'and the script it names is not reachable. The name carries the '
-                'bundle&#39;s content hash, so a rebuilt library is a missing file '
-                'rather than a wrong drawing: put that file beside this one, or '
-                're-export the page.</p>',
-                separators=None)
-            + ");}</script>\n")
+    """Say it, when the renderer is not there. See view.to_html."""
+    return _missing_library_js_impl(head, encode_script_json_fn=_encode_script_json)
 
 
 def _cell_identity():
@@ -681,14 +562,9 @@ def _cell_identity():
 _EXPORT_BUNDLE = "bundles/py2Dmol.notebook.min.js"
 
 
-def _html_escape(text):
-    """Escape HTML text and attribute characters."""
-    return html.escape(str(text), quote=True)
-
-
 def _js_single_quoted(text):
     """Return a safe single-quoted JS string literal for inline <script> blocks."""
-    return "'" + _encode_script_json(str(text), separators=None)[1:-1].replace("'", "\\'") + "'"
+    return _js_single_quoted_impl(text, encode_script_json_fn=_encode_script_json)
 
 
 def _share_key(bundle):
@@ -946,132 +822,36 @@ class view:
                             table the file parser uses. Give a number and that
                             number is used for every pair, as it always was.
         """
-        # THE OLD SPELLINGS FOLD INTO THE NEW ONES HERE, once, so everything
-        # below this line deals with `heatmap` alone. `pae`/`pae_size`
-        # default to None precisely so that "not passed" can be told from
-        # "passed as False/300" - without that, `pae=False` would silently
-        # switch off a panel that `heatmap=True` had just asked for.
-        if pae is not None:
-            heatmap = pae
-        if pae_size is not None:
-            heatmap_size = pae_size
+        heatmap, heatmap_size, scatter_size, slots, self._heatmap_asked, self._slots_asked = (
+            _normalize_view_init_layout(heatmap, pae, heatmap_size, pae_size, scatter_size, slots)
+        )
 
-        # 🔴 AND "tab" IS HOW YOU ASK FOR ONE BOX, because it is the word on
-        # the control and it sits in the argument the caller is already
-        # writing. `slots=1` says the same thing and nobody guesses it: a
-        # reader thinks "put the heatmap on a tab", not "give me one slot".
-        # A misspelling raises rather than quietly drawing the other layout.
-        # Did the caller say anything about the panel? `None` on both means no,
-        # and that is what lets the answer be settled at show() time instead.
-        self._heatmap_asked = heatmap is not None or pae is not None
-        self._slots_asked = slots is not None
-        tabbed = False
-        for _name, _v in (("heatmap", heatmap), ("pae", pae)):
-            if isinstance(_v, str):
-                if _v.lower() not in ("tab", "tabs"):
-                    raise ValueError(
-                        f'{_name} takes True, False, or "tab" for one box with'
-                        f' the panel on a tab - not {_v!r}')
-                tabbed = True
-        if tabbed:
-            heatmap = True
-        if slots is None:
-            slots = 1 if tabbed else 2
-
-        # Normalize heatmap_size: if tuple/list, use first value; else as-is
-        if isinstance(heatmap_size, (tuple, list)) and len(heatmap_size) > 0:
-            heatmap_size = int(heatmap_size[0])
-        else:
-            heatmap_size = int(heatmap_size)
-
-        # Normalize scatter_size: if tuple/list, use first value; otherwise use as-is
-        if isinstance(scatter_size, (tuple, list)) and len(scatter_size) > 0:
-            scatter_size = int(scatter_size[0])
-        else:
-            scatter_size = int(scatter_size)
-
-
-        # ONE FLAT LIST OF STYLES, and inside it is still a pair.
-        #
-        # There are two DRAW PATHS - "tube" (the backbone trace) and the cartoon
-        # - and the cartoon has three PRESETS, which are per-SS profiles and
-        # settings. That split is real inside the renderer and it stays there.
-        #
-        # It was never worth making a caller hold. "cartoon" on its own is not a
-        # look: choosing it means richardson with extra steps, and two arguments
-        # that have to agree are two arguments that can disagree. So style= takes
-        # any of the four names, and "cartoon" remains as a synonym for the
-        # default one.
-        STYLE_ALIASES = {
-            "tube": ("tube", None),
-            "cartoon": ("cartoon", "richardson"),
-            "richardson": ("cartoon", "richardson"),
-            "ribbon": ("cartoon", "ribbon"),
-            "3d": ("cartoon", "3d"),
-        }
-        if style not in STYLE_ALIASES:
+        # ONE flat list of styles resolving to (draw_path, preset); preset= wins.
+        if style not in _STYLE_ALIASES:
             raise ValueError(
                 f'Invalid style "{style}" - expected one of '
-                + ", ".join(f'"{k}"' for k in STYLE_ALIASES) + ".")
-        # preset= still works and still wins, which is what it has always done:
-        # naming one implies the cartoon path.
+                + ", ".join(f'"{k}"' for k in _STYLE_ALIASES) + ".")
         if preset is not None and preset not in ("richardson", "ribbon", "3d"):
             raise ValueError(
                 f'Invalid preset "{preset}" - expected "richardson", "ribbon" or "3d".')
         if preset is not None:
             style = "cartoon"
         else:
-            style, preset = STYLE_ALIASES[style]
+            style, preset = _STYLE_ALIASES[style]
         is3d = preset == "3d"
-        # Richardson scales its per-SS thickness ratios by this value, so the
-        # usual default of 0 (flat ribbons) would cancel the preset. An
-        # explicit thickness - 0 included - is still honoured.
         if thickness is None:
             thickness = 0.7 if preset == "richardson" else (1.0 if is3d else 0)
-        # Beta-strand flattening. Real strands pleat; the Richardson drawings
-        # show them flat, so the preset defaults to mostly flat and every other
-        # style leaves the backbone alone.
-        # Richardson outlines are a dark tint of the element's own colour.
         if outline_tint is None:
             outline_tint = 0.8 if preset == "richardson" else 0.0
-        # outline MODE ("full"/"partial"/"none"); the 3d preset draws no ink
         if outline is None:
             outline = "none" if is3d else "full"
-        # The 3d preset is solid shaded geometry, meant to be seen on black -
-        # the GUI preset sets the same thing. An explicit bg still wins, which
-        # is why the parameter defaults to None rather than to "white".
         if bg is None:
             bg = "black" if is3d else "white"
-        # Loop cross-section shading: 0 square, 1 tubular.
-        # Detail is an integer 2-8 (2 = the geometric floor, see MIN_SUB in
-        # cartoon/geom.js; 8 restores the old smooth sampling).
-        detail = min(8, max(2, int(round(float(detail)))))
-        fade = float(fade)
-        if not 0.0 <= fade <= 1.0:
-            raise ValueError("fade must be between 0.0 (off) and 1.0 (far side fully faded).")
-        # Poster (flat tone banding) suits the plain cartoon; Richardson shades
-        # smoothly and gets its texture from the pencil grain instead.
-        # smooth = gradient shading (the Smooth toggle)
         if smooth is None:
-            # richardson and 3d shade smoothly; the plain "ribbon" preset is the
-            # flat-banded one. Tube ignores this. Written against the STYLE when
-            # richardson WAS a style - now that every preset shares
-            # style="cartoon", that test put richardson in the flat branch.
             smooth = (style != "cartoon") or preset in ("richardson", "3d")
-        # WIDTH IS NOT PYTHON'S TO DECIDE. This substituted 2.0 for richardson
-        # against LOOK_DEFAULTS' PRESET_WIDTH of 3.0, which geom.js states is
-        # "the same in all three" - a fourth copy of the preset numbers, and a
-        # stale one. A config value WINS over the look in the constructor, so
-        # the stale 2.0 beat the table every time, and a viewer BUILT as
-        # richardson drew a thinner ribbon than one SWITCHED to it. Left unset,
-        # so the browser reads its own table - which is the same reason the
-        # duplicate in core/mol.js was removed once already.
         if highlight is None:
             highlight = 3.0 if preset == "richardson" else (2.0 if is3d else 1.8)
         if shade is None:
-            # mirrors LOOK_DEFAULTS: richardson models more lightly than a
-            # rendered solid. Sending a flat 1.0 here made view(preset=...)
-            # disagree with the identical preset chosen in the GUI.
             shade = 0.7 if preset == "richardson" else 1.0
         else:
             shade = float(shade)
@@ -1079,43 +859,28 @@ class view:
                 raise ValueError(
                     "shade must be between 0.0 (flat colour) and 1.0 (full shading)."
                 )
-        # Coloured-pencil paper grain. Reproduced in SVG export as an
-        # feTurbulence filter, so raster and vector output match.
         if pencil is None:
             pencil = 1.0 if preset == "richardson" else 0.0
-        pencil = max(0.0, min(1.0, float(pencil)))
         if sheet_flat is None:
             sheet_flat = 1.0 if (preset == "richardson" or is3d) else 0.0
-        sheet_flat = max(0.0, min(1.0, float(sheet_flat)))
-        thickness = float(thickness)
-        if thickness < 0:
-            raise ValueError("thickness must be >= 0 (0 draws flat single-sheet ribbons).")
-        smooth = bool(smooth)
-        highlight = float(highlight)
-        if highlight < 0:
-            raise ValueError("highlight must be >= 0 (0 = no brightening above the base color).")
-        outline_tint = float(outline_tint)
-        if not 0.0 <= outline_tint <= 1.0:
-            raise ValueError("outline_tint must be between 0.0 (black) and 1.0 (element color).")
-        if ss_palette is not None and ss_palette not in ("pymol", "jmol"):
-            raise ValueError(
-                f'Invalid ss_palette "{ss_palette}" - expected "pymol" or "jmol".')
-        if base_plates is not None:
-            base_plates = bool(base_plates)
-        if bg not in ("white", "black"):
-            raise ValueError(f'Invalid bg "{bg}" - expected "white" or "black".')
-        if auto_dispose is not None:
-            auto_dispose = bool(auto_dispose)
-        if auto_dispose_grace_ms is not None:
-            if isinstance(auto_dispose_grace_ms, bool):
-                raise ValueError("auto_dispose_grace_ms must be a finite number >= 0.")
-            try:
-                _grace = float(auto_dispose_grace_ms)
-            except (TypeError, ValueError):
-                raise ValueError("auto_dispose_grace_ms must be a finite number >= 0.") from None
-            if not math.isfinite(_grace) or _grace < 0:
-                raise ValueError("auto_dispose_grace_ms must be a finite number >= 0.")
-            auto_dispose_grace_ms = int(_grace) if _grace.is_integer() else _grace
+        (
+            detail, fade, pencil, sheet_flat, thickness, smooth, highlight,
+            outline_tint, base_plates, auto_dispose, auto_dispose_grace_ms,
+        ) = _validate_viewer_scalars(
+            detail=detail,
+            fade=fade,
+            pencil=pencil,
+            sheet_flat=sheet_flat,
+            thickness=thickness,
+            smooth=smooth,
+            highlight=highlight,
+            outline_tint=outline_tint,
+            ss_palette=ss_palette,
+            base_plates=base_plates,
+            bg=bg,
+            auto_dispose=auto_dispose,
+            auto_dispose_grace_ms=auto_dispose_grace_ms,
+        )
 
         # Create nested config (accepts flat kwargs for backward compat)
         self.config = _nest_config(
@@ -1584,251 +1349,17 @@ class view:
                    - Dict (advanced): {"frame": mode/color, "chain": {...}, "position": {...}}
         """
 
-        with self._publisher._lock:
-            # --- Step 0: Handle batched coordinates (shape: batch x N x 3) ---
-            batch_size = None
-            coords_batch = None
-            if isinstance(coords, np.ndarray) and coords.ndim == 3:
-                batch_size = coords.shape[0]
-                coords_batch = coords
-            elif isinstance(coords, (list, tuple)) and len(coords) > 0:
-                try:
-                    arr = np.asarray(coords)
-                    if arr.ndim == 3:
-                        batch_size = arr.shape[0]
-                        coords_batch = arr
-                except Exception:
-                    pass  # Fall back to single-frame handling
-
-            if batch_size is not None and batch_size > 0:
-                def _slice_pos(feature, idx):
-                    if feature is None:
-                        return None
-                    if isinstance(feature, np.ndarray):
-                        if feature.ndim >= 2 and feature.shape[0] == batch_size:
-                            return feature[idx]
-                        return feature
-                    if isinstance(feature, (list, tuple)) and len(feature) == batch_size:
-                        if any(isinstance(x, (list, tuple, np.ndarray)) for x in feature):
-                            return feature[idx]
-                    return feature
-
-                def _slice_mat(feature, idx):
-                    if feature is None:
-                        return None
-                    if isinstance(feature, np.ndarray):
-                        if feature.ndim >= 3 and feature.shape[0] == batch_size:
-                            return feature[idx]
-                        return feature
-                    if isinstance(feature, (list, tuple)) and len(feature) == batch_size:
-                        non_none = [x for x in feature if x is not None]
-                        if non_none and all(
-                            isinstance(x, dict)
-                            or (isinstance(x, np.ndarray) and x.ndim == 2)
-                            or (
-                                isinstance(x, (list, tuple))
-                                and (len(x) == 0 or isinstance(x[0], (list, tuple, np.ndarray)))
-                            )
-                            for x in non_none
-                        ):
-                            return feature[idx]
-                    return feature
-
-                def _slice_scatter(feature, idx):
-                    if feature is None:
-                        return None
-                    if isinstance(feature, np.ndarray):
-                        if feature.ndim >= 2 and feature.shape[0] == batch_size:
-                            return feature[idx]
-                        return feature
-                    if isinstance(feature, (list, tuple)) and len(feature) == batch_size:
-                        if any(isinstance(x, (list, tuple, dict, np.ndarray)) for x in feature):
-                            return feature[idx]
-                    return feature
-
-                def _slice_sidechains(feature, idx):
-                    if feature is None:
-                        return None
-                    if isinstance(feature, (list, tuple)) and len(feature) == batch_size:
-                        non_none = [x for x in feature if x is not None]
-                        if non_none and all(
-                            isinstance(x, (list, tuple))
-                            and (len(x) == 0 or isinstance(x[0], (list, tuple)))
-                            for x in non_none
-                        ):
-                            return feature[idx]
-                    return feature
-
-                # Suppress per-frame live sends and emit one incremental update at the end
-                live_before = self._is_live
-                if live_before:
-                    self._is_live = False
-
-                try:
-                    for i in range(batch_size):
-                        self.add(
-                            coords_batch[i],
-                            _slice_pos(plddts, i),
-                            _slice_pos(chains, i),
-                            _slice_pos(position_types, i),
-                            pae=_slice_mat(pae, i),
-                            # ...and each named map on its own, so `maps={"contact":
-                            # [m0, m1, ...]}` fans out the way `pae=[...]` does while
-                            # `maps={"contact": m}` is shared by every frame.
-                            maps=({k: _slice_mat(v, i) for k, v in maps.items()}
-                                  if maps else None),
-                            scatter=_slice_scatter(scatter, i),
-                            name=name,
-                            align=align,
-                            position_names=_slice_pos(position_names, i),
-                            residue_numbers=_slice_pos(residue_numbers, i),
-                            atom_types=_slice_pos(atom_types, i),
-                            position_elements=_slice_pos(position_elements, i),
-                            sidechain_atoms=_slice_sidechains(sidechain_atoms, i),
-                            contacts=contacts,  # contacts/bonds/color assumed shared across batch
-                            bonds=bonds,
-                            color=color,
-                            scatter_config=scatter_config,
-                            allow_reflection=allow_reflection,
-                        )
-                finally:
-                    if live_before:
-                        self._is_live = True
-
-                # Send all new frames in one incremental message once batch succeeds
-                if live_before:
-                    self._send_incremental_update()
-                return
-
-            # Normalize frame input first so bad inputs fail before mutating viewer state.
-            data_dict, state_attrs = _normalize_frame_input(
-                coords,
-                plddts=plddts,
-                chains=chains,
-                position_types=position_types,
-                pae=pae,
-                scatter=scatter,
-                align=align,
-                position_names=position_names,
-                residue_numbers=residue_numbers,
-                atom_types=atom_types,
-                allow_reflection=allow_reflection,
-                position_elements=position_elements,
-                sidechain_atoms=sidechain_atoms,
-                maps=maps,
-                color=color,
-                name=None,
-                config=self.config,
-            )
-            processed_contacts = self._process_contacts(contacts) if contacts is not None else None
-            processed_bonds = self._process_bonds(bonds) if bonds is not None else None
-            validated_config = None
-            if scatter_config is not None and isinstance(scatter_config, dict):
-                validated_config = {}
-                if "xlabel" in scatter_config:
-                    validated_config["xlabel"] = str(scatter_config["xlabel"])
-                if "ylabel" in scatter_config:
-                    validated_config["ylabel"] = str(scatter_config["ylabel"])
-                if "xlim" in scatter_config:
-                    xlim = scatter_config["xlim"]
-                    if isinstance(xlim, (list, tuple)) and len(xlim) == 2:
-                        validated_config["xlim"] = [float(xlim[0]), float(xlim[1])]
-                if "ylim" in scatter_config:
-                    ylim = scatter_config["ylim"]
-                    if isinstance(ylim, (list, tuple)) and len(ylim) == 2:
-                        validated_config["ylim"] = [float(ylim[0]), float(ylim[1])]
-
-            # Validate only caller-provided nested JSON fields (coords/maps data/etc. are
-            # already normalized into finite JSON-safe primitives by _normalize_frame_input).
-            if "color" in data_dict:
-                _encode_script_json(data_dict["color"])
-            if "maps" in data_dict:
-                for m_entry in data_dict["maps"].values():
-                    if isinstance(m_entry, dict):
-                        extra = {
-                            k: v for k, v in m_entry.items()
-                            if k not in ("data", "n", "vmin", "vmax")
-                        }
-                        if extra:
-                            _encode_script_json(extra)
-            if processed_contacts is not None:
-                _encode_script_json(processed_contacts)
-            if processed_bonds is not None:
-                _encode_script_json(processed_bonds)
-            if validated_config is not None:
-                _encode_script_json(validated_config)
-
-            # Handle object lookup/creation after validation succeeds.
-            create_new_object = False
-            active_obj = None
-            if name is not None:
-                target_obj = self._find_object_by_name(name)
-                if target_obj is not None:
-                    if self._current_object_data is not target_obj["frames"]:
-                        # Do not leak the previous object's center onto a different object.
-                        self._center = None
-                        self._overlay_center_acc = None
-                    self._current_object_data = target_obj["frames"]
-                    active_obj = target_obj
-                elif self.objects and self.objects[-1]["name"] != name:
-                    create_new_object = True
-            elif not self.objects:
-                create_new_object = True
-
-            if create_new_object or not self.objects:
-                self.new_obj(name, scatter_config=scatter_config)
-                active_obj = self.objects[-1]
-            elif active_obj is None:
-                active_obj = _resolve_current_object(self.objects, self._current_object_data)
-
-            is_first_frame = len(self._current_object_data) == 0 if self._current_object_data is not None else False
-            self._apply_frame_state(state_attrs)
-
-            next_overlay_acc = None
-            if is_first_frame:
-                if self._center is not None and active_obj is not None:
-                    active_obj["center"] = self._center.tolist()
-            else:
-                if (self.config.get("overlay") or {}).get("enabled") and active_obj is not None:
-                    acc = self._overlay_center_acc
-                    n_prev = len(self._current_object_data)
-                    if acc is not None and acc[0] is self._current_object_data and acc[1] == n_prev:
-                        prev_count, prev_sum = acc[2], acc[3]
-                    else:
-                        prev_count = 0
-                        prev_sum = np.zeros(3, dtype=np.float64)
-                        for frame in self._current_object_data:
-                            fc = np.asarray(frame["coords"], dtype=np.float64)
-                            prev_count += fc.shape[0]
-                            prev_sum += fc.sum(axis=0)
-                    cur_count = int(self._coords.shape[0])
-                    updated_center = (prev_sum + self._coords.sum(axis=0)) / (prev_count + cur_count)
-                    self._center = updated_center
-                    active_obj["center"] = updated_center.tolist()
-                    rc = np.asarray(data_dict["coords"], dtype=np.float64)
-                    next_overlay_acc = (
-                        self._current_object_data,
-                        n_prev + 1,
-                        prev_count + int(rc.shape[0]),
-                        prev_sum + rc.sum(axis=0),
-                    )
-
-            self._current_object_data.append(data_dict)
-            if next_overlay_acc is not None:
-                self._overlay_center_acc = next_overlay_acc
-
-            if processed_contacts is not None and active_obj is not None:
-                active_obj["contacts"] = processed_contacts
-
-            if processed_bonds is not None and active_obj is not None:
-                active_obj["bonds"] = processed_bonds
-
-            if validated_config is not None and is_first_frame and active_obj is not None:
-                existing_config = active_obj.get("scatter_config") or {}
-                active_obj["scatter_config"] = {**existing_config, **validated_config}
-
-            if self._is_live:
-                self._send_incremental_update()
+        return _add_frame_impl(
+            self, coords, plddts=plddts, chains=chains, position_types=position_types,
+            pae=pae, scatter=scatter, name=name, align=align,
+            position_names=position_names, residue_numbers=residue_numbers,
+            atom_types=atom_types, contacts=contacts, bonds=bonds, color=color,
+            scatter_config=scatter_config, allow_reflection=allow_reflection,
+            position_elements=position_elements, sidechain_atoms=sidechain_atoms, maps=maps,
+            normalize_frame_input_fn=_normalize_frame_input,
+            encode_script_json_fn=_encode_script_json,
+            resolve_current_object_fn=_resolve_current_object,
+        )
 
     def replace(self, coords, plddts=None, chains=None, position_types=None, pae=None, scatter=None,
                 name=None, align=True, position_names=None, residue_numbers=None, atom_types=None, contacts=None, bonds=None, color=None, scatter_config=None, allow_reflection=False, position_elements=None, sidechain_atoms=None, maps=None):
@@ -1839,82 +1370,16 @@ class view:
         and persistence=True), matching the browser handler, while cell
         persistence still controls output delivery.
         """
-        with self._publisher._lock:
-            if name is None:
-                name = self.objects[-1]["name"] if self.objects else "0"
-
-            frame_data, state_attrs = _normalize_frame_input(
-                coords,
-                plddts=plddts,
-                chains=chains,
-                position_types=position_types,
-                pae=pae,
-                scatter=scatter,
-                align=align,
-                position_names=position_names,
-                residue_numbers=residue_numbers,
-                atom_types=atom_types,
-                allow_reflection=allow_reflection,
-                position_elements=position_elements,
-                sidechain_atoms=sidechain_atoms,
-                maps=maps,
-                color=color,
-                name=None,
-                config=self.config,
-            )
-            frame_data.pop("name", None)
-            _encode_script_json(frame_data)
-
-            if not self._is_live:
-                self.show()
-
-            target_obj = self._find_object_by_name(name)
-            if target_obj is None:
-                self.new_obj(name, scatter_config=scatter_config)
-                target_obj = self.objects[-1]
-
-            meta_updates = {}
-            if scatter_config is not None and isinstance(scatter_config, dict):
-                existing_cfg = target_obj.get("scatter_config") or {}
-                meta_updates["scatter_config"] = {**existing_cfg, **scatter_config}
-            if contacts is not None:
-                processed_contacts = self._process_contacts(contacts)
-                meta_updates["contacts"] = processed_contacts or target_obj.get("contacts")
-            if bonds is not None:
-                processed_bonds = self._process_bonds(bonds)
-                meta_updates["bonds"] = processed_bonds or target_obj.get("bonds")
-            if color is not None and "color" in frame_data:
-                meta_updates["color"] = frame_data["color"]
-
-            meta = {}
-            for meta_key in ("contacts", "bonds", "scatter_config", "color"):
-                val = meta_updates[meta_key] if meta_key in meta_updates else target_obj.get(meta_key)
-                if val is not None:
-                    meta[meta_key] = val
-
-            self._apply_frame_state(state_attrs)
-
-            # Emit first; publisher commits seq, target_obj metadata, and frames[-1]
-            # only after emission succeeds.
-            op = self._publisher.publish_replace_last(
-                self,
-                name,
-                target_obj,
-                frame_data,
-                meta,
-                mutate_target=True,
-                meta_updates=meta_updates,
-                emit_fn=self._emit_publish_op,
-            )
-            if op is None:
-                for meta_key, val in meta_updates.items():
-                    target_obj[meta_key] = val
-                frames = target_obj["frames"]
-                if frames:
-                    frames[-1] = frame_data
-                else:
-                    frames.append(frame_data)
-                self._sent_frame_count[name] = len(frames)
+        return _replace_frame_impl(
+            self, coords, plddts=plddts, chains=chains, position_types=position_types,
+            pae=pae, scatter=scatter, name=name, align=align,
+            position_names=position_names, residue_numbers=residue_numbers,
+            atom_types=atom_types, contacts=contacts, bonds=bonds, color=color,
+            scatter_config=scatter_config, allow_reflection=allow_reflection,
+            position_elements=position_elements, sidechain_atoms=sidechain_atoms, maps=maps,
+            normalize_frame_input_fn=_normalize_frame_input,
+            encode_script_json_fn=_encode_script_json,
+        )
 
     def _positions_on_object(self, verb, name, chain, position, target_obj=None):
         """(the object, the position indices) for a per-object setter.
@@ -2280,27 +1745,7 @@ class view:
             the default because it is the only one that does not assert
             something about data that is not there.
         """
-        allowed = ("hold", "loop", "stretch")
-        p = str(policy).lower() if policy is not None else "hold"
-        if p not in allowed:
-            raise ValueError(
-                f'Invalid frame policy "{policy}" - expected one of '
-                + ", ".join(allowed) + ".")
-
-        if not self.objects:
-            print("Error: No objects loaded. Cannot set frame policy.")
-            return
-        target_obj = self.objects[-1] if name is None else next(
-            (o for o in self.objects if o.get("name") == name), None)
-        if target_obj is None:
-            print(f'Error: Object "{name}" not found.')
-            return
-
-        target_obj["frame_policy"] = p
-        # Same live-update path set_sse uses, so a change lands immediately in
-        # an already-displayed viewer and is picked up by show() otherwise.
-        if self._is_live:
-            self._send_incremental_update()
+        return _set_frame_policy_impl(self, policy, name=name)
 
     def set_sse(self, sse, name=None, chain=None, position=None):
         """
@@ -2329,39 +1774,7 @@ class view:
             Overrides are stored by POSITION INDEX, so they belong to one
             object's numbering - the same limitation the GUI has.
         """
-        if sse is not None:
-            sse = str(sse).upper()
-            if sse not in ("H", "E", "C"):
-                raise ValueError(
-                    f'Invalid sse "{sse}" - expected "H", "E", "C" or None.')
-
-        if not self.objects:
-            print("Error: No objects loaded. Cannot set secondary structure.")
-            return
-        target_obj = self.objects[-1] if name is None else next(
-            (o for o in self.objects if o.get("name") == name), None)
-        if target_obj is None:
-            print(f'Error: Object "{name}" not found.')
-            return
-
-        target_obj, indices = self._positions_on_object(
-            "set_sse", name, chain, position, target_obj)
-        if target_obj is None:
-            return
-
-        # Stored on the object so it travels with it, exactly like `color`.
-        current = dict(target_obj.get("sse") or {})
-        for i in indices:
-            if sse is None:
-                current.pop(i, None)
-                current.pop(str(i), None)
-            else:
-                current[i] = sse
-        target_obj["sse"] = current or None
-        # Same live-update path set_color uses, so a change lands immediately in
-        # an already-displayed viewer and is simply picked up by show() otherwise.
-        if self._is_live:
-            self._send_incremental_update()
+        return _set_sse_impl(self, sse, name=name, chain=chain, position=position)
 
     def set_basepairs(self, pairs, name=None):
         """
@@ -2384,39 +1797,7 @@ class view:
             view.set_basepairs({0: 23, 1: 22})
             view.set_basepairs(None)                         # return to automatic
         """
-        if not self.objects:
-            print("Error: No objects loaded. Cannot set base pairing.")
-            return
-        target_obj = self.objects[-1] if name is None else next(
-            (o for o in self.objects if o.get("name") == name), None)
-        if target_obj is None:
-            print(f'Error: Object "{name}" not found.')
-            return
-
-        if pairs is None:
-            target_obj["pairs"] = None
-        elif isinstance(pairs, dict):
-            current = {}
-            for k, v in pairs.items():
-                ik, iv = int(k), int(v)
-                current[ik] = iv
-                current[iv] = ik
-            target_obj["pairs"] = current or None
-        elif isinstance(pairs, (list, tuple)):
-            current = {}
-            for item in pairs:
-                if isinstance(item, (list, tuple)) and len(item) == 2:
-                    ik, iv = int(item[0]), int(item[1])
-                    current[ik] = iv
-                    current[iv] = ik
-                else:
-                    raise ValueError(f"Expected (pos1, pos2) pair, got {item}")
-            target_obj["pairs"] = current or None
-        else:
-            raise TypeError("pairs must be a dict, list of tuples, or None")
-
-        if self._is_live:
-            self._send_incremental_update()
+        return _set_basepairs_impl(self, pairs, name=name)
 
     def set_opacity(self, opacity, name=None, chain=None, position=None):
         """
@@ -2449,26 +1830,7 @@ class view:
             draws the structure solid. The panel hides its own slider there for
             the same reason.
         """
-        try:
-            alpha = float(opacity)
-        except (TypeError, ValueError):
-            raise ValueError(f"opacity must be a number in 0..1 - got {opacity!r}")
-        if not (0.0 <= alpha <= 1.0):
-            raise ValueError(f"opacity must be in 0..1 - got {alpha}")
-        target_obj, indices = self._positions_on_object(
-            "set_opacity", name, chain, position)
-        if target_obj is None:
-            return
-        current = dict(target_obj.get("opacity") or {})
-        for i in indices:
-            if alpha >= 1.0:
-                current.pop(i, None)
-                current.pop(str(i), None)
-            else:
-                current[i] = alpha
-        target_obj["opacity"] = current or None
-        if self._is_live:
-            self._send_incremental_update()
+        return _set_opacity_impl(self, opacity, name=name, chain=chain, position=position)
 
     def set_color(self, color, name=None, chain=None, position=None, frame=None):
         """
@@ -2995,40 +2357,18 @@ class view:
         or it is a 404, and the loader below turns the 404 into a sentence in
         the box instead of an empty one.
         """
-        if not self.objects:
-            print("Warning: exporting a viewer with nothing added to it.")
-        was_sharing, was_live = self._share_library, self._is_live
-        saved_orient = self._orient_request
-        had_orient_cfg = "orient" in self.config
-        saved_orient_cfg = self.config.get("orient")
-        self._share_library = False
-        self._is_live = False
-        try:
-            if bundle == 'inline':
-                body = self._display_viewer(static_data=self.objects, mark_sent=not was_live)
-                head = ''
-            else:
-                body = self._display_viewer(static_data=self.objects,
-                                            include_libs=False, mark_sent=not was_live)
-                src = self._bundle_filename() if bundle == 'external' else bundle
-                head = '<script src="' + html.escape(str(src), quote=True) + '"></script>\n'
-        finally:
-            self._share_library, self._is_live = was_sharing, was_live
-            self._orient_request = saved_orient
-            if had_orient_cfg:
-                self.config["orient"] = saved_orient_cfg
-            else:
-                self.config.pop("orient", None)
-        name = title or (self.objects[0]["name"] if self.objects else 'py2Dmol')
-        return ('<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
-                '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-                '<title>' + _html_escape(str(name)) + '</title>\n' + head
-                + '</head>\n<body style="margin:0">\n' + body
-                + '\n' + _missing_library_js(head) + '</body>\n</html>\n')
+        return _to_html_impl(
+            self,
+            title=title,
+            bundle=bundle,
+            encode_script_json_fn=_encode_script_json,
+            share_key_fn=_share_key,
+            export_bundle=_EXPORT_BUNDLE,
+        )
 
     def _bundle_filename(self):
         """`py2Dmol-<12 hex>.min.js` - the name IS the content hash. See to_html."""
-        return 'py2Dmol-' + _share_key(_EXPORT_BUNDLE).rsplit('@', 1)[1] + '.min.js'
+        return _bundle_filename_for(_EXPORT_BUNDLE, share_key_fn=_share_key)
 
     def save_html(self, filepath, title=None, bundle='inline'):
         """Write to_html() to a file, and the external bundle beside it if asked.
@@ -3044,14 +2384,12 @@ class view:
         Returns:
             str: the path written.
         """
-        directory = os.path.dirname(os.path.abspath(filepath))
-        os.makedirs(directory, exist_ok=True)
-        html = self.to_html(title=title, bundle=bundle)
-        with open(filepath, 'w', encoding='utf-8') as fh:
-            fh.write(html)
-        if bundle == 'external':
-            beside = os.path.join(directory, self._bundle_filename())
-            if not os.path.exists(beside):
-                with open(beside, 'w', encoding='utf-8') as fh:
-                    fh.write(_resource_text(_EXPORT_BUNDLE))
-        return filepath
+        return _save_html_impl(
+            self,
+            filepath,
+            title=title,
+            bundle=bundle,
+            export_bundle=_EXPORT_BUNDLE,
+            resource_text_fn=_resource_text,
+            share_key_fn=_share_key,
+        )

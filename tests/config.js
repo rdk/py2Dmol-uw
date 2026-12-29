@@ -86,7 +86,9 @@ const pyCodec = fs.readFileSync('py2Dmol/_frame_codec.py', 'utf8');
 const pySnapshot = fs.readFileSync('py2Dmol/_scene_snapshot.py', 'utf8');
 const pyPublisher = fs.readFileSync('py2Dmol/_notebook_publisher.py', 'utf8');
 const pyHtml = fs.readFileSync('py2Dmol/_html_builder.py', 'utf8');
-const pyAll = [py, pyCodec, pySnapshot, pyPublisher, pyHtml].join('\n');
+const pyDisplay = fs.readFileSync('py2Dmol/_display.py', 'utf8');
+const pyOps = fs.readFileSync('py2Dmol/_viewer_ops.py', 'utf8');
+const pyAll = [py, pyCodec, pySnapshot, pyPublisher, pyHtml, pyDisplay, pyOps].join('\n');
 const section = (name) => {
     const keys = new Set();
     const re = new RegExp('config\\["' + name + '"\\]\\["(\\w+)"\\]\\s*=', 'g');
