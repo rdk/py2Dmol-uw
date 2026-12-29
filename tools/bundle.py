@@ -163,6 +163,8 @@ MODULES = [
     # a plugin's JavaScript is inlined into the page beside whichever one the
     # page carries, and a bundle without the registry would drop it silently.
     Mod('plugins',    'src/parts/plugins.js',   ['web']),
+    Mod('mol-config', 'src/core/mol_config.js', ['web']),
+    Mod('projection', 'src/parts/projection.js', ['web']),
     Mod('mol',        'src/core/mol.js',        ['web']),
     Mod('geom-ss',    'src/cartoon/geom_ss.js',    ['web']),
     Mod('geom-nucleic','src/cartoon/geom_nucleic.js',['web']),
@@ -226,7 +228,7 @@ _CORE_COMMON = [
     'debug', 'scheduler', 'math', 'sidechains', 'bonds', 'objstate', 'viewport', 'shadow',
     'clip', 'focus', 'mol-sidechains', 'capture', 'savepanel', 'multi', 'panel',
     'selpanel', 'orient', 'camera', 'interaction', 'labels', 'slots',
-    'recording', 'edit', 'object-api', 'colors', 'halo', 'visibility', 'playback', 'picking', 'controls', 'residue-sets', 'frames', 'coords', 'tube-render', 'draw-frame', 'style', 'ui-sync', 'ui', 'plugins', 'mol',
+    'recording', 'edit', 'object-api', 'colors', 'halo', 'visibility', 'playback', 'picking', 'controls', 'residue-sets', 'frames', 'coords', 'tube-render', 'draw-frame', 'style', 'ui-sync', 'ui', 'plugins', 'mol-config', 'projection', 'mol',
     'geom-ss', 'geom-nucleic', 'geom-helpers', 'geom-sticks', 'geom', 'heatmap', 'plddt',
 ]
 _IO_PARSE = ['bcif', 'parse-pdb', 'parse-cif', 'biounit', 'parse', 'parse-bcif', 'workerpool']

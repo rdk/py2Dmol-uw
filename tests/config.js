@@ -35,6 +35,7 @@ const sb = {
 sb.window.window = sb.window; sb.self = sb.window;
 vm.createContext(sb);
 vm.runInContext(fs.readFileSync('src/core/objstate.js', 'utf8'), sb, { filename: 'objstate' });
+vm.runInContext(fs.readFileSync('src/core/mol_config.js', 'utf8'), sb, { filename: 'mol_config' });
 vm.runInContext(fs.readFileSync('src/core/mol.js', 'utf8'), sb, { filename: 'mol' });
 if (typeof sb.normalizeConfig !== 'function') {
     bad('core/mol.js no longer exposes normalizeConfig at module scope');

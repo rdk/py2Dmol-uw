@@ -94,6 +94,8 @@ const SOURCES = [
     'src/parts/focus.js',
     'src/parts/labels.js',
     'src/parts/shapes.js',
+    'src/core/mol_config.js',
+    'src/parts/projection.js',
     'src/core/mol.js',
 ];
 
